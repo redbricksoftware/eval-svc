@@ -3,6 +3,7 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
+  "maxWorkers": 1,
   "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "<rootDir>/../tsconfig.json" }] },
   "transformIgnorePatterns": ["/node_modules/(?!(uuid|@modelcontextprotocol/sdk|jsonpath-plus))"],
   "moduleNameMapper": {

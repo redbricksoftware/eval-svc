@@ -2,7 +2,6 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import type { EvalRunCellDTO } from '@kineticflux/shared-dto/dist/eval/eval-run-cell.dto';
-import type { EvalValidationRulesDTO } from '@kineticflux/shared-dto/dist/eval/eval-validation-rule.dto';
 import { TestCasesService } from './test-cases.service';
 import { CellLoop } from '../llmMcpClient/cellLoop';
 import { DriverRegistry } from '../llmMcpClient/drivers';
@@ -75,7 +74,7 @@ export class DryRunService {
         capturedToolArgs: cell.capturedToolArgs,
         expectedToolName: tc.expectedToolName,
         expectedArgs: tc.expectedArgs,
-        rules: tc.validationRules as EvalValidationRulesDTO,
+        rules: tc.validationRules,
       });
       cell.validationDetail = v;
       cell.judgeUsed = v.judgeUsed;
