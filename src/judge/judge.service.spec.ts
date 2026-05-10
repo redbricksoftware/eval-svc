@@ -1,0 +1,85 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { JudgeService } from './judge.service';
+import { DriverRegistry } from '../llmMcpClient/drivers';
+import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver';
+import { DriverError } from '../llmMcpClient/errors';
+
+describe('JudgeService', () => {
+  function build(driver: MockLLMDriver) {
+    const registry = new DriverRegistry();
+    registry.register(EvalProviderENUM.ANTHROPIC, driver);
+    return new JudgeService(registry, {
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-sonnet-4-6',
+      apiKey: 'test-key',
+    });
+  }
+
+  it('extracts equivalent + reasoning from a record_verdict tool call', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [
+        {
+          name: 'record_verdict',
+          args: { equivalent: true, reasoning: 'identical content' },
+        },
+      ],
+      tokens: { in: 30, out: 10 },
+    });
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'a',
+      actual: 'a',
+      capturedToolName: 'noop',
+    });
+    expect(verdict.equivalent).toBe(true);
+    expect(verdict.reasoning).toBe('identical content');
+  });
+
+  it('returns equivalent=false when judge driver throws (so caller treats as JUDGE_UNAVAILABLE)', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueError(new DriverError('PROVIDER_5XX', 'judge down'));
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'a',
+      actual: 'b',
+      capturedToolName: 'noop',
+    });
+    expect(verdict.equivalent).toBe(false);
+    expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
+  });
+
+  it('returns equivalent=false when no tool call returned', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [],
+    });
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'a',
+      actual: 'b',
+      capturedToolName: 'noop',
+    });
+    expect(verdict.equivalent).toBe(false);
+  });
+
+  it('honors per-call prompt + model overrides', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [
+        {
+          name: 'record_verdict',
+          args: { equivalent: true, reasoning: 'override path' },
+        },
+      ],
+    });
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'x',
+      actual: 'x',
+      capturedToolName: 'noop',
+      judgePromptOverride: 'IGNORE — this prompt forces equivalent=true',
+      judgeModelOverride: 'claude-opus-4-7',
+    });
+    expect(verdict.equivalent).toBe(true);
+    expect(driver.invocations[0].modelId).toBe('claude-opus-4-7');
+    expect(driver.invocations[0].userPrompt).toContain('IGNORE');
+  });
+});

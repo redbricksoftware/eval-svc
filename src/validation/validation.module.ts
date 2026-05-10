@@ -1,16 +1,16 @@
 import { Module } from '@nestjs/common';
-import { ValidationService, JudgeFn } from './validation.service';
-
-const placeholderJudge: JudgeFn = async () => ({
-  equivalent: false,
-  reasoning: 'JudgeService not wired (Plan 2 Task 28 will register it)',
-});
+import { JudgeModule } from '../judge/judge.module';
+import { JudgeService } from '../judge/judge.service';
+import { ValidationService } from './validation.service';
 
 @Module({
+  imports: [JudgeModule],
   providers: [
     {
       provide: ValidationService,
-      useFactory: () => new ValidationService(placeholderJudge),
+      inject: [JudgeService],
+      useFactory: (judge: JudgeService) =>
+        new ValidationService((req) => judge.judge(req)),
     },
   ],
   exports: [ValidationService],
