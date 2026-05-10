@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError } from '../errors';
+import { DriverError, driverErrorCodeForStatus } from '../errors';
 import { extractAnthropicToolCalls, toAnthropicTools } from '../toolTranslator';
 
 export class AnthropicDriver implements LLMDriver {
@@ -9,7 +9,10 @@ export class AnthropicDriver implements LLMDriver {
 
   async invoke(opts: DriverInvokeOpts): Promise<DriverResult> {
     if (!opts.apiKey) {
-      throw new DriverError('PROVIDER_AUTH_FAIL', 'ANTHROPIC_API_KEY is not set');
+      throw new DriverError(
+        'PROVIDER_AUTH_FAIL',
+        'ANTHROPIC_API_KEY is not set',
+      );
     }
 
     // maxRetries: 0 — the cell loop owns retry policy; SDK retries would mask
@@ -27,7 +30,8 @@ export class AnthropicDriver implements LLMDriver {
           system: opts.systemPrompt,
           messages: [{ role: 'user', content: opts.userPrompt }],
           tools: toAnthropicTools(opts.tools) as never,
-          tool_choice: opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
+          tool_choice:
+            opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
         },
         { signal: opts.abortSignal, timeout: opts.timeoutMs },
       );
@@ -37,7 +41,11 @@ export class AnthropicDriver implements LLMDriver {
 
     const r = raw as {
       content: Array<{ type: string; text?: string }>;
-      usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number };
+      usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        cache_read_input_tokens?: number;
+      };
     };
     const textBlock = r.content.find((b) => b.type === 'text');
     return {
@@ -59,12 +67,12 @@ function mapAnthropicError(e: unknown): DriverError {
     (e as { status?: number; statusCode?: number })?.status ??
     (e as { statusCode?: number })?.statusCode;
   const msg = (e as { message?: string })?.message ?? 'unknown anthropic error';
-  if (status === 429) return new DriverError('PROVIDER_RATE_LIMIT', msg, e);
-  if (status === 401 || status === 403) return new DriverError('PROVIDER_AUTH_FAIL', msg, e);
-  if (typeof status === 'number' && status >= 500 && status < 600) {
-    return new DriverError('PROVIDER_5XX', msg, e);
-  }
-  if (msg.toLowerCase().includes('timeout') || (e as { name?: string })?.name === 'AbortError') {
+  const code = driverErrorCodeForStatus(status);
+  if (code) return new DriverError(code, msg, e);
+  if (
+    msg.toLowerCase().includes('timeout') ||
+    (e as { name?: string })?.name === 'AbortError'
+  ) {
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
   }
   return new DriverError('PROVIDER_5XX', msg, e);
