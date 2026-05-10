@@ -1,7 +1,12 @@
 /* eslint-disable @typescript-eslint/unbound-method */
+import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { EvalDryRunRequestDTO } from '@kineticflux/shared-dto/dist/eval/eval-dry-run.dto';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { TestCasesController } from './test-cases.controller';
 import { TestCasesService } from './test-cases.service';
+import { DryRunService } from './dry-run.service';
+import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard';
 import { EvalInputTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-input-type.enum';
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-presence.enum';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
@@ -25,6 +30,7 @@ describe('TestCasesController', () => {
             delete: jest.fn(),
           },
         },
+        { provide: DryRunService, useValue: { run: jest.fn() } },
       ],
     }).compile();
     controller = module.get(TestCasesController);
@@ -96,5 +102,61 @@ describe('TestCasesController', () => {
     service.delete.mockResolvedValue();
     await controller.delete('abc');
     expect(service.delete).toHaveBeenCalledWith('abc');
+  });
+
+  it('POST /test-cases/:id/dry-run delegates to DryRunService.run', async () => {
+    const dryRun = {
+      run: jest.fn().mockResolvedValue({ id: 'cell-1', status: 'PASSED' }),
+    };
+    const module = await Test.createTestingModule({
+      controllers: [TestCasesController],
+      providers: [
+        {
+          provide: TestCasesService,
+          useValue: {
+            create: jest.fn(),
+            findById: jest.fn(),
+            findAll: jest.fn(),
+            update: jest.fn(),
+            clone: jest.fn(),
+            delete: jest.fn(),
+          },
+        },
+        { provide: DryRunService, useValue: dryRun },
+      ],
+    }).compile();
+    const ctrl = module.get(TestCasesController);
+    const dto: EvalDryRunRequestDTO = {
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-sonnet-4-6',
+    };
+    const result = await ctrl.dryRun('tc-1', dto);
+    expect(dryRun.run).toHaveBeenCalledWith({
+      testCaseId: 'tc-1',
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-sonnet-4-6',
+      inputs: undefined,
+    });
+    expect(result).toEqual({ id: 'cell-1', status: 'PASSED' });
+  });
+
+  it('POST /test-cases/:id/dry-run maps DryRunCostGuardError to 400', async () => {
+    const dryRun = {
+      run: jest.fn().mockRejectedValue(new DryRunCostGuardError(2, 1)),
+    };
+    const module = await Test.createTestingModule({
+      controllers: [TestCasesController],
+      providers: [
+        { provide: TestCasesService, useValue: {} },
+        { provide: DryRunService, useValue: dryRun },
+      ],
+    }).compile();
+    const ctrl = module.get(TestCasesController);
+    await expect(
+      ctrl.dryRun('tc-1', {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'm',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

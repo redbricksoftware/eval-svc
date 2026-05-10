@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -23,7 +24,11 @@ import {
   UpdateEvalTestCaseDTO,
   CloneEvalTestCaseDTO,
 } from '@kineticflux/shared-dto/dist/eval/eval-test-case.dto';
+import { EvalDryRunRequestDTO } from '@kineticflux/shared-dto/dist/eval/eval-dry-run.dto';
+import { EvalRunCellDTO } from '@kineticflux/shared-dto/dist/eval/eval-run-cell.dto';
 import { TestCasesService } from './test-cases.service';
+import { DryRunService } from './dry-run.service';
+import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard';
 
 /**
  * NOTE: Auth is intentionally absent in Plan 1. Routes accept an `X-User-Id` header that the svc
@@ -37,7 +42,10 @@ import { TestCasesService } from './test-cases.service';
 })
 @Controller('test-cases')
 export class TestCasesController {
-  constructor(private readonly service: TestCasesService) {}
+  constructor(
+    private readonly service: TestCasesService,
+    private readonly dryRunService: DryRunService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create a new test case (with its tools)' })
@@ -99,6 +107,36 @@ export class TestCasesController {
     @Headers('x-user-id') userId: string | undefined,
   ) {
     return this.service.clone(id, dto.name, userId ?? null);
+  }
+
+  @Post(':id/dry-run')
+  @ApiOperation({
+    summary:
+      'Run one cell synchronously against a (provider, model). No DB row persisted.',
+  })
+  @ApiOkResponse({ type: EvalRunCellDTO })
+  async dryRun(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: EvalDryRunRequestDTO,
+  ): Promise<EvalRunCellDTO> {
+    try {
+      return await this.dryRunService.run({
+        testCaseId: id,
+        provider: dto.provider,
+        modelId: dto.modelId,
+        inputs: dto.inputs,
+      });
+    } catch (e) {
+      if (e instanceof DryRunCostGuardError) {
+        throw new BadRequestException({
+          code: 'ESTIMATE_TOO_HIGH',
+          message: e.message,
+          estimatedUsd: e.estimatedUsd,
+          ceilingUsd: e.ceilingUsd,
+        });
+      }
+      throw e;
+    }
   }
 
   @Delete(':id')
