@@ -3,7 +3,14 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
-  "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+  "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "<rootDir>/../tsconfig.json" }] },
+  "transformIgnorePatterns": ["/node_modules/(?!uuid)"],
+  "moduleNameMapper": {
+    "^@kineticflux/shared-dto$": "<rootDir>/../../shared-dto/src/index.ts",
+    "^@kineticflux/shared-dto/dist/(.*)$": "<rootDir>/../../shared-dto/src/$1",
+    "^@kineticflux/shared-dto/(.*)$": "<rootDir>/../../shared-dto/src/$1",
+    "^class-transformer$": "<rootDir>/../node_modules/class-transformer",
+    "^class-validator$": "<rootDir>/../node_modules/class-validator",
+    "^reflect-metadata$": "<rootDir>/../node_modules/reflect-metadata"
   }
 }
