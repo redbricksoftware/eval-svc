@@ -1,0 +1,52 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import {
+  EvalDriverResultDTO,
+  EvalDriverTokensDTO,
+  EvalToolCallDTO,
+} from '@kineticflux/shared-dto/dist/eval/eval-driver.dto';
+
+/**
+ * MCP tool definition as surfaced via tools/list. Matches the JSON-Schema
+ * shape the MCP SDK uses, plus a `name` and `description`.
+ */
+export interface McpToolDef {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * Provider-agnostic driver options. Drivers translate to provider-native
+ * shape internally.
+ */
+export interface DriverInvokeOpts {
+  systemPrompt: string;
+  userPrompt: string;
+  tools: McpToolDef[];
+  modelId: string;
+  /** Wall-clock cap for the provider call. */
+  timeoutMs: number;
+  /** ANY = force the model to call a tool; AUTO = let the model decide. */
+  forceToolUse: 'ANY' | 'AUTO';
+  /** Caller-owned cancellation. */
+  abortSignal: AbortSignal;
+  /** Provider API key resolved from env at call time. Undefined => driver throws PROVIDER_AUTH_FAIL up front. */
+  apiKey?: string;
+  /** For Ollama only — base URL of the local server. */
+  baseUrl?: string;
+}
+
+export type DriverResult = EvalDriverResultDTO;
+export type ToolCall = EvalToolCallDTO;
+export type Tokens = EvalDriverTokensDTO;
+
+/**
+ * Provider driver contract. One impl per EvalProviderENUM.
+ *
+ * Errors thrown from `invoke` should be DriverError subclasses (see errors.ts)
+ * so the cell loop can map to the right errorCode in spec §12.1.
+ */
+export interface LLMDriver {
+  readonly provider: EvalProviderENUM;
+  invoke(opts: DriverInvokeOpts): Promise<DriverResult>;
+}
