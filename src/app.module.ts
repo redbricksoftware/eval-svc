@@ -4,6 +4,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { evalDataSource } from './data-source';
 import { HealthModule } from './health/health.module';
+import { TestCasesModule } from './test-cases/test-cases.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { HealthModule } from './health/health.module';
       autoLoadEntities: true,
     }),
     HealthModule,
+    TestCasesModule,
   ],
 })
 export class AppModule {}
