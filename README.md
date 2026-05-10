@@ -96,3 +96,63 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Manual smoke test (Ollama)
+
+Spec §12.3 of `meta/docs/superpowers/specs/2026-05-10-eval-svc-design.md` defers
+the manual smoke procedure here. The recipe below exercises MCP server + client
++ Ollama driver + validation + persistence in one round-trip.
+
+Prereqs: eval-svc running on `:3002`, Postgres + Redis up, a tool-capable
+Ollama model pulled locally.
+
+```bash
+ollama pull llama3.1:8b
+curl -s http://localhost:11434/api/tags | jq '.models[].name'  # confirm
+```
+
+Create a test case. **Every entry in `tools[]` must have a non-empty
+`description`** — class-validator rejects empty/missing descriptions with
+`tools.0.description must be longer than or equal to 1 characters`.
+
+```bash
+TC_ID=$(curl -s -X POST http://localhost:3002/test-cases \
+  -H 'Content-Type: application/json' \
+  -H 'X-User-Id: smoke' \
+  -d '{
+    "name": "smoke-ollama-1",
+    "inputType": "TEXT",
+    "inputs": {"text": "Bill Acme $100"},
+    "expectedToolName": "create_invoice",
+    "expectedArgs": {"customer_name": "Acme", "amount_usd": 100},
+    "validationRules": {
+      "fields": [
+        {"path": "$.customer_name", "presence": "REQUIRED", "matcher": "EQUALS", "expected": "Acme"},
+        {"path": "$.amount_usd", "presence": "REQUIRED", "matcher": "EQUALS", "expected": 100}
+      ]
+    },
+    "tools": [{
+      "name": "create_invoice",
+      "description": "Create an invoice for a customer with a USD amount.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_name": {"type": "string"},
+          "amount_usd": {"type": "number"}
+        },
+        "required": ["customer_name", "amount_usd"]
+      }
+    }]
+  }' | jq -r .id)
+
+curl -s -X POST http://localhost:3002/test-cases/$TC_ID/dry-run \
+  -H 'Content-Type: application/json' \
+  -d '{"provider": "OLLAMA", "modelId": "llama3.1:8b"}' \
+  | jq '{status, capturedToolName, capturedToolArgs, tokensIn, tokensOut, costUsd, errorCode, validationPassed: .validationDetail.passed}'
+
+curl -s -X DELETE http://localhost:3002/test-cases/$TC_ID -H 'X-User-Id: smoke'
+```
+
+Expected: `status` is `PASSED` (or `FAILED` if the model maps but values don't
+match — both prove the stack worked end-to-end), `costUsd` is `0`, `errorCode`
+is `null`. `errorCode=MODEL_TOOL_UNSUPPORTED` means the chosen model can't tool-call.
