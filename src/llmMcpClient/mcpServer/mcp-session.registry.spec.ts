@@ -3,7 +3,9 @@ import { McpSessionRegistry } from './mcp-session.registry';
 describe('McpSessionRegistry', () => {
   it('opens a session and returns a session token', () => {
     const reg = new McpSessionRegistry();
-    const { sessionToken } = reg.open('cell-1', [{ name: 'create_invoice', description: 'd', inputSchema: {} }]);
+    const { sessionToken } = reg.open('cell-1', [
+      { name: 'create_invoice', description: 'd', inputSchema: {} },
+    ]);
     expect(sessionToken).toMatch(/^[0-9a-f-]{36}$/);
     expect(reg.tools(sessionToken)).toHaveLength(1);
     expect(reg.cellIdOf(sessionToken)).toBe('cell-1');
@@ -13,7 +15,10 @@ describe('McpSessionRegistry', () => {
     const reg = new McpSessionRegistry();
     const { sessionToken } = reg.open('cell-1', []);
     reg.recordCall(sessionToken, 'create_invoice', { customer_name: 'Acme' });
-    expect(reg.getCapture('cell-1')).toEqual({ name: 'create_invoice', args: { customer_name: 'Acme' } });
+    expect(reg.getCapture('cell-1')).toEqual({
+      name: 'create_invoice',
+      args: { customer_name: 'Acme' },
+    });
   });
 
   it('returns null capture when no call was recorded', () => {
@@ -39,8 +44,12 @@ describe('McpSessionRegistry', () => {
 
   it('two concurrent sessions do not cross-contaminate', () => {
     const reg = new McpSessionRegistry();
-    const a = reg.open('cell-A', [{ name: 'a', description: 'd', inputSchema: {} }]);
-    const b = reg.open('cell-B', [{ name: 'b', description: 'd', inputSchema: {} }]);
+    const a = reg.open('cell-A', [
+      { name: 'a', description: 'd', inputSchema: {} },
+    ]);
+    const b = reg.open('cell-B', [
+      { name: 'b', description: 'd', inputSchema: {} },
+    ]);
     reg.recordCall(a.sessionToken, 'a', { x: 1 });
     reg.recordCall(b.sessionToken, 'b', { x: 2 });
     expect(reg.getCapture('cell-A')).toEqual({ name: 'a', args: { x: 1 } });

@@ -28,7 +28,9 @@ export class McpServerController {
 
     let transport = this.transports.get(sessionToken);
     if (!transport) {
-      transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => sessionToken });
+      transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => sessionToken,
+      });
       await server.connect(transport);
       this.transports.set(sessionToken, transport);
     }

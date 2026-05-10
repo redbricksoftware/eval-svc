@@ -2,7 +2,10 @@ import { ValidationService } from './validation.service';
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-presence.enum';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
 
-const noJudge = async () => ({ equivalent: false, reasoning: 'judge not used' });
+const noJudge = async () => ({
+  equivalent: false,
+  reasoning: 'judge not used',
+});
 
 describe('ValidationService', () => {
   it('passes when tool name matches and all field rules pass', async () => {
@@ -14,8 +17,18 @@ describe('ValidationService', () => {
       expectedArgs: { customer_name: 'Acme', amount_usd: 100 },
       rules: {
         fields: [
-          { path: '$.customer_name', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.EQUALS, expected: 'Acme' },
-          { path: '$.amount_usd', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.EQUALS, expected: 100 },
+          {
+            path: '$.customer_name',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: 'Acme',
+          },
+          {
+            path: '$.amount_usd',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: 100,
+          },
         ],
       },
     });
@@ -46,7 +59,11 @@ describe('ValidationService', () => {
       capturedToolArgs: {},
       expectedToolName: 'create_invoice',
       expectedArgs: {},
-      rules: { fields: [], toolNameMatcher: 'ONE_OF', toolNameOneOf: ['create_invoice', 'create_invoice_v2'] },
+      rules: {
+        fields: [],
+        toolNameMatcher: 'ONE_OF',
+        toolNameOneOf: ['create_invoice', 'create_invoice_v2'],
+      },
     });
     expect(r.toolNamePassed).toBe(true);
   });
@@ -58,7 +75,15 @@ describe('ValidationService', () => {
       capturedToolArgs: { secret: 'x' },
       expectedToolName: 't',
       expectedArgs: {},
-      rules: { fields: [{ path: '$.secret', presence: EvalPresenceENUM.FORBIDDEN, matcher: EvalMatcherENUM.EQUALS }] },
+      rules: {
+        fields: [
+          {
+            path: '$.secret',
+            presence: EvalPresenceENUM.FORBIDDEN,
+            matcher: EvalMatcherENUM.EQUALS,
+          },
+        ],
+      },
     });
     expect(r.passed).toBe(false);
     expect(r.fields[0].passed).toBe(false);
@@ -77,7 +102,14 @@ describe('ValidationService', () => {
       expectedToolName: 't',
       expectedArgs: { memo: 'Annual renewal' },
       rules: {
-        fields: [{ path: '$.memo', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.LLM_JUDGE, expected: 'Annual renewal' }],
+        fields: [
+          {
+            path: '$.memo',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.LLM_JUDGE,
+            expected: 'Annual renewal',
+          },
+        ],
       },
     });
     expect(called).toBe(true);
@@ -99,7 +131,14 @@ describe('ValidationService', () => {
       expectedToolName: 't',
       expectedArgs: { x: 1 },
       rules: {
-        fields: [{ path: '$.x', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.EQUALS, expected: 1 }],
+        fields: [
+          {
+            path: '$.x',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: 1,
+          },
+        ],
         payloadJudge: { enabled: true, invokeWhen: 'ALWAYS' },
       },
     });
@@ -117,7 +156,14 @@ describe('ValidationService', () => {
       expectedToolName: 't',
       expectedArgs: { x: '1' },
       rules: {
-        fields: [{ path: '$.x', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.EQUALS, expected: '1' }],
+        fields: [
+          {
+            path: '$.x',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: '1',
+          },
+        ],
         payloadJudge: { enabled: true, invokeWhen: 'ANY_FIELD_FAIL' },
       },
     });
@@ -138,7 +184,14 @@ describe('ValidationService', () => {
       expectedToolName: 't',
       expectedArgs: { x: 1 },
       rules: {
-        fields: [{ path: '$.x', presence: EvalPresenceENUM.REQUIRED, matcher: EvalMatcherENUM.EQUALS, expected: 1 }],
+        fields: [
+          {
+            path: '$.x',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: 1,
+          },
+        ],
         payloadJudge: { enabled: true, invokeWhen: 'ANY_FIELD_FAIL' },
       },
     });

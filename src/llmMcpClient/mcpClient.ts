@@ -22,7 +22,7 @@ export class McpClientWrapper {
     return r.tools.map((t) => ({
       name: t.name,
       description: t.description ?? '',
-      inputSchema: (t.inputSchema ?? {}) as Record<string, unknown>,
+      inputSchema: t.inputSchema ?? {},
     }));
   }
 

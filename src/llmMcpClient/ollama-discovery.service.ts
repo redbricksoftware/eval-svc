@@ -13,7 +13,10 @@ export class OllamaDiscoveryService {
   private cache: OllamaModel[] = [];
   private lastReachable = false;
 
-  constructor(private readonly baseUrl: string = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434') {}
+  constructor(
+    private readonly baseUrl: string = process.env.OLLAMA_BASE_URL ??
+      'http://localhost:11434',
+  ) {}
 
   async refresh(): Promise<OllamaModel[]> {
     try {
@@ -22,7 +25,14 @@ export class OllamaDiscoveryService {
         this.lastReachable = false;
         return this.cache;
       }
-      const body = (await r.json()) as { models?: Array<{ name: string; size: number; modified_at: string; details?: { family?: string } }> };
+      const body = (await r.json()) as {
+        models?: Array<{
+          name: string;
+          size: number;
+          modified_at: string;
+          details?: { family?: string };
+        }>;
+      };
       const next = (body.models ?? []).map((m) => ({
         modelId: m.name,
         sizeBytes: m.size,
@@ -33,7 +43,9 @@ export class OllamaDiscoveryService {
       this.lastReachable = true;
       return next;
     } catch (e) {
-      this.log.warn(`Ollama discovery failed at ${this.baseUrl}: ${(e as Error).message}`);
+      this.log.warn(
+        `Ollama discovery failed at ${this.baseUrl}: ${(e as Error).message}`,
+      );
       this.lastReachable = false;
       return this.cache;
     }

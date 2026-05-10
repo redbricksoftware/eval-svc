@@ -1,5 +1,4 @@
 import { v7 as uuidv7 } from 'uuid';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import type { EvalRunCellDTO } from '@kineticflux/shared-dto/dist/eval/eval-run-cell.dto';
 import { DriverError } from './errors';
@@ -128,7 +127,7 @@ export class CellLoop {
       runId: null,
       testCaseId: snap.testCaseId,
       testCaseSnapshot: snap.testCaseSnapshot,
-      provider: opts.driver.provider as EvalProviderENUM,
+      provider: opts.driver.provider,
       modelId: opts.modelId,
       status: providerStatus,
       inputsSent: snap.inputs,

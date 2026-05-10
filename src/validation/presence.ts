@@ -16,9 +16,13 @@ export function evaluatePresence(
 ): PresenceOutcome {
   switch (presence) {
     case EvalPresenceENUM.REQUIRED:
-      return !isPresent || actual === null ? PresenceOutcome.FAIL : PresenceOutcome.CONTINUE;
+      return !isPresent || actual === null
+        ? PresenceOutcome.FAIL
+        : PresenceOutcome.CONTINUE;
     case EvalPresenceENUM.OPTIONAL:
-      return !isPresent ? PresenceOutcome.PASS_NO_CHECK : PresenceOutcome.CONTINUE;
+      return !isPresent
+        ? PresenceOutcome.PASS_NO_CHECK
+        : PresenceOutcome.CONTINUE;
     case EvalPresenceENUM.FORBIDDEN:
       return isPresent ? PresenceOutcome.FAIL : PresenceOutcome.PASS_NO_CHECK;
     case EvalPresenceENUM.ALLOW_NULL:
