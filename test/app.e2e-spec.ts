@@ -29,8 +29,9 @@ describe('AppModule (e2e)', () => {
       .get('/health')
       .expect(200)
       .expect((res) => {
-        if (res.body.service !== 'eval-svc') {
-          throw new Error(`Expected service 'eval-svc', got '${res.body.service}'`);
+        const body = res.body as { service: string };
+        if (body.service !== 'eval-svc') {
+          throw new Error(`Expected service 'eval-svc', got '${body.service}'`);
         }
       });
   });
