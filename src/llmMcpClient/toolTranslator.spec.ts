@@ -42,15 +42,29 @@ describe('toolTranslator', () => {
       const raw = {
         content: [
           { type: 'text', text: 'reasoning…' },
-          { type: 'tool_use', id: 'tu_1', name: 'create_invoice', input: { customer_name: 'Acme', amount_usd: 100 } },
+          {
+            type: 'tool_use',
+            id: 'tu_1',
+            name: 'create_invoice',
+            input: { customer_name: 'Acme', amount_usd: 100 },
+          },
         ],
       };
       const calls = extractAnthropicToolCalls(raw);
-      expect(calls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme', amount_usd: 100 } }]);
+      expect(calls).toEqual([
+        {
+          name: 'create_invoice',
+          args: { customer_name: 'Acme', amount_usd: 100 },
+        },
+      ]);
     });
 
     it('returns [] when Anthropic response has no tool_use', () => {
-      expect(extractAnthropicToolCalls({ content: [{ type: 'text', text: 'no tool' }] })).toEqual([]);
+      expect(
+        extractAnthropicToolCalls({
+          content: [{ type: 'text', text: 'no tool' }],
+        }),
+      ).toEqual([]);
     });
   });
 
@@ -78,7 +92,12 @@ describe('toolTranslator', () => {
         ],
       };
       const calls = extractOpenAIToolCalls(raw);
-      expect(calls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme', amount_usd: 100 } }]);
+      expect(calls).toEqual([
+        {
+          name: 'create_invoice',
+          args: { customer_name: 'Acme', amount_usd: 100 },
+        },
+      ]);
     });
   });
 
@@ -104,14 +123,24 @@ describe('toolTranslator', () => {
           {
             content: {
               parts: [
-                { functionCall: { name: 'create_invoice', args: { customer_name: 'Acme', amount_usd: 100 } } },
+                {
+                  functionCall: {
+                    name: 'create_invoice',
+                    args: { customer_name: 'Acme', amount_usd: 100 },
+                  },
+                },
               ],
             },
           },
         ],
       };
       const calls = extractGeminiToolCalls(raw);
-      expect(calls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme', amount_usd: 100 } }]);
+      expect(calls).toEqual([
+        {
+          name: 'create_invoice',
+          args: { customer_name: 'Acme', amount_usd: 100 },
+        },
+      ]);
     });
   });
 
@@ -139,7 +168,10 @@ describe('toolTranslator', () => {
                 {
                   id: 'tc_1',
                   type: 'function',
-                  function: { name: 'create_invoice', arguments: '{"customer_name":"Acme"}' },
+                  function: {
+                    name: 'create_invoice',
+                    arguments: '{"customer_name":"Acme"}',
+                  },
                 },
               ],
             },
@@ -147,11 +179,17 @@ describe('toolTranslator', () => {
         ],
       };
       const calls = extractOpenAICompatibleToolCalls(raw);
-      expect(calls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme' } }]);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: { customer_name: 'Acme' } },
+      ]);
     });
 
     it('returns [] when no tool_calls present', () => {
-      expect(extractOpenAICompatibleToolCalls({ choices: [{ message: { content: 'hi' } }] })).toEqual([]);
+      expect(
+        extractOpenAICompatibleToolCalls({
+          choices: [{ message: { content: 'hi' } }],
+        }),
+      ).toEqual([]);
     });
   });
 });

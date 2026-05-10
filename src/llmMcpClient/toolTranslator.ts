@@ -11,11 +11,16 @@ export function toAnthropicTools(tools: McpToolDef[]): unknown[] {
 }
 
 export function extractAnthropicToolCalls(raw: unknown): ToolCall[] {
-  const r = raw as { content?: Array<{ type: string; name?: string; input?: unknown }> };
+  const r = raw as {
+    content?: Array<{ type: string; name?: string; input?: unknown }>;
+  };
   if (!r?.content) return [];
   return r.content
     .filter((b) => b.type === 'tool_use' && typeof b.name === 'string')
-    .map((b) => ({ name: b.name as string, args: (b.input ?? {}) as Record<string, unknown> }));
+    .map((b) => ({
+      name: b.name as string,
+      args: (b.input ?? {}) as Record<string, unknown>,
+    }));
 }
 
 /* ----- OpenAI (Responses API) ----- */
@@ -30,11 +35,16 @@ export function toOpenAITools(tools: McpToolDef[]): unknown[] {
 }
 
 export function extractOpenAIToolCalls(raw: unknown): ToolCall[] {
-  const r = raw as { output?: Array<{ type: string; name?: string; arguments?: string }> };
+  const r = raw as {
+    output?: Array<{ type: string; name?: string; arguments?: string }>;
+  };
   if (!r?.output) return [];
   return r.output
     .filter((o) => o.type === 'function_call' && typeof o.name === 'string')
-    .map((o) => ({ name: o.name as string, args: parseJsonOrEmpty(o.arguments) }));
+    .map((o) => ({
+      name: o.name as string,
+      args: parseJsonOrEmpty(o.arguments),
+    }));
 }
 
 /* ----- Gemini ----- */
@@ -53,12 +63,21 @@ export function toGeminiTools(tools: McpToolDef[]): unknown[] {
 
 export function extractGeminiToolCalls(raw: unknown): ToolCall[] {
   const r = raw as {
-    candidates?: Array<{ content?: { parts?: Array<{ functionCall?: { name: string; args: Record<string, unknown> } }> } }>;
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          functionCall?: { name: string; args: Record<string, unknown> };
+        }>;
+      };
+    }>;
   };
   const parts = r?.candidates?.[0]?.content?.parts ?? [];
   return parts
     .filter((p) => p.functionCall && typeof p.functionCall.name === 'string')
-    .map((p) => ({ name: p.functionCall!.name, args: p.functionCall!.args ?? {} }));
+    .map((p) => ({
+      name: p.functionCall!.name,
+      args: p.functionCall!.args ?? {},
+    }));
 }
 
 /* ----- OpenAI-compatible (Ollama uses /v1/chat/completions) ----- */
@@ -85,14 +104,19 @@ export function extractOpenAICompatibleToolCalls(raw: unknown): ToolCall[] {
   const calls = r?.choices?.[0]?.message?.tool_calls ?? [];
   return calls
     .filter((c) => c.function && typeof c.function.name === 'string')
-    .map((c) => ({ name: c.function!.name, args: parseJsonOrEmpty(c.function!.arguments) }));
+    .map((c) => ({
+      name: c.function!.name,
+      args: parseJsonOrEmpty(c.function!.arguments),
+    }));
 }
 
 function parseJsonOrEmpty(s: string | undefined): Record<string, unknown> {
   if (!s) return {};
   try {
     const v = JSON.parse(s);
-    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+    return typeof v === 'object' && v !== null
+      ? (v as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
