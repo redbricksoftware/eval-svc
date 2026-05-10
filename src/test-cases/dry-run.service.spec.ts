@@ -52,7 +52,10 @@ describe('DryRunService (integration)', () => {
         TestCasesService,
         DryRunService,
         LocalCostCalculator,
-        { provide: ValidationService, useValue: new ValidationService(noJudge) },
+        {
+          provide: ValidationService,
+          useValue: new ValidationService(noJudge),
+        },
         {
           provide: DryRunCostGuard,
           useFactory: (c: LocalCostCalculator) => new DryRunCostGuard(c, 1.0),
@@ -77,7 +80,9 @@ describe('DryRunService (integration)', () => {
     }).compile();
 
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, transform: true }),
+    );
     await app.listen(0);
     const server = app.getHttpServer() as http.Server;
     const addr = server.address();
