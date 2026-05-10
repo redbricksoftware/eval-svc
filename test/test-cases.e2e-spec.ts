@@ -1,11 +1,29 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { evalDataSource } from '../src/data-source';
 
+interface TestCaseBody {
+  id: string;
+  name: string;
+  description: string | null;
+  updatedBy: string | null;
+  tools: unknown[];
+}
+
+interface ListBody {
+  items: TestCaseBody[];
+  nextCursor: string | null;
+}
+
+interface ErrorBody {
+  message: string | string[];
+}
+
 describe('test-cases e2e', () => {
-  let app: INestApplication;
+  let app: INestApplication<App>;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
@@ -14,9 +32,17 @@ describe('test-cases e2e', () => {
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
     await evalDataSource.synchronize(true);
 
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
     await app.init();
   });
 
@@ -31,14 +57,25 @@ describe('test-cases e2e', () => {
     inputs: { foo: 'bar' },
     expectedToolName: 'do_thing',
     expectedArgs: { x: 1 },
-    validationRules: { fields: [{ path: '$.x', presence: 'REQUIRED', matcher: 'EQUALS', expected: 1 }] },
-    tools: [{ name: 'do_thing', description: 'desc', inputSchema: { type: 'object' } }],
+    validationRules: {
+      fields: [
+        { path: '$.x', presence: 'REQUIRED', matcher: 'EQUALS', expected: 1 },
+      ],
+    },
+    tools: [
+      {
+        name: 'do_thing',
+        description: 'desc',
+        inputSchema: { type: 'object' },
+      },
+    ],
   };
 
   it('GET /health returns ok', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
-    expect(res.body.status).toBe('ok');
-    expect(res.body.service).toBe('eval-svc');
+    const body = res.body as { status: string; service: string };
+    expect(body.status).toBe('ok');
+    expect(body.service).toBe('eval-svc');
   });
 
   it('full CRUD lifecycle', async () => {
@@ -47,31 +84,40 @@ describe('test-cases e2e', () => {
       .set('X-User-Id', 'e2e-user')
       .send(sample)
       .expect(201);
-    expect(created.body.id).toMatch(/^[0-9a-f-]{36}$/);
-    const id = created.body.id;
+    const createdBody = created.body as TestCaseBody;
+    expect(createdBody.id).toMatch(/^[0-9a-f-]{36}$/);
+    const id = createdBody.id;
 
-    const fetched = await request(app.getHttpServer()).get(`/test-cases/${id}`).expect(200);
-    expect(fetched.body.name).toBe('e2e-1');
-    expect(fetched.body.tools).toHaveLength(1);
+    const fetched = await request(app.getHttpServer())
+      .get(`/test-cases/${id}`)
+      .expect(200);
+    const fetchedBody = fetched.body as TestCaseBody;
+    expect(fetchedBody.name).toBe('e2e-1');
+    expect(fetchedBody.tools).toHaveLength(1);
 
     const updated = await request(app.getHttpServer())
       .patch(`/test-cases/${id}`)
       .set('X-User-Id', 'e2e-user-2')
       .send({ description: 'updated' })
       .expect(200);
-    expect(updated.body.description).toBe('updated');
-    expect(updated.body.updatedBy).toBe('e2e-user-2');
+    const updatedBody = updated.body as TestCaseBody;
+    expect(updatedBody.description).toBe('updated');
+    expect(updatedBody.updatedBy).toBe('e2e-user-2');
 
-    const listed = await request(app.getHttpServer()).get('/test-cases').expect(200);
-    expect(listed.body.items.length).toBeGreaterThanOrEqual(1);
+    const listed = await request(app.getHttpServer())
+      .get('/test-cases')
+      .expect(200);
+    const listedBody = listed.body as ListBody;
+    expect(listedBody.items.length).toBeGreaterThanOrEqual(1);
 
     const cloned = await request(app.getHttpServer())
       .post(`/test-cases/${id}/clone`)
       .set('X-User-Id', 'e2e-user')
       .send({ name: 'e2e-1-clone' })
       .expect(201);
-    expect(cloned.body.id).not.toBe(id);
-    expect(cloned.body.name).toBe('e2e-1-clone');
+    const clonedBody = cloned.body as TestCaseBody;
+    expect(clonedBody.id).not.toBe(id);
+    expect(clonedBody.name).toBe('e2e-1-clone');
 
     await request(app.getHttpServer()).delete(`/test-cases/${id}`).expect(204);
     await request(app.getHttpServer()).get(`/test-cases/${id}`).expect(404);
@@ -82,7 +128,8 @@ describe('test-cases e2e', () => {
       .post('/test-cases')
       .send({ name: '', inputType: 'BOGUS' })
       .expect(400);
-    expect(res.body.message).toBeDefined();
+    const body = res.body as ErrorBody;
+    expect(body.message).toBeDefined();
   });
 
   it('rejects when expectedToolName not in tools[]', async () => {
