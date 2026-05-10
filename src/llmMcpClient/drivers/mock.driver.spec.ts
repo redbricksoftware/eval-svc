@@ -19,7 +19,9 @@ describe('MockLLMDriver', () => {
       forceToolUse: 'ANY',
       abortSignal: new AbortController().signal,
     });
-    expect(result.toolCalls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme' } }]);
+    expect(result.toolCalls).toEqual([
+      { name: 'create_invoice', args: { customer_name: 'Acme' } },
+    ]);
     expect(result.tokens).toEqual({ in: 100, out: 50 });
     expect(result.latencyMs).toBe(12);
   });

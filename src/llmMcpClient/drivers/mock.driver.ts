@@ -10,7 +10,9 @@ export interface MockResponseSpec {
   rawResponse?: unknown;
 }
 
-type Queued = { kind: 'response'; spec: MockResponseSpec } | { kind: 'error'; err: DriverError };
+type Queued =
+  | { kind: 'response'; spec: MockResponseSpec }
+  | { kind: 'error'; err: DriverError };
 
 export class MockLLMDriver implements LLMDriver {
   private queue: Queued[] = [];

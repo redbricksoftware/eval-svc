@@ -11,7 +11,13 @@ describe('GeminiDriver', () => {
   const baseOpts = {
     systemPrompt: 'sys',
     userPrompt: 'user',
-    tools: [{ name: 'create_invoice', description: 'd', inputSchema: { type: 'object', properties: {} } }],
+    tools: [
+      {
+        name: 'create_invoice',
+        description: 'd',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ],
     modelId: 'gemini-2-pro',
     timeoutMs: 5000,
     forceToolUse: 'ANY' as const,
@@ -26,15 +32,28 @@ describe('GeminiDriver', () => {
         candidates: [
           {
             content: {
-              parts: [{ functionCall: { name: 'create_invoice', args: { customer_name: 'Acme' } } }],
+              parts: [
+                {
+                  functionCall: {
+                    name: 'create_invoice',
+                    args: { customer_name: 'Acme' },
+                  },
+                },
+              ],
             },
           },
         ],
-        usageMetadata: { promptTokenCount: 60, candidatesTokenCount: 15, cachedContentTokenCount: 40 },
+        usageMetadata: {
+          promptTokenCount: 60,
+          candidatesTokenCount: 15,
+          cachedContentTokenCount: 40,
+        },
       });
 
     const result = await driver.invoke(baseOpts);
-    expect(result.toolCalls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme' } }]);
+    expect(result.toolCalls).toEqual([
+      { name: 'create_invoice', args: { customer_name: 'Acme' } },
+    ]);
     expect(result.tokens).toEqual({ in: 60, out: 15, cached: 40 });
   });
 
@@ -42,16 +61,24 @@ describe('GeminiDriver', () => {
     nock('https://generativelanguage.googleapis.com')
       .post(/.*/)
       .reply(429, { error: { message: 'rate' } });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({ code: 'PROVIDER_RATE_LIMIT' });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_RATE_LIMIT',
+    });
   });
 
   it('throws PROVIDER_AUTH_FAIL on 401/403', async () => {
-    nock('https://generativelanguage.googleapis.com').post(/.*/).reply(403, { error: { message: 'auth' } });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({ code: 'PROVIDER_AUTH_FAIL' });
+    nock('https://generativelanguage.googleapis.com')
+      .post(/.*/)
+      .reply(403, { error: { message: 'auth' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_AUTH_FAIL',
+    });
   });
 
   it('throws PROVIDER_AUTH_FAIL when apiKey missing', async () => {
-    await expect(driver.invoke({ ...baseOpts, apiKey: undefined })).rejects.toMatchObject({
+    await expect(
+      driver.invoke({ ...baseOpts, apiKey: undefined }),
+    ).rejects.toMatchObject({
       code: 'PROVIDER_AUTH_FAIL',
     });
   });

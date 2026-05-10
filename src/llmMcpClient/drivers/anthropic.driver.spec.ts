@@ -15,7 +15,10 @@ describe('AnthropicDriver', () => {
       {
         name: 'create_invoice',
         description: 'Create an invoice',
-        inputSchema: { type: 'object', properties: { customer_name: { type: 'string' } } },
+        inputSchema: {
+          type: 'object',
+          properties: { customer_name: { type: 'string' } },
+        },
       },
     ],
     modelId: 'claude-opus-4-7',
@@ -30,13 +33,24 @@ describe('AnthropicDriver', () => {
       .post('/v1/messages')
       .reply(200, {
         content: [
-          { type: 'tool_use', id: 'tu_1', name: 'create_invoice', input: { customer_name: 'Acme' } },
+          {
+            type: 'tool_use',
+            id: 'tu_1',
+            name: 'create_invoice',
+            input: { customer_name: 'Acme' },
+          },
         ],
-        usage: { input_tokens: 120, output_tokens: 35, cache_read_input_tokens: 100 },
+        usage: {
+          input_tokens: 120,
+          output_tokens: 35,
+          cache_read_input_tokens: 100,
+        },
       });
 
     const result = await driver.invoke(baseOpts);
-    expect(result.toolCalls).toEqual([{ name: 'create_invoice', args: { customer_name: 'Acme' } }]);
+    expect(result.toolCalls).toEqual([
+      { name: 'create_invoice', args: { customer_name: 'Acme' } },
+    ]);
     expect(result.tokens).toEqual({ in: 120, out: 35, cached: 100 });
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
   });
@@ -54,22 +68,36 @@ describe('AnthropicDriver', () => {
   });
 
   it('throws PROVIDER_RATE_LIMIT on 429', async () => {
-    nock('https://api.anthropic.com').post('/v1/messages').reply(429, { error: { message: 'rate' } });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({ code: 'PROVIDER_RATE_LIMIT' });
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(429, { error: { message: 'rate' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_RATE_LIMIT',
+    });
   });
 
   it('throws PROVIDER_AUTH_FAIL on 401', async () => {
-    nock('https://api.anthropic.com').post('/v1/messages').reply(401, { error: { message: 'auth' } });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({ code: 'PROVIDER_AUTH_FAIL' });
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(401, { error: { message: 'auth' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_AUTH_FAIL',
+    });
   });
 
   it('throws PROVIDER_5XX on 503', async () => {
-    nock('https://api.anthropic.com').post('/v1/messages').reply(503, { error: { message: 'down' } });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({ code: 'PROVIDER_5XX' });
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(503, { error: { message: 'down' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_5XX',
+    });
   });
 
   it('throws PROVIDER_AUTH_FAIL when apiKey is missing', async () => {
-    await expect(driver.invoke({ ...baseOpts, apiKey: undefined })).rejects.toMatchObject({
+    await expect(
+      driver.invoke({ ...baseOpts, apiKey: undefined }),
+    ).rejects.toMatchObject({
       code: 'PROVIDER_AUTH_FAIL',
     });
   });
