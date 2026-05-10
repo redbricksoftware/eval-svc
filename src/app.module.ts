@@ -4,6 +4,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { evalDataSource } from './data-source';
 import { HealthModule } from './health/health.module';
+import { McpServerModule } from './llmMcpClient/mcpServer/mcp-server.module';
 import { TestCasesModule } from './test-cases/test-cases.module';
 
 @Module({
@@ -15,6 +16,7 @@ import { TestCasesModule } from './test-cases/test-cases.module';
       autoLoadEntities: true,
     }),
     HealthModule,
+    McpServerModule,
     TestCasesModule,
   ],
 })
