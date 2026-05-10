@@ -1,0 +1,20 @@
+import { DataSource } from 'typeorm';
+import { config } from 'dotenv';
+
+config();
+
+const isTest = process.env.NODE_ENV === 'test';
+
+export const evalDataSource = new DataSource({
+  type: 'postgres',
+  host: process.env.DB_HOST ?? 'localhost',
+  port: Number(process.env.DB_PORT ?? 5432),
+  username: process.env.DB_USER ?? 'postgres',
+  password: process.env.DB_PASSWORD ?? '',
+  database: process.env.DB_NAME ?? (isTest ? 'kineticflux_eval_test' : 'kineticflux_eval'),
+  entities: [__dirname + '/../node_modules/@kineticflux/shared-dto/dist/eval/**/*.entity.{ts,js}'],
+  migrations: [__dirname + '/migrations/*.{ts,js}'],
+  migrationsRun: false,
+  synchronize: false,
+  logging: process.env.DB_LOGGING === 'true',
+});
