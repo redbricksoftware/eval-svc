@@ -21,3 +21,18 @@ export class DriverError extends Error {
     this.name = 'DriverError';
   }
 }
+
+/**
+ * Maps an HTTP status code to a DriverErrorCode for the standard cases.
+ * Returns null when the status doesn't fall into a recognized bucket — the
+ * caller should fall back to provider-specific signals (timeout, message text).
+ */
+export function driverErrorCodeForStatus(
+  status: number | undefined,
+): DriverErrorCode | null {
+  if (status === 429) return 'PROVIDER_RATE_LIMIT';
+  if (status === 401 || status === 403) return 'PROVIDER_AUTH_FAIL';
+  if (typeof status === 'number' && status >= 500 && status < 600)
+    return 'PROVIDER_5XX';
+  return null;
+}
