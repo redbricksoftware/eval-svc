@@ -1,0 +1,73 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
+import { DriverError } from '../errors';
+import { extractOpenAICompatibleToolCalls, toOpenAICompatibleTools } from '../toolTranslator';
+
+export class OllamaDriver implements LLMDriver {
+  readonly provider = EvalProviderENUM.OLLAMA;
+
+  async invoke(opts: DriverInvokeOpts): Promise<DriverResult> {
+    const baseUrl = opts.baseUrl ?? 'http://localhost:11434';
+    const start = Date.now();
+
+    let resp: Response;
+    try {
+      resp = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: opts.modelId,
+          messages: [
+            { role: 'system', content: opts.systemPrompt },
+            { role: 'user', content: opts.userPrompt },
+          ],
+          tools: toOpenAICompatibleTools(opts.tools),
+          tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
+        }),
+        signal: opts.abortSignal,
+      });
+    } catch (e) {
+      const msg = (e as { message?: string })?.message ?? 'fetch failed';
+      if ((e as { name?: string })?.name === 'AbortError') {
+        throw new DriverError('PROVIDER_TIMEOUT', msg, e);
+      }
+      throw new DriverError('PROVIDER_5XX', msg, e);
+    }
+
+    if (resp.status === 429) throw new DriverError('PROVIDER_RATE_LIMIT', 'Ollama 429');
+    if (resp.status === 401 || resp.status === 403) {
+      throw new DriverError('PROVIDER_AUTH_FAIL', `Ollama ${resp.status}`);
+    }
+    if (resp.status >= 500) throw new DriverError('PROVIDER_5XX', `Ollama ${resp.status}`);
+
+    const raw = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string; tool_calls?: unknown[] } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+
+    const toolCalls = extractOpenAICompatibleToolCalls(raw);
+    const message = raw.choices?.[0]?.message;
+    const text = message?.content ?? null;
+
+    // MODEL_TOOL_UNSUPPORTED — no tool_calls AND (no message OR empty content
+    // with no tool_calls). The cell loop translates "empty toolCalls + prose"
+    // (i.e. text non-empty) to NO_TOOL_CALL upstream — that's not our job here.
+    if (
+      toolCalls.length === 0 &&
+      (!message || (text === '' && !message.tool_calls))
+    ) {
+      throw new DriverError(
+        'MODEL_TOOL_UNSUPPORTED',
+        `Ollama model ${opts.modelId} returned no tool call and no prose — likely missing tool support`,
+      );
+    }
+
+    return {
+      rawResponse: raw,
+      toolCalls,
+      textContent: text,
+      tokens: { in: raw.usage?.prompt_tokens ?? 0, out: raw.usage?.completion_tokens ?? 0 },
+      latencyMs: Date.now() - start,
+    };
+  }
+}
