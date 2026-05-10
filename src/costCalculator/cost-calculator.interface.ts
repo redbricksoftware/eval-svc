@@ -1,0 +1,23 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+
+export interface CostCalcInput {
+  provider: EvalProviderENUM;
+  modelId: string;
+  tokens: { in: number; out: number; cached?: number };
+}
+
+/**
+ * Returns USD cost for the given token usage. Returns null when the
+ * (provider, modelId) pair is unknown so the cell can persist costUsd=NULL
+ * with errorCode COST_CALC_UNAVAILABLE.
+ */
+export interface CostCalculator {
+  calculateCost(input: CostCalcInput): Promise<number | null>;
+  /** Pre-call estimate from prompt size (chars). */
+  estimateCost(input: {
+    provider: EvalProviderENUM;
+    modelId: string;
+    promptChars: number;
+    expectedOutputTokens?: number;
+  }): Promise<number | null>;
+}
