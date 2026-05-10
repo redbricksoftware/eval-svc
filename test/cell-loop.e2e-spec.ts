@@ -21,7 +21,9 @@ describe('CellLoop end-to-end', () => {
       imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, transform: true }),
+    );
     await app.listen(0);
     const server = app.getHttpServer() as http.Server;
     const addr = server.address();
@@ -38,7 +40,10 @@ describe('CellLoop end-to-end', () => {
   it('happy path: MockLLMDriver returns a tool call → server captures → cell DTO populated', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
       toolCalls: [
-        { name: 'create_invoice', args: { customer_name: 'Acme', amount_usd: 100 } },
+        {
+          name: 'create_invoice',
+          args: { customer_name: 'Acme', amount_usd: 100 },
+        },
       ],
       tokens: { in: 50, out: 25 },
       latencyMs: 5,

@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import type { McpToolDef } from '../types';
 import { McpSessionRegistry } from './mcp-session.registry';
 
@@ -44,7 +47,7 @@ export class McpServerService {
 
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const name = req.params.name;
-      const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+      const args = req.params.arguments ?? {};
       this.registry.recordCall(sessionToken, name, args);
       return STUB_SUCCESS;
     });
@@ -63,7 +66,9 @@ export class McpServerService {
   }
 
   /** Test seam: simulate a `tools/list` invocation without going through the transport. */
-  async simulateListTools(sessionToken: string): Promise<{ tools: Array<{ name: string }> }> {
+  async simulateListTools(
+    sessionToken: string,
+  ): Promise<{ tools: Array<{ name: string }> }> {
     this.serverFor(sessionToken);
     return {
       tools: this.registry.tools(sessionToken).map((t) => ({ name: t.name })),

@@ -35,7 +35,11 @@ export class McpSessionRegistry {
     return this.bySessionToken.get(sessionToken)?.cellId ?? null;
   }
 
-  recordCall(sessionToken: string, name: string, args: Record<string, unknown>): void {
+  recordCall(
+    sessionToken: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): void {
     const s = this.bySessionToken.get(sessionToken);
     if (!s) return;
     if (s.capture !== null) return; // ignore subsequent — first wins

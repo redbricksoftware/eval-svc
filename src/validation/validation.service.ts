@@ -20,7 +20,9 @@ export interface JudgeRequest {
   judgeModelOverride?: string;
 }
 
-export type JudgeFn = (req: JudgeRequest) => Promise<{ equivalent: boolean; reasoning: string }>;
+export type JudgeFn = (
+  req: JudgeRequest,
+) => Promise<{ equivalent: boolean; reasoning: string }>;
 
 export interface ValidationInput {
   capturedToolName: string | null;
@@ -48,7 +50,9 @@ export class ValidationService {
       result.toolNamePassed = input.capturedToolName === input.expectedToolName;
     } else {
       const allowed = input.rules.toolNameOneOf ?? [];
-      result.toolNamePassed = input.capturedToolName !== null && allowed.includes(input.capturedToolName);
+      result.toolNamePassed =
+        input.capturedToolName !== null &&
+        allowed.includes(input.capturedToolName);
     }
     if (!result.toolNamePassed) return result;
 
@@ -56,7 +60,11 @@ export class ValidationService {
 
     // 2. Per-field validation
     for (const rule of input.rules.fields) {
-      const fieldResult = await this.evaluateField(rule, captured, input.capturedToolName ?? '');
+      const fieldResult = await this.evaluateField(
+        rule,
+        captured,
+        input.capturedToolName ?? '',
+      );
       result.fields.push(fieldResult);
       if (fieldResult.judgeReasoning) result.judgeUsed = true;
     }
@@ -67,7 +75,8 @@ export class ValidationService {
     if (input.rules.payloadJudge?.enabled) {
       const trigger =
         input.rules.payloadJudge.invokeWhen === 'ALWAYS' ||
-        (input.rules.payloadJudge.invokeWhen === 'ANY_FIELD_FAIL' && !fieldsPassed);
+        (input.rules.payloadJudge.invokeWhen === 'ANY_FIELD_FAIL' &&
+          !fieldsPassed);
 
       if (trigger) {
         result.judgeUsed = true;
@@ -100,7 +109,11 @@ export class ValidationService {
     captured: Record<string, unknown>,
     capturedToolName: string,
   ): Promise<EvalFieldValidationResultDTO> {
-    const queried = JSONPath({ path: rule.path, json: captured, wrap: true }) as unknown[];
+    const queried = JSONPath({
+      path: rule.path,
+      json: captured,
+      wrap: true,
+    });
     const isPresent = queried.length > 0;
     const actual = isPresent ? queried[0] : undefined;
 
@@ -160,7 +173,15 @@ export class ValidationService {
     });
     if (m.outcome === MatcherOutcome.LLM_JUDGE_DEFER) {
       // Defensive — shouldn't happen since we handle LLM_JUDGE above, but keeps the type system happy.
-      return { path: rule.path, presence: rule.presence, matcher: rule.matcher, expected: rule.expected, actual, passed: false, reason: 'unexpected judge defer' };
+      return {
+        path: rule.path,
+        presence: rule.presence,
+        matcher: rule.matcher,
+        expected: rule.expected,
+        actual,
+        passed: false,
+        reason: 'unexpected judge defer',
+      };
     }
     return {
       path: rule.path,
