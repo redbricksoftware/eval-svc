@@ -131,43 +131,99 @@ describe('RunsService', () => {
   });
 
   describe('finalize', () => {
-    // M2 fix: finalize now uses a single atomic UPDATE query rather than a
-    // findOne + update pair. Tests assert on runsRepo.query instead of
-    // runsRepo.update, and verify the correct enum values are passed.
+    // Counter-drift fix: finalize now recomputes all counters from run_cells
+    // aggregation instead of relying on incremental worker deltas. This makes
+    // it safe for per-cell reruns where the worker may have double-counted.
 
-    it('issues a single UPDATE query for COMPLETED case', async () => {
+    it('issues a single UPDATE … FROM (SELECT agg) query', async () => {
       runsRepo.query.mockResolvedValue([]);
       await service.finalize('run-1');
-      expect(runsRepo.query).toHaveBeenCalledWith(
-        expect.stringContaining('UPDATE runs'),
-        expect.arrayContaining([
-          'run-1',
-          EvalRunStatusENUM.FAILED,
-          EvalRunStatusENUM.COMPLETED,
-        ]),
-      );
+      expect(runsRepo.query).toHaveBeenCalledTimes(1);
+      const [sql] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('UPDATE runs');
+      expect(sql).toContain('FROM (');
+      expect(sql).toContain('run_cells');
+      expect(sql).toContain('COUNT(*)');
       // Should not use the old two-step path
       expect(runsRepo.update).not.toHaveBeenCalled();
     });
 
-    it('uses FAILED status value as the CASE branch for all-errored runs', async () => {
-      // The SQL CASE logic lives in the DB; the service just passes the enum
-      // values in the right positional slots: $2 = FAILED, $3 = COMPLETED.
-      // Verify the parameter order is correct regardless of DB result.
+    it('passes FAILED as $2 and COMPLETED as $3 (correct positional order)', async () => {
       runsRepo.query.mockResolvedValue([]);
       await service.finalize('run-1');
       const [, params] = runsRepo.query.mock.calls[0] as [
         string,
         [string, string, string],
       ];
-      expect(params[0]).toBe('run-1'); // $1 = id
-      expect(params[1]).toBe(EvalRunStatusENUM.FAILED); // $2 = FAILED branch
+      expect(params[0]).toBe('run-1');                    // $1 = id
+      expect(params[1]).toBe(EvalRunStatusENUM.FAILED);   // $2 = FAILED branch
       expect(params[2]).toBe(EvalRunStatusENUM.COMPLETED); // $3 = ELSE branch
     });
 
     it('returns without error even if query returns nothing (run not found)', async () => {
       runsRepo.query.mockResolvedValue([]);
       await expect(service.finalize('missing')).resolves.not.toThrow();
+    });
+  });
+
+  describe('resetForRerun', () => {
+    it('resets completed/passed/failed/errored counters to 0 and status to RUNNING', async () => {
+      runsRepo.update.mockResolvedValue({ affected: 1 });
+      await service.resetForRerun('run-1');
+      expect(runsRepo.update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({
+          status: EvalRunStatusENUM.RUNNING,
+          completedCells: 0,
+          passedCells: 0,
+          failedCells: 0,
+          erroredCells: 0,
+          completedAt: null,
+        }),
+      );
+    });
+
+    it('does NOT touch totalCells (shape of run, not cumulative)', async () => {
+      runsRepo.update.mockResolvedValue({ affected: 1 });
+      await service.resetForRerun('run-1');
+      const [, updatePayload] = runsRepo.update.mock.calls[0] as [
+        string,
+        Record<string, unknown>,
+      ];
+      expect(updatePayload).not.toHaveProperty('totalCells');
+    });
+  });
+
+  describe('counter-drift regression: per-cell rerun should not double-count', () => {
+    // Simulates the sequence:
+    //   1. Full run completes (2 cells FAILED) → counters reach totalCells=2, completedCells=2, failedCells=2
+    //   2. Per-cell rerun: resetForRerun zeros the counters
+    //   3. Worker runs the single cell, increments completedCells+1 / failedCells+1
+    //   4. finalize recomputes from run_cells aggregation → counters = actual cell count, not 3
+    //
+    // The service-layer parts we can assert on:
+    //   - resetForRerun zeros the counters before re-enqueueing
+    //   - finalize uses aggregation SQL (not cumulative add), so it will reflect
+    //     exactly what run_cells contains at the time it runs
+
+    it('resetForRerun zeros counters before the worker fires', async () => {
+      runsRepo.update.mockResolvedValue({ affected: 1 });
+      // Simulated state after a full completed run
+      await service.resetForRerun('run-1');
+      expect(runsRepo.update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({ completedCells: 0, failedCells: 0 }),
+      );
+    });
+
+    it('finalize SQL reads from run_cells, not from stale incremental counters', async () => {
+      runsRepo.query.mockResolvedValue([]);
+      await service.finalize('run-1');
+      const [sql] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      // Must aggregate from run_cells — this is the guard against counter drift
+      expect(sql).toMatch(/FROM\s*\(/);
+      expect(sql).toContain('run_cells');
+      expect(sql).toContain('COUNT(*)');
     });
   });
 });

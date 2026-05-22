@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
 import { RunCellDTO } from '@kineticflux/shared-dto/dist/eval/run-cell.dto';
@@ -6,6 +6,7 @@ import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
+import { RunsService } from '../runs/runs.service';
 
 export interface ListForRunOpts {
   status?: string;
@@ -19,6 +20,8 @@ export class RunCellsService {
     @InjectRepository(RunCellEntity)
     private readonly cells: Repository<RunCellEntity>,
     private readonly queueService: EvalCellQueueService,
+    @Inject(forwardRef(() => RunsService))
+    private readonly runsService: RunsService,
   ) {}
 
   async getById(id: string): Promise<RunCellDTO> {
@@ -44,6 +47,7 @@ export class RunCellsService {
     const cell = await this.cells.findOne({ where: { id: cellId } });
     if (!cell) throw new NotFoundException(`run cell ${cellId} not found`);
 
+    // Reset cell back to RUNNING state, clearing prior result fields.
     await this.cells.query(
       `UPDATE run_cells SET
         status = $1,
@@ -56,8 +60,16 @@ export class RunCellsService {
         "errorMessage" = NULL,
         "completedAt" = NULL
       WHERE id = $3`,
-      [EvalRunCellStatusENUM.RUNNING, cell.attempt + 1, cellId],
+      [EvalRunCellStatusENUM.PENDING, cell.attempt + 1, cellId],
     );
+
+    // Reset the parent run's cumulative counters to 0 and mark it RUNNING.
+    // finalize() will rebuild the counters from run_cells aggregation, so any
+    // incremental worker deltas accumulated before finalize are overwritten
+    // atomically. Without this reset, the worker's +1 increments on finalize
+    // double-count cells that already contributed counters in a prior completion
+    // of this run (the counter-drift bug).
+    await this.runsService.resetForRerun(cell.runId);
 
     await this.queueService.enqueueCell(
       { cellId, runId: cell.runId },

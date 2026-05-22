@@ -158,6 +158,26 @@ export class RunsService {
     });
   }
 
+  /**
+   * Reset the run back to RUNNING and zero-out all cumulative counters
+   * (completed/passed/failed/errored) in preparation for a per-cell rerun.
+   * totalCells is intentionally untouched — it describes the shape of the run
+   * (number of cells), not a cumulative history count.
+   * finalize() will rebuild the counters from run_cells aggregation, so the
+   * incremental deltas applied by the worker before finalize runs are
+   * harmless — they are overwritten atomically.
+   */
+  async resetForRerun(id: string): Promise<void> {
+    await this.runs.update(id, {
+      status: EvalRunStatusENUM.RUNNING,
+      completedCells: 0,
+      passedCells: 0,
+      failedCells: 0,
+      erroredCells: 0,
+      completedAt: null,
+    } as never);
+  }
+
   async incrementCounters(id: string, deltas: CounterDeltas): Promise<void> {
     await this.runs.query(
       `UPDATE runs SET
@@ -179,18 +199,38 @@ export class RunsService {
   }
 
   async finalize(id: string): Promise<void> {
-    // Single atomic statement: no findOne + update race even if two finalize jobs
-    // somehow fire concurrently (M2 fix). The CASE expression mirrors the previous
-    // two-step logic: all cells errored → FAILED, otherwise → COMPLETED.
-    // The WHERE id = $1 guard makes this a safe no-op if the run doesn't exist.
+    // Recompute all counters from run_cells aggregation rather than relying on
+    // incremental worker updates. This makes finalize idempotent and safe for
+    // per-cell reruns: the worker may have accumulated double-counts in the
+    // interim, but finalize always resets to the ground truth before setting
+    // terminal status. The CASE expression: all cells errored → FAILED, otherwise
+    // → COMPLETED. The WHERE id = $1 guard makes this a safe no-op if the run
+    // doesn't exist.
     await this.runs.query(
-      `UPDATE runs
-       SET status = CASE
-         WHEN "erroredCells" > 0 AND "erroredCells" = "totalCells" THEN $2::eval_run_status_enum
-         ELSE $3::eval_run_status_enum
-       END,
-       "completedAt" = NOW()
-       WHERE id = $1`,
+      `UPDATE runs r
+       SET
+         "completedCells" = agg."completedCells",
+         "passedCells"    = agg."passedCells",
+         "failedCells"    = agg."failedCells",
+         "erroredCells"   = agg."erroredCells",
+         "totalCostUsd"   = agg."totalCostUsd",
+         status = CASE
+           WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells" THEN $2::eval_run_status_enum
+           ELSE $3::eval_run_status_enum
+         END,
+         "completedAt" = NOW()
+       FROM (
+         SELECT
+           COUNT(*)                                                              AS "completedCells",
+           COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum) AS "passedCells",
+           COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum) AS "failedCells",
+           COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
+           COALESCE(SUM("costUsd"), 0)                                          AS "totalCostUsd"
+         FROM run_cells
+         WHERE "runId" = $1
+           AND status IN ('PASSED'::eval_run_cell_status_enum, 'FAILED'::eval_run_cell_status_enum, 'ERRORED'::eval_run_cell_status_enum)
+       ) agg
+       WHERE r.id = $1`,
       [id, EvalRunStatusENUM.FAILED, EvalRunStatusENUM.COMPLETED],
     );
   }

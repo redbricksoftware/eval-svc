@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RunEntity } from './entities/run.entity';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
@@ -12,7 +12,9 @@ import { SseEventBus } from '../sse/sse-event-bus';
 @Module({
   imports: [
     TypeOrmModule.forFeature([RunEntity, RunCellEntity]),
-    RunCellsModule,
+    // forwardRef breaks the RunsModule ↔ RunCellsModule circular dependency.
+    // RunCellsService now depends on RunsService (resetForRerun).
+    forwardRef(() => RunCellsModule),
     TestCasesModule,
   ],
   controllers: [RunsController, TestCaseRunsController],

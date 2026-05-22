@@ -1,7 +1,8 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RunCellEntity } from './entities/run-cell.entity';
 import { RunCellsService } from './run-cells.service';
+import { RunsModule } from '../runs/runs.module';
 
 // EvalCellQueueService is intentionally NOT listed as a provider here.
 // It is provided by the @Global EvalQueueModule (src/workers/eval-queue.module.ts)
@@ -9,7 +10,13 @@ import { RunCellsService } from './run-cells.service';
 // duplicate provider here resolved to a broken instance (all @InjectQueue()
 // params were undefined) that made enqueueCell a silent no-op.
 @Module({
-  imports: [TypeOrmModule.forFeature([RunCellEntity])],
+  imports: [
+    TypeOrmModule.forFeature([RunCellEntity]),
+    // forwardRef breaks the RunsModule ↔ RunCellsModule circular dependency.
+    // RunsModule imports RunCellsModule; RunCellsService needs RunsService for
+    // resetForRerun(). NestJS resolves forwardRef pairs at bootstrap time.
+    forwardRef(() => RunsModule),
+  ],
   providers: [RunCellsService],
   exports: [RunCellsService],
 })
