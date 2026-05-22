@@ -1,4 +1,5 @@
 import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { RunCellsService } from './run-cells.service';
@@ -35,6 +36,7 @@ describe('RunCellsService', () => {
     query: jest.Mock;
     save: jest.Mock;
     create: jest.Mock;
+    manager: { transaction: jest.Mock };
   };
   let queueService: { enqueueCell: jest.Mock };
   let runsService: {
@@ -51,6 +53,7 @@ describe('RunCellsService', () => {
       query: jest.fn(),
       save: jest.fn(),
       create: jest.fn((data) => data),
+      manager: { transaction: jest.fn() },
     };
     queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
     runsService = {
@@ -69,7 +72,7 @@ describe('RunCellsService', () => {
   });
 
   describe('addCellAndRun', () => {
-    it('inserts a PENDING cell, bumps totalCells, resets counters, and enqueues', async () => {
+    it('inserts a PENDING cell, bumps totalCells, resets counters, and enqueues in correct order', async () => {
       runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
       testCasesService.findById.mockResolvedValue({
         id: 'tc-1',
@@ -78,8 +81,17 @@ describe('RunCellsService', () => {
           { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
         ],
       });
+      // app-level pre-check: no existing cell
       cellsRepo.findOne.mockResolvedValueOnce(null);
-      cellsRepo.save.mockImplementation(async (data) => data);
+
+      const emSave = jest.fn().mockImplementation(async (_, data) => data);
+      const emQuery = jest.fn().mockResolvedValue(undefined);
+      const emUpdate = jest.fn().mockResolvedValue(undefined);
+      cellsRepo.manager.transaction = jest.fn().mockImplementation(async (fn) =>
+        fn({ save: emSave, query: emQuery, update: emUpdate }),
+      );
+
+      // post-txn findOne to hydrate the DTO
       cellsRepo.findOne.mockResolvedValueOnce(
         makeCell({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }),
       );
@@ -90,7 +102,9 @@ describe('RunCellsService', () => {
         'qwen3.6:latest',
       );
 
-      expect(cellsRepo.save).toHaveBeenCalledWith(
+      // EntityManager save called with the right shape
+      expect(emSave).toHaveBeenCalledWith(
+        expect.anything(), // RunCellEntity constructor ref
         expect.objectContaining({
           runId: 'run-1',
           provider: EvalProviderENUM.OLLAMA,
@@ -98,13 +112,28 @@ describe('RunCellsService', () => {
           status: EvalRunCellStatusENUM.PENDING,
         }),
       );
-      expect(runsService.incrementTotalCells).toHaveBeenCalledWith('run-1', 1);
-      expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
+      // EntityManager query called to bump totalCells
+      expect(emQuery).toHaveBeenCalledWith(
+        expect.stringContaining('"totalCells"'),
+        expect.arrayContaining([1, 'run-1']),
+      );
+      // EntityManager update called to reset the run counters
+      expect(emUpdate).toHaveBeenCalled();
+
+      // enqueueCell fires AFTER the transaction
       expect(queueService.enqueueCell).toHaveBeenCalledWith(
         expect.objectContaining({ runId: 'run-1' }),
         EvalProviderENUM.OLLAMA,
       );
       expect(result.provider).toBe(EvalProviderENUM.OLLAMA);
+
+      // Call ORDER: save → query → update, then enqueueCell after transaction
+      expect(emSave.mock.invocationCallOrder[0])
+        .toBeLessThan(emQuery.mock.invocationCallOrder[0]);
+      expect(emQuery.mock.invocationCallOrder[0])
+        .toBeLessThan(emUpdate.mock.invocationCallOrder[0]);
+      expect(emUpdate.mock.invocationCallOrder[0])
+        .toBeLessThan(queueService.enqueueCell.mock.invocationCallOrder[0]);
     });
 
     it('throws ConflictException when a cell already exists for (provider, modelId)', async () => {
@@ -120,7 +149,7 @@ describe('RunCellsService', () => {
       await expect(
         service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
       ).rejects.toBeInstanceOf(ConflictException);
-      expect(cellsRepo.save).not.toHaveBeenCalled();
+      expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
 
@@ -134,7 +163,7 @@ describe('RunCellsService', () => {
       await expect(
         service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
       ).rejects.toBeInstanceOf(BadRequestException);
-      expect(cellsRepo.save).not.toHaveBeenCalled();
+      expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException when run does not exist', async () => {
@@ -142,6 +171,27 @@ describe('RunCellsService', () => {
       await expect(
         service.addCellAndRun('bad-run', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('translates Postgres 23505 (unique_violation) to ConflictException', async () => {
+      runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
+      testCasesService.findById.mockResolvedValue({
+        id: 'tc-1',
+        models: [{ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }],
+      });
+      // app-level pre-check passes (null), but DB constraint fires inside txn
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+
+      const dbError = Object.assign(
+        new QueryFailedError('insert into run_cells', [], new Error('dup key')),
+        { driverError: { code: '23505' } },
+      );
+      cellsRepo.manager.transaction = jest.fn().mockRejectedValue(dbError);
+
+      await expect(
+        service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
   });
 });
