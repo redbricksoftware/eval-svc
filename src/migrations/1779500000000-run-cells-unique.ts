@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class RunCellsUnique1748044800000 implements MigrationInterface {
-  name = 'RunCellsUnique1748044800000';
+export class RunCellsUnique1779500000000 implements MigrationInterface {
+  name = 'RunCellsUnique1779500000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(
