@@ -1,12 +1,21 @@
-import { forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  forwardRef,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
+import { v7 as uuidv7 } from 'uuid';
 import { RunCellDTO } from '@kineticflux/shared-dto/dist/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
 import { RunsService } from '../runs/runs.service';
+import { TestCasesService } from '../test-cases/test-cases.service';
 
 export interface ListForRunOpts {
   status?: string;
@@ -22,6 +31,7 @@ export class RunCellsService {
     private readonly queueService: EvalCellQueueService,
     @Inject(forwardRef(() => RunsService))
     private readonly runsService: RunsService,
+    private readonly testCasesService: TestCasesService,
   ) {}
 
   async getById(id: string): Promise<RunCellDTO> {
@@ -78,6 +88,69 @@ export class RunCellsService {
 
     const updated = await this.cells.findOne({ where: { id: cellId } });
     return this.toDTO(updated!);
+  }
+
+  async addCellAndRun(
+    runId: string,
+    provider: EvalProviderENUM,
+    modelId: string,
+  ): Promise<RunCellDTO> {
+    // Throws NotFoundException via runsService if the run doesn't exist.
+    const run = await this.runsService.getById(runId);
+    const testCase = await this.testCasesService.findById(run.testCaseId);
+
+    const inConfig = testCase.models.some(
+      (m) => m.provider === provider && m.modelId === modelId,
+    );
+    if (!inConfig) {
+      throw new BadRequestException(
+        `model ${provider}/${modelId} is not in test case ${run.testCaseId}.models`,
+      );
+    }
+
+    const existing = await this.cells.findOne({
+      where: { runId, provider, modelId },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `cell already exists for run ${runId} / ${provider} / ${modelId}`,
+      );
+    }
+
+    const cellId = uuidv7();
+    const now = new Date();
+    const entity = this.cells.create({
+      id: cellId,
+      runId,
+      provider,
+      modelId,
+      status: EvalRunCellStatusENUM.PENDING,
+      capturedOutput: null,
+      capturedJson: null,
+      judgeVerdict: null,
+      diffSummary: null,
+      tokensIn: 0,
+      tokensOut: 0,
+      latencyMs: 0,
+      costUsd: null,
+      errorCode: null,
+      errorMessage: null,
+      attempt: 0,
+      createdAt: now,
+      completedAt: null,
+    });
+    await this.cells.save(entity);
+
+    await this.runsService.incrementTotalCells(runId, 1);
+    // resetForRerun flips status to RUNNING and zeros cumulative counters;
+    // finalize() rebuilds them from run_cells aggregation when the new cell
+    // terminates, so the math stays correct.
+    await this.runsService.resetForRerun(runId);
+
+    await this.queueService.enqueueCell({ cellId, runId }, provider);
+
+    const saved = await this.cells.findOne({ where: { id: cellId } });
+    return this.toDTO(saved!);
   }
 
   toDTO(cell: RunCellEntity): RunCellDTO {

@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RunCellEntity } from './entities/run-cell.entity';
 import { RunCellsService } from './run-cells.service';
 import { RunsModule } from '../runs/runs.module';
+import { TestCasesModule } from '../test-cases/test-cases.module';
 
 // EvalCellQueueService is intentionally NOT listed as a provider here.
 // It is provided by the @Global EvalQueueModule (src/workers/eval-queue.module.ts)
@@ -16,6 +17,7 @@ import { RunsModule } from '../runs/runs.module';
     // RunsModule imports RunCellsModule; RunCellsService needs RunsService for
     // resetForRerun(). NestJS resolves forwardRef pairs at bootstrap time.
     forwardRef(() => RunsModule),
+    TestCasesModule,
   ],
   providers: [RunCellsService],
   exports: [RunCellsService],
