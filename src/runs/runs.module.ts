@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RunEntity } from './entities/run.entity';
+import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
 import { RunsService } from './runs.service';
 import { RunsController } from './runs.controller';
 import { TestCaseRunsController } from './test-case-runs.controller';
@@ -10,7 +11,7 @@ import { SseEventBus } from '../sse/sse-event-bus';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RunEntity]),
+    TypeOrmModule.forFeature([RunEntity, RunCellEntity]),
     RunCellsModule,
     TestCasesModule,
   ],

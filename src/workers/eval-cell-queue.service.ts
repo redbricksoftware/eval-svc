@@ -3,9 +3,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 
-// Main queue names
-export const EVAL_CELL_QUEUE = 'eval:cell';
-export const EVAL_RUN_FINALIZE_QUEUE = 'eval:run-finalize';
+// Main queue names. BullMQ disallows `:` in queue names (it reserves the
+// colon for its own Redis key separator), so we use `-`.
+export const EVAL_CELL_QUEUE = 'eval-cell';
+export const EVAL_RUN_FINALIZE_QUEUE = 'eval-run-finalize';
 
 /**
  * Per-provider sub-queue names (spec §10 — per-provider rate limits).
@@ -15,10 +16,10 @@ export const EVAL_RUN_FINALIZE_QUEUE = 'eval:run-finalize';
  *   Gemini:    60 req/min
  *   Ollama:    unlimited (no limiter)
  */
-export const EVAL_CELL_QUEUE_ANTHROPIC = 'eval:cell:anthropic';
-export const EVAL_CELL_QUEUE_OPENAI = 'eval:cell:openai';
-export const EVAL_CELL_QUEUE_GEMINI = 'eval:cell:gemini';
-export const EVAL_CELL_QUEUE_OLLAMA = 'eval:cell:ollama';
+export const EVAL_CELL_QUEUE_ANTHROPIC = 'eval-cell-anthropic';
+export const EVAL_CELL_QUEUE_OPENAI = 'eval-cell-openai';
+export const EVAL_CELL_QUEUE_GEMINI = 'eval-cell-gemini';
+export const EVAL_CELL_QUEUE_OLLAMA = 'eval-cell-ollama';
 
 /** Maps provider enum to the sub-queue name. */
 export const PROVIDER_QUEUE_NAME: Record<EvalProviderENUM, string> = {
@@ -38,7 +39,7 @@ export interface RunFinalizePayload {
 }
 
 /**
- * Enqueues eval:cell:* (per-provider) and eval:run-finalize jobs via BullMQ.
+ * Enqueues eval-cell-* (per-provider) and eval-run-finalize jobs via BullMQ.
  * When no queue is injected (e.g. in unit tests), falls back to no-op.
  *
  * M4 fix: instead of a parallel switch that silently diverges from
@@ -95,7 +96,7 @@ export class EvalCellQueueService {
     payload: CellJobPayload,
     provider: EvalProviderENUM,
   ): Promise<void> {
-    this.log.log('Enqueuing eval:cell job', {
+    this.log.log('Enqueuing eval-cell job', {
       cellId: payload.cellId,
       runId: payload.runId,
       provider,
@@ -110,7 +111,7 @@ export class EvalCellQueueService {
   }
 
   async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
-    this.log.log('Enqueuing eval:run-finalize job', { runId: payload.runId });
+    this.log.log('Enqueuing eval-run-finalize job', { runId: payload.runId });
     if (this.finalizeQueue) {
       await this.finalizeQueue.add('finalize', payload);
     }
