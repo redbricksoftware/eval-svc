@@ -1,8 +1,9 @@
-import { Column, Entity, ManyToOne, PrimaryColumn } from 'typeorm';
+import { Column, Entity, ManyToOne, PrimaryColumn, Unique } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { RunEntity } from '../../runs/entities/run.entity';
 
+@Unique('uniq_run_cells_run_provider_model', ['runId', 'provider', 'modelId'])
 @Entity('run_cells')
 export class RunCellEntity {
   @PrimaryColumn('uuid')

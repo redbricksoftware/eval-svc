@@ -7,14 +7,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, Repository } from 'typeorm';
+import { FindOptionsWhere, QueryFailedError, Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { RunCellDTO } from '@kineticflux/shared-dto/dist/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity';
+import { RunEntity } from '../runs/entities/run.entity';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
 import { RunsService } from '../runs/runs.service';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
 import { TestCasesService } from '../test-cases/test-cases.service';
 
 export interface ListForRunOpts {
@@ -139,14 +141,44 @@ export class RunCellsService {
       createdAt: now,
       completedAt: null,
     });
-    await this.cells.save(entity);
 
-    await this.runsService.incrementTotalCells(runId, 1);
-    // resetForRerun flips status to RUNNING and zeros cumulative counters;
-    // finalize() rebuilds them from run_cells aggregation when the new cell
-    // terminates, so the math stays correct.
-    await this.runsService.resetForRerun(runId);
+    // Steps 1–3 execute atomically. If two concurrent requests both pass the
+    // app-level findOne pre-check, the unique index on (runId, provider, modelId)
+    // ensures only one INSERT succeeds; the loser gets a 23505 error caught below.
+    try {
+      await this.cells.manager.transaction(async (em) => {
+        await em.save(RunCellEntity, entity);
+        // Atomic increment — avoids read-modify-write race on totalCells.
+        await em.query(
+          `UPDATE runs SET "totalCells" = "totalCells" + $1 WHERE id = $2`,
+          [1, runId],
+        );
+        // Flip run status to RUNNING and zero cumulative counters so finalize()
+        // rebuilds them from run_cells aggregation when the new cell terminates.
+        await em.update(RunEntity, runId, {
+          status: EvalRunStatusENUM.RUNNING,
+          completedCells: 0,
+          passedCells: 0,
+          failedCells: 0,
+          erroredCells: 0,
+          completedAt: null,
+        } as never);
+      });
+    } catch (err) {
+      if (
+        err instanceof QueryFailedError &&
+        (err as QueryFailedError & { driverError?: { code?: string } }).driverError?.code ===
+          '23505'
+      ) {
+        throw new ConflictException(
+          `cell already exists for run ${runId} / ${provider} / ${modelId}`,
+        );
+      }
+      throw err;
+    }
 
+    // Enqueue AFTER the transaction commits so the worker never sees a missing
+    // cell row.
     await this.queueService.enqueueCell({ cellId, runId }, provider);
 
     const saved = await this.cells.findOne({ where: { id: cellId } });
