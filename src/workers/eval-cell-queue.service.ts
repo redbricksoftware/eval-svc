@@ -1,27 +1,46 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+
+export const EVAL_CELL_QUEUE = 'eval:cell';
+export const EVAL_RUN_FINALIZE_QUEUE = 'eval:run-finalize';
 
 export interface CellJobPayload {
   cellId: string;
   runId: string;
 }
 
+export interface RunFinalizePayload {
+  runId: string;
+}
+
 /**
- * Enqueues eval:cell jobs. In v1 this uses an in-process job queue backed
- * by BullMQ. Extracted as a service so the RunsService can be tested
- * independently by mocking this class.
+ * Enqueues eval:cell and eval:run-finalize jobs via BullMQ.
+ * When no queue is injected (e.g. in unit tests), falls back to no-op.
  */
 @Injectable()
 export class EvalCellQueueService {
   private readonly log = new Logger(EvalCellQueueService.name);
-  private readonly pendingJobs: CellJobPayload[] = [];
+
+  constructor(
+    @Optional() @InjectQueue(EVAL_CELL_QUEUE) private readonly cellQueue?: Queue<CellJobPayload>,
+    @Optional() @InjectQueue(EVAL_RUN_FINALIZE_QUEUE) private readonly finalizeQueue?: Queue<RunFinalizePayload>,
+  ) {}
 
   async enqueueCell(payload: CellJobPayload): Promise<void> {
     this.log.log('Enqueuing eval:cell job', { cellId: payload.cellId, runId: payload.runId });
-    this.pendingJobs.push(payload);
+    if (this.cellQueue) {
+      await this.cellQueue.add('process', payload, {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 1000 },
+      });
+    }
   }
 
-  /** For testing — drain pending jobs. */
-  drainPending(): CellJobPayload[] {
-    return this.pendingJobs.splice(0);
+  async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
+    this.log.log('Enqueuing eval:run-finalize job', { runId: payload.runId });
+    if (this.finalizeQueue) {
+      await this.finalizeQueue.add('finalize', payload);
+    }
   }
 }
