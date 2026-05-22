@@ -186,8 +186,8 @@ export class RunsService {
     await this.runs.query(
       `UPDATE runs
        SET status = CASE
-         WHEN "erroredCells" > 0 AND "erroredCells" = "totalCells" THEN $2
-         ELSE $3
+         WHEN "erroredCells" > 0 AND "erroredCells" = "totalCells" THEN $2::eval_run_status_enum
+         ELSE $3::eval_run_status_enum
        END,
        "completedAt" = NOW()
        WHERE id = $1`,
