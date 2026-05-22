@@ -10,8 +10,18 @@ describe('TestCasesService', () => {
   let service: TestCasesService;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DB_NAME = 'kineticflux_eval_test';
+    // Defensive guard: this suite drops + recreates tables and DELETEs rows.
+    // If env wiring is wrong (NODE_ENV not set before data-source.ts is imported)
+    // the data source falls back to the DEV database `kineticflux_eval` and the
+    // destructive ops silently wipe live dev data. Fail loud instead.
+    const dbName = (evalDataSource.options as { database?: string }).database;
+    if (dbName !== 'kineticflux_eval_test') {
+      throw new Error(
+        `Refusing to run TestCasesService spec against database "${dbName}". ` +
+          `Expected "kineticflux_eval_test". Set NODE_ENV=test before invoking jest ` +
+          `(see package.json "test" script) so evalDataSource picks the test DB at import time.`,
+      );
+    }
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
     await evalDataSource.synchronize(true);
   });
