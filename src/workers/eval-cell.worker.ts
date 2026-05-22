@@ -264,8 +264,13 @@ export class EvalCellWorkerBase extends WorkerHost {
       // Issue 8: PROVIDER_AUTH_FAIL short-circuits entire (provider, modelId) slice.
       // Mark all sibling PENDING/RUNNING cells with the same provider+model as ERRORED
       // so they don't needlessly consume queue capacity or fire LLM calls.
+      // shortCircuitSlice returns true if it already enqueued the finalize job (i.e.
+      // its own counter increments tipped completedCells >= totalCells). We must NOT
+      // re-check the finalize gate below in that case — doing so would double-enqueue
+      // and produce two finalize jobs for the same run (H2 fix).
+      let sliceEnqueuedFinalize = false;
       if (errorCode === 'PROVIDER_AUTH_FAIL') {
-        await this.shortCircuitSlice(
+        sliceEnqueuedFinalize = await this.shortCircuitSlice(
           runId,
           cell.provider,
           cell.modelId,
@@ -273,11 +278,13 @@ export class EvalCellWorkerBase extends WorkerHost {
         );
       }
 
-      // Re-check finalize gate after the current cell's counter update.
-      // (Sibling short-circuit in shortCircuitSlice handles its own gate check.)
-      const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
-        await this.queueService.enqueueRunFinalize({ runId });
+      // Re-check finalize gate after the current cell's counter update, but only
+      // if the short-circuit path didn't already enqueue it.
+      if (!sliceEnqueuedFinalize) {
+        const updatedRun = await this.runs.findOne({ where: { id: runId } });
+        if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
+          await this.queueService.enqueueRunFinalize({ runId });
+        }
       }
 
       // Re-throw so BullMQ retries retriable errors; suppress non-retriable ones.
@@ -292,13 +299,24 @@ export class EvalCellWorkerBase extends WorkerHost {
    * as ERRORED (except the already-failed cellId) and increments run counters.
    * Emits SSE cell.completed events for each. Checks finalize gate at the end.
    * Spec §13.1 — "short-circuits all cells in same (provider, modelId) slice".
+   *
+   * Returns true if this method enqueued the finalize job (so the caller can
+   * skip its own finalize re-check and avoid double-enqueueing — H2 fix).
+   *
+   * M1 — atomicity note: the find() below has a TOCTOU window: a sibling that
+   * transitions PENDING→RUNNING between the find and its per-row update will be
+   * missed by the bulk mark and complete one extra LLM call before it discovers
+   * the auth error itself. The impact is bounded (one wasted call per racing
+   * sibling); the window is tiny in practice. A fully atomic fix would use a
+   * single bulk UPDATE ... WHERE status IN ('PENDING','RUNNING') RETURNING id
+   * and drive SSE emits from the returned ids. Deferred as a follow-up.
    */
   private async shortCircuitSlice(
     runId: string,
     provider: EvalProviderENUM,
     modelId: string,
     excludeCellId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const siblings = await this.cells.find({
       where: {
         runId,
@@ -312,9 +330,10 @@ export class EvalCellWorkerBase extends WorkerHost {
     });
 
     const targets = siblings.filter((c) => c.id !== excludeCellId);
-    if (targets.length === 0) return;
+    if (targets.length === 0) return false;
 
     const now = new Date();
+    let enqueuedFinalize = false;
     for (const sibling of targets) {
       await this.cells.update(sibling.id, {
         status: EvalRunCellStatusENUM.ERRORED,
@@ -348,10 +367,12 @@ export class EvalCellWorkerBase extends WorkerHost {
       const updatedRun = await this.runs.findOne({ where: { id: runId } });
       if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
         await this.queueService.enqueueRunFinalize({ runId });
+        enqueuedFinalize = true;
         // Stop checking; finalize is enqueued at most once.
         break;
       }
     }
+    return enqueuedFinalize;
   }
 
   private getApiKey(provider: EvalProviderENUM): string | undefined {

@@ -10,6 +10,7 @@ import { RunsModule } from './runs/runs.module';
 import { EvaluatorModule } from './evaluator/evaluator.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { JudgeModule } from './judge/judge.module';
+import { WorkersModule } from './workers/workers.module';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity';
 import { RunEntity } from './runs/entities/run.entity';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity';
@@ -30,6 +31,11 @@ import { RunCellEntity } from './run-cells/entities/run-cell.entity';
     JudgeModule,
     EvaluatorModule,
     CatalogModule,
+    // WorkersModule must come after RunsModule and TestCasesModule — it imports
+    // both and registers the BullMQ Redis connection + per-provider queues + all
+    // cell/finalize workers. Without this import, queues are never bootstrapped
+    // and EvalCellQueueService.enqueueCell is a silent no-op (cells stay PENDING).
+    WorkersModule,
   ],
 })
 export class AppModule {}

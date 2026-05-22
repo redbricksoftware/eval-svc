@@ -40,10 +40,18 @@ export interface RunFinalizePayload {
 /**
  * Enqueues eval:cell:* (per-provider) and eval:run-finalize jobs via BullMQ.
  * When no queue is injected (e.g. in unit tests), falls back to no-op.
+ *
+ * M4 fix: instead of a parallel switch that silently diverges from
+ * PROVIDER_QUEUE_NAME when a new enum value is added, we build a single
+ * Map<EvalProviderENUM, Queue> in the constructor by iterating over
+ * PROVIDER_QUEUE_NAME. getProviderQueue is then a Map.get() — same source of
+ * truth. Adding a new EvalProviderENUM value only requires updating
+ * PROVIDER_QUEUE_NAME; the Map and the @InjectQueue decorators pick it up.
  */
 @Injectable()
 export class EvalCellQueueService {
   private readonly log = new Logger(EvalCellQueueService.name);
+  private readonly providerQueues: Map<EvalProviderENUM, Queue<CellJobPayload>>;
 
   constructor(
     @Optional()
@@ -61,7 +69,27 @@ export class EvalCellQueueService {
     @Optional()
     @InjectQueue(EVAL_RUN_FINALIZE_QUEUE)
     private readonly finalizeQueue?: Queue<RunFinalizePayload>,
-  ) {}
+  ) {
+    // Build a single lookup map keyed by provider enum, driven by the canonical
+    // PROVIDER_QUEUE_NAME record. Any provider missing a DI-resolved queue
+    // maps to undefined (consistent with @Optional() semantics in tests).
+    const injected: Record<string, Queue<CellJobPayload> | undefined> = {
+      [EVAL_CELL_QUEUE_ANTHROPIC]: anthropicQueue,
+      [EVAL_CELL_QUEUE_OPENAI]: openaiQueue,
+      [EVAL_CELL_QUEUE_GEMINI]: geminiQueue,
+      [EVAL_CELL_QUEUE_OLLAMA]: ollamaQueue,
+    };
+    this.providerQueues = new Map<EvalProviderENUM, Queue<CellJobPayload>>();
+    for (const [provider, queueName] of Object.entries(PROVIDER_QUEUE_NAME) as [
+      EvalProviderENUM,
+      string,
+    ][]) {
+      const q = injected[queueName];
+      if (q) {
+        this.providerQueues.set(provider, q);
+      }
+    }
+  }
 
   async enqueueCell(
     payload: CellJobPayload,
@@ -91,15 +119,6 @@ export class EvalCellQueueService {
   private getProviderQueue(
     provider: EvalProviderENUM,
   ): Queue<CellJobPayload> | undefined {
-    switch (provider) {
-      case EvalProviderENUM.ANTHROPIC:
-        return this.anthropicQueue;
-      case EvalProviderENUM.OPENAI:
-        return this.openaiQueue;
-      case EvalProviderENUM.GEMINI:
-        return this.geminiQueue;
-      case EvalProviderENUM.OLLAMA:
-        return this.ollamaQueue;
-    }
+    return this.providerQueues.get(provider);
   }
 }

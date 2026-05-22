@@ -131,34 +131,42 @@ describe('RunsService', () => {
   });
 
   describe('finalize', () => {
-    it('sets COMPLETED when not all cells errored', async () => {
-      runsRepo.findOne.mockResolvedValue(
-        makeRunEntity({ totalCells: 2, erroredCells: 1 }),
-      );
+    // M2 fix: finalize now uses a single atomic UPDATE query rather than a
+    // findOne + update pair. Tests assert on runsRepo.query instead of
+    // runsRepo.update, and verify the correct enum values are passed.
+
+    it('issues a single UPDATE query for COMPLETED case', async () => {
+      runsRepo.query.mockResolvedValue([]);
       await service.finalize('run-1');
-      expect(runsRepo.update).toHaveBeenCalledWith(
-        'run-1',
-        expect.objectContaining({
-          status: EvalRunStatusENUM.COMPLETED,
-        }),
+      expect(runsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE runs'),
+        expect.arrayContaining([
+          'run-1',
+          EvalRunStatusENUM.FAILED,
+          EvalRunStatusENUM.COMPLETED,
+        ]),
       );
+      // Should not use the old two-step path
+      expect(runsRepo.update).not.toHaveBeenCalled();
     });
 
-    it('sets FAILED when all cells errored', async () => {
-      runsRepo.findOne.mockResolvedValue(
-        makeRunEntity({ totalCells: 2, erroredCells: 2 }),
-      );
+    it('uses FAILED status value as the CASE branch for all-errored runs', async () => {
+      // The SQL CASE logic lives in the DB; the service just passes the enum
+      // values in the right positional slots: $2 = FAILED, $3 = COMPLETED.
+      // Verify the parameter order is correct regardless of DB result.
+      runsRepo.query.mockResolvedValue([]);
       await service.finalize('run-1');
-      expect(runsRepo.update).toHaveBeenCalledWith(
-        'run-1',
-        expect.objectContaining({
-          status: EvalRunStatusENUM.FAILED,
-        }),
-      );
+      const [, params] = runsRepo.query.mock.calls[0] as [
+        string,
+        [string, string, string],
+      ];
+      expect(params[0]).toBe('run-1'); // $1 = id
+      expect(params[1]).toBe(EvalRunStatusENUM.FAILED); // $2 = FAILED branch
+      expect(params[2]).toBe(EvalRunStatusENUM.COMPLETED); // $3 = ELSE branch
     });
 
-    it('returns without error when run not found', async () => {
-      runsRepo.findOne.mockResolvedValue(null);
+    it('returns without error even if query returns nothing (run not found)', async () => {
+      runsRepo.query.mockResolvedValue([]);
       await expect(service.finalize('missing')).resolves.not.toThrow();
     });
   });
