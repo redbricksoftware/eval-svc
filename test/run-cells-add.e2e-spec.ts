@@ -1,0 +1,285 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types';
+import { DataSource } from 'typeorm';
+import { v7 as uuidv7 } from 'uuid';
+import { AppModule } from '../src/app.module';
+import { evalDataSource } from '../src/data-source';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
+
+// ---------------------------------------------------------------------------
+// DB helpers — direct INSERTs to avoid BullMQ worker races
+// ---------------------------------------------------------------------------
+
+async function insertTestCase(
+  ds: DataSource,
+  id: string,
+  models: Array<{ provider: string; modelId: string }>,
+): Promise<void> {
+  await ds.query(
+    `INSERT INTO test_cases (
+       id, name, "systemPrompt", "userPrompt", "inputData",
+       "evalType", models, "createdAt", "updatedAt"
+     ) VALUES (
+       $1, $2, $3, $4, $5,
+       'JSON_EXACT', $6::jsonb, now(), now()
+     )`,
+    [id, `tc-name-${id}`, 'sys', 'user', '{}', JSON.stringify(models)],
+  );
+}
+
+async function insertRun(
+  ds: DataSource,
+  opts: {
+    id: string;
+    testCaseId: string;
+    status: EvalRunStatusENUM;
+    totalCells: number;
+    completedCells: number;
+    completedAt?: Date | null;
+  },
+): Promise<void> {
+  await ds.query(
+    `INSERT INTO runs (
+       id, "testCaseId", "testCaseSnapshot", kind, status,
+       "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+       "totalCostUsd", "completedAt", "createdAt"
+     ) VALUES (
+       $1, $2, '{}'::jsonb, 'MANUAL', $3,
+       $4, $5, 0, 0, 0,
+       0, $6, now()
+     )`,
+    [
+      opts.id,
+      opts.testCaseId,
+      opts.status,
+      opts.totalCells,
+      opts.completedCells,
+      opts.completedAt ?? null,
+    ],
+  );
+}
+
+async function insertRunCell(
+  ds: DataSource,
+  opts: {
+    id: string;
+    runId: string;
+    provider: EvalProviderENUM;
+    modelId: string;
+    status: EvalRunCellStatusENUM;
+  },
+): Promise<void> {
+  await ds.query(
+    `INSERT INTO run_cells (
+       id, "runId", provider, "modelId", status,
+       "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt"
+     ) VALUES (
+       $1, $2, $3, $4, $5,
+       0, 0, 0, 0, now()
+     )`,
+    [opts.id, opts.runId, opts.provider, opts.modelId, opts.status],
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Suite
+// ---------------------------------------------------------------------------
+
+describe('POST /runs/:id/cells (e2e)', () => {
+  let app: INestApplication<App>;
+  let ds: DataSource;
+
+  beforeAll(async () => {
+    process.env.NODE_ENV = 'test';
+    process.env.DB_NAME = 'kineticflux_eval_test';
+
+    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
+    await evalDataSource.synchronize(true);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }),
+    );
+    await app.init();
+
+    ds = app.get(DataSource);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    if (evalDataSource.isInitialized) await evalDataSource.destroy();
+  });
+
+  // -------------------------------------------------------------------------
+  // Case 1: Happy path
+  // -------------------------------------------------------------------------
+  it('201 — creates OLLAMA cell, flips run to RUNNING, increments totalCells, zeroes completedCells', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    const anthropicCellId = uuidv7();
+
+    // seed: test case with Anthropic + Ollama models
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+    ]);
+
+    // seed: run in COMPLETED state with totalCells=1, completedCells=1
+    await insertRun(ds, {
+      id: runId,
+      testCaseId,
+      status: EvalRunStatusENUM.COMPLETED,
+      totalCells: 1,
+      completedCells: 1,
+      completedAt: new Date(),
+    });
+
+    // seed: existing Anthropic cell (PASSED)
+    await insertRunCell(ds, {
+      id: anthropicCellId,
+      runId,
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-3-5-haiku-latest',
+      status: EvalRunCellStatusENUM.PASSED,
+    });
+
+    // POST: add the Ollama cell
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${runId}/cells`)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
+
+    expect(res.status).toBe(201);
+
+    const body = res.body as {
+      provider: string;
+      modelId: string;
+      status: string;
+      attempt: number;
+    };
+    expect(body.provider).toBe(EvalProviderENUM.OLLAMA);
+    expect(body.modelId).toBe('qwen3.6:latest');
+    expect(body.status).toBe(EvalRunCellStatusENUM.PENDING);
+    expect(body.attempt).toBe(0);
+
+    // Verify run row: RUNNING, totalCells=2, completedCells=0, completedAt NULL
+    const [runRow] = await ds.query<
+      Array<{
+        status: string;
+        totalCells: string;
+        completedCells: string;
+        completedAt: Date | null;
+      }>
+    >(`SELECT status, "totalCells", "completedCells", "completedAt" FROM runs WHERE id = $1`, [
+      runId,
+    ]);
+
+    expect(runRow.status).toBe(EvalRunStatusENUM.RUNNING);
+    expect(Number(runRow.totalCells)).toBe(2);
+    expect(Number(runRow.completedCells)).toBe(0);
+    expect(runRow.completedAt).toBeNull();
+
+    // Verify two cells exist for this run, ordered by provider ASC
+    const cells = await ds.query<Array<{ provider: string }>>(
+      `SELECT provider FROM run_cells WHERE "runId" = $1 ORDER BY provider`,
+      [runId],
+    );
+    expect(cells).toHaveLength(2);
+    expect(cells[0].provider).toBe(EvalProviderENUM.ANTHROPIC); // A < O
+    expect(cells[1].provider).toBe(EvalProviderENUM.OLLAMA);
+  });
+
+  // -------------------------------------------------------------------------
+  // Case 2: 409 Conflict — cell already exists
+  // -------------------------------------------------------------------------
+  it('409 — returns Conflict when cell for that provider/model already exists on the run', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+    ]);
+
+    await insertRun(ds, {
+      id: runId,
+      testCaseId,
+      status: EvalRunStatusENUM.COMPLETED,
+      totalCells: 2,
+      completedCells: 2,
+      completedAt: new Date(),
+    });
+
+    // seed: both cells already present
+    await insertRunCell(ds, {
+      id: uuidv7(),
+      runId,
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-3-5-haiku-latest',
+      status: EvalRunCellStatusENUM.PASSED,
+    });
+    await insertRunCell(ds, {
+      id: uuidv7(),
+      runId,
+      provider: EvalProviderENUM.OLLAMA,
+      modelId: 'qwen3.6:latest',
+      status: EvalRunCellStatusENUM.PASSED,
+    });
+
+    // POST: try to add the Ollama cell again → 409
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${runId}/cells`)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
+
+    expect(res.status).toBe(409);
+  });
+
+  // -------------------------------------------------------------------------
+  // Case 3: 400 BadRequest — model not in test case models list
+  // -------------------------------------------------------------------------
+  it('400 — returns BadRequest when model is not in the test case models config', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+
+    // test case has ONLY Anthropic — no Ollama
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+    ]);
+
+    await insertRun(ds, {
+      id: runId,
+      testCaseId,
+      status: EvalRunStatusENUM.COMPLETED,
+      totalCells: 1,
+      completedCells: 1,
+      completedAt: new Date(),
+    });
+
+    // POST: add an Ollama cell → 400 (not in models config)
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${runId}/cells`)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
+
+    expect(res.status).toBe(400);
+  });
+
+  // -------------------------------------------------------------------------
+  // Case 4: 404 NotFound — run does not exist
+  // -------------------------------------------------------------------------
+  it('404 — returns NotFound when the run id does not exist', async () => {
+    const nonExistentRunId = uuidv7();
+
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${nonExistentRunId}/cells`)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
+
+    expect(res.status).toBe(404);
+  });
+});
