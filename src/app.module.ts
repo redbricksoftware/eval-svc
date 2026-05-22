@@ -6,6 +6,14 @@ import { evalDataSource } from './data-source';
 import { HealthModule } from './health/health.module';
 import { McpServerModule } from './llmMcpClient/mcpServer/mcp-server.module';
 import { TestCasesModule } from './test-cases/test-cases.module';
+import { RunsModule } from './runs/runs.module';
+import { RunCellsModule } from './run-cells/run-cells.module';
+import { EvaluatorModule } from './evaluator/evaluator.module';
+import { CatalogModule } from './catalog/catalog.module';
+import { JudgeModule } from './judge/judge.module';
+import { TestCaseEntity } from './test-cases/entities/test-case.entity';
+import { RunEntity } from './runs/entities/run.entity';
+import { RunCellEntity } from './run-cells/entities/run-cell.entity';
 
 @Module({
   imports: [
@@ -13,11 +21,16 @@ import { TestCasesModule } from './test-cases/test-cases.module';
     EventEmitterModule.forRoot(),
     TypeOrmModule.forRoot({
       ...evalDataSource.options,
+      entities: [TestCaseEntity, RunEntity, RunCellEntity],
       autoLoadEntities: true,
     }),
     HealthModule,
     McpServerModule,
     TestCasesModule,
+    RunsModule,
+    JudgeModule,
+    EvaluatorModule,
+    CatalogModule,
   ],
 })
 export class AppModule {}
