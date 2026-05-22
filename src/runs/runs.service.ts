@@ -94,10 +94,14 @@ export class RunsService {
       }
     });
 
-    // Enqueue cell jobs after transaction
+    // Enqueue cell jobs after transaction — route each cell to its provider's
+    // sub-queue so per-provider rate limiters apply (spec §10).
     const savedCells = await this.cells.find({ where: { runId } });
     for (const cell of savedCells) {
-      await this.queueService.enqueueCell({ cellId: cell.id, runId });
+      await this.queueService.enqueueCell(
+        { cellId: cell.id, runId },
+        cell.provider,
+      );
     }
 
     return { runId };

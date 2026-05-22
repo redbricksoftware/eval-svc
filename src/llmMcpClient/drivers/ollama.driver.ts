@@ -34,6 +34,17 @@ export class OllamaDriver implements LLMDriver {
       if ((e as { name?: string })?.name === 'AbortError') {
         throw new DriverError('PROVIDER_TIMEOUT', msg, e);
       }
+      // Node fetch errors for ECONNREFUSED surface as a TypeError whose cause
+      // carries the errno. Check both the top-level code and the nested cause.
+      const cause = (e as { cause?: { code?: string } })?.cause;
+      const errno = (e as { code?: string })?.code ?? cause?.code ?? '';
+      if (errno === 'ECONNREFUSED') {
+        throw new DriverError(
+          'CONNECTION_REFUSED',
+          `Ollama unreachable: ${msg}`,
+          e,
+        );
+      }
       throw new DriverError('PROVIDER_5XX', msg, e);
     }
 

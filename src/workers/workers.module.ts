@@ -11,11 +11,26 @@ import { RunsModule } from '../runs/runs.module';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import {
   EvalCellQueueService,
-  EVAL_CELL_QUEUE,
   EVAL_RUN_FINALIZE_QUEUE,
+  EVAL_CELL_QUEUE_ANTHROPIC,
+  EVAL_CELL_QUEUE_OPENAI,
+  EVAL_CELL_QUEUE_GEMINI,
+  EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service';
-import { EvalCellWorker } from './eval-cell.worker';
+import {
+  EvalCellAnthropicWorker,
+  EvalCellOpenAIWorker,
+  EvalCellGeminiWorker,
+  EvalCellOllamaWorker,
+} from './eval-cell.worker';
 import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
+
+// Per-provider rate limits (spec §10).
+// Anthropic: 50 req/min, OpenAI: 50 req/min, Gemini: 60 req/min, Ollama: unlimited.
+const CELL_JOB_DEFAULTS = {
+  attempts: 3,
+  backoff: { type: 'exponential', delay: 1000 },
+};
 
 @Module({
   imports: [
@@ -29,13 +44,26 @@ import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
         },
       }),
     }),
+    // Per-provider sub-queues (spec §10). Rate limiters are applied on the
+    // worker side (NestWorkerOptions.limiter) via the @Processor decorator —
+    // BullMQ v5 OSS moved limiter from QueueOptions to WorkerOptions.
     BullModule.registerQueue(
       {
-        name: EVAL_CELL_QUEUE,
-        defaultJobOptions: {
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 1000 },
-        },
+        name: EVAL_CELL_QUEUE_ANTHROPIC,
+        defaultJobOptions: CELL_JOB_DEFAULTS,
+      },
+      {
+        name: EVAL_CELL_QUEUE_OPENAI,
+        defaultJobOptions: CELL_JOB_DEFAULTS,
+      },
+      {
+        name: EVAL_CELL_QUEUE_GEMINI,
+        defaultJobOptions: CELL_JOB_DEFAULTS,
+      },
+      {
+        // Ollama is a local service — no rate limit.
+        name: EVAL_CELL_QUEUE_OLLAMA,
+        defaultJobOptions: CELL_JOB_DEFAULTS,
       },
       {
         name: EVAL_RUN_FINALIZE_QUEUE,
@@ -50,7 +78,10 @@ import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
   ],
   providers: [
     EvalCellQueueService,
-    EvalCellWorker,
+    EvalCellAnthropicWorker,
+    EvalCellOpenAIWorker,
+    EvalCellGeminiWorker,
+    EvalCellOllamaWorker,
     EvalRunFinalizeWorker,
     {
       provide: DriverRegistry,

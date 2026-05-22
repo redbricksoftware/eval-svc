@@ -59,7 +59,10 @@ export class RunCellsService {
       [EvalRunCellStatusENUM.RUNNING, cell.attempt + 1, cellId],
     );
 
-    await this.queueService.enqueueCell({ cellId, runId: cell.runId });
+    await this.queueService.enqueueCell(
+      { cellId, runId: cell.runId },
+      cell.provider,
+    );
 
     const updated = await this.cells.findOne({ where: { id: cellId } });
     return this.toDTO(updated!);

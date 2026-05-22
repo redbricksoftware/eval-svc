@@ -5,7 +5,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ArrayOverlap, FindOptionsWhere, MoreThan, Repository } from 'typeorm';
+import {
+  ArrayOverlap,
+  FindOptionsWhere,
+  ILike,
+  MoreThan,
+  Repository,
+} from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import {
   TestCaseDTO,
@@ -88,12 +94,31 @@ export class TestCasesService {
 
   async findAll(opts: FindAllOpts): Promise<PageResult> {
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
-    const where: FindOptionsWhere<TestCaseEntity> = {};
+
+    // Build the base predicate shared by all search branches
+    const baseWhere: FindOptionsWhere<TestCaseEntity> = {};
     if (opts.tags && opts.tags.length > 0) {
-      where.tags = ArrayOverlap(opts.tags);
+      baseWhere.tags = ArrayOverlap(opts.tags);
     }
-    if (opts.enabledOnly) where.enabled = true;
-    if (opts.cursor) where.id = MoreThan(opts.cursor);
+    if (opts.enabledOnly) baseWhere.enabled = true;
+    if (opts.cursor) baseWhere.id = MoreThan(opts.cursor);
+    if (opts.evalType) baseWhere.evalType = opts.evalType as never;
+
+    // When a search term is present, OR-expand across name + description using
+    // ILIKE (Postgres case-insensitive LIKE). TypeORM represents an OR-where
+    // as an array of FindOptionsWhere objects.
+    let where:
+      | FindOptionsWhere<TestCaseEntity>
+      | FindOptionsWhere<TestCaseEntity>[];
+    if (opts.search) {
+      const term = `%${opts.search}%`;
+      where = [
+        { ...baseWhere, name: ILike(term) },
+        { ...baseWhere, description: ILike(term) },
+      ];
+    } else {
+      where = baseWhere;
+    }
 
     const items = await this.repo.find({
       where,
