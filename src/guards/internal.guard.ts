@@ -23,6 +23,8 @@ import { timingSafeEqual } from 'crypto';
 @Injectable()
 export class InternalGuard implements CanActivate {
   private readonly logger = new Logger(InternalGuard.name);
+  // Per-process flag: log the dev-mode warning once, not on every request.
+  private static devWarningLogged = false;
 
   canActivate(context: ExecutionContext): boolean {
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
@@ -35,9 +37,12 @@ export class InternalGuard implements CanActivate {
         );
         throw new UnauthorizedException('Eval service not configured');
       }
-      this.logger.warn(
-        'EVAL_INTERNAL_TOKEN is not set — allowing all requests in dev mode',
-      );
+      if (!InternalGuard.devWarningLogged) {
+        this.logger.warn(
+          'EVAL_INTERNAL_TOKEN is not set — allowing all requests in dev mode',
+        );
+        InternalGuard.devWarningLogged = true;
+      }
       return true;
     }
 
