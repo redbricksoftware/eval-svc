@@ -12,6 +12,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { JudgeModule } from './judge/judge.module';
 import { EvalQueueModule } from './workers/eval-queue.module';
 import { WorkersModule } from './workers/workers.module';
+import { ReconcilerModule } from './reconciler/reconciler.module';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity';
 import { RunEntity } from './runs/entities/run.entity';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity';
@@ -39,6 +40,7 @@ import { RunCellEntity } from './run-cells/entities/run-cell.entity';
     // needing an explicit import in RunsModule or RunCellsModule.
     EvalQueueModule,
     WorkersModule,
+    ReconcilerModule,
   ],
 })
 export class AppModule {}
