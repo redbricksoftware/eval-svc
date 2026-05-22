@@ -26,7 +26,7 @@ export class TestCaseEntity {
   evalType!: EvalTypeENUM;
 
   @Column({ type: 'jsonb', nullable: true })
-  expectedJson!: unknown | null;
+  expectedJson!: unknown;
 
   @Column({ type: 'text', nullable: true })
   evalPrompt!: string | null;
@@ -35,7 +35,7 @@ export class TestCaseEntity {
   models!: Array<{ provider: EvalProviderENUM; modelId: string }>;
 
   @Column({ type: 'jsonb', nullable: true })
-  fieldOverrides!: unknown | null;
+  fieldOverrides!: unknown;
 
   @Column({ type: 'text', array: true, default: '{}' })
   tags!: string[];

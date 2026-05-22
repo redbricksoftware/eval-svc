@@ -46,14 +46,24 @@ function makeRun(overrides = {}) {
 
 describe('EvalCellWorker', () => {
   let worker: EvalCellWorker;
-  let cellsRepo: jest.Mocked<{ findOne: jest.Mock; update: jest.Mock; query?: jest.Mock }>;
-  let runsRepo: jest.Mocked<{ findOne: jest.Mock; update: jest.Mock; query: jest.Mock }>;
+  let cellsRepo: jest.Mocked<{
+    findOne: jest.Mock;
+    update: jest.Mock;
+    query?: jest.Mock;
+  }>;
+  let runsRepo: jest.Mocked<{
+    findOne: jest.Mock;
+    update: jest.Mock;
+    query: jest.Mock;
+  }>;
   let evaluator: jest.Mocked<Pick<EvaluatorService, 'evaluate'>>;
   let costCalc: jest.Mocked<Pick<LocalCostCalculator, 'calculateCost'>>;
   let driverRegistry: DriverRegistry;
   let mockDriver: MockLLMDriver;
   let sseEventBus: jest.Mocked<Pick<SseEventBus, 'publish'>>;
-  let queueService: jest.Mocked<Pick<EvalCellQueueService, 'enqueueRunFinalize'>>;
+  let queueService: jest.Mocked<
+    Pick<EvalCellQueueService, 'enqueueRunFinalize'>
+  >;
 
   beforeEach(() => {
     mockDriver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
@@ -72,7 +82,9 @@ describe('EvalCellWorker', () => {
     };
     costCalc = { calculateCost: jest.fn().mockResolvedValue(0.001) };
     sseEventBus = { publish: jest.fn() };
-    queueService = { enqueueRunFinalize: jest.fn().mockResolvedValue(undefined) };
+    queueService = {
+      enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
+    };
 
     worker = new EvalCellWorker(
       cellsRepo as never,
@@ -100,14 +112,22 @@ describe('EvalCellWorker', () => {
     const job = { data: { cellId: 'cell-1', runId: 'run-1' } };
     await worker.process(job as never);
 
-    expect(cellsRepo.update).toHaveBeenCalledWith('cell-1', expect.objectContaining({
-      status: EvalRunCellStatusENUM.PASSED,
-    }));
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      'cell-1',
+      expect.objectContaining({
+        status: EvalRunCellStatusENUM.PASSED,
+      }),
+    );
     expect(runsRepo.query).toHaveBeenCalled();
-    expect(sseEventBus.publish).toHaveBeenCalledWith('run-1', expect.objectContaining({
-      type: 'cell.completed',
-    }));
-    expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({ runId: 'run-1' });
+    expect(sseEventBus.publish).toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({
+        type: 'cell.completed',
+      }),
+    );
+    expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+      runId: 'run-1',
+    });
   });
 
   it('marks cell as FAILED when model output is not valid JSON', async () => {
@@ -125,10 +145,13 @@ describe('EvalCellWorker', () => {
     const job = { data: { cellId: 'cell-1', runId: 'run-1' } };
     await worker.process(job as never);
 
-    expect(cellsRepo.update).toHaveBeenCalledWith('cell-1', expect.objectContaining({
-      status: EvalRunCellStatusENUM.FAILED,
-      errorCode: 'MODEL_OUTPUT_INVALID_JSON',
-    }));
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      'cell-1',
+      expect.objectContaining({
+        status: EvalRunCellStatusENUM.FAILED,
+        errorCode: 'MODEL_OUTPUT_INVALID_JSON',
+      }),
+    );
     expect(evaluator.evaluate).not.toHaveBeenCalled();
   });
 

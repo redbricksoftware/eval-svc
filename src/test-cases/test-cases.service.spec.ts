@@ -44,8 +44,10 @@ describe('TestCasesService', () => {
     inputData: 'Hey, bill Acme Corp $2,400 for renewal due May 31.',
     evalType: EvalTypeENUM.JSON_EXACT,
     expectedJson: { customer_name: 'Acme Corp', amount_usd: 2400 },
-    evalPrompt: null,
-    models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' }],
+    evalPrompt: undefined,
+    models: [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+    ],
     tags: ['billing'],
     enabled: true,
   });
@@ -60,8 +62,15 @@ describe('TestCasesService', () => {
   });
 
   it('rejects when invariants violated (AGENT with expectedJson)', async () => {
-    const f = { ...fixture(), evalType: EvalTypeENUM.AGENT, expectedJson: { x: 1 }, evalPrompt: 'judge' };
-    await expect(service.create(f, 'user-1')).rejects.toThrow(/expectedJson must be null/);
+    const f = {
+      ...fixture(),
+      evalType: EvalTypeENUM.AGENT,
+      expectedJson: { x: 1 },
+      evalPrompt: 'judge',
+    };
+    await expect(service.create(f, 'user-1')).rejects.toThrow(
+      /expectedJson must be null/,
+    );
   });
 
   it('rejects duplicate name', async () => {
@@ -90,7 +99,10 @@ describe('TestCasesService', () => {
     const page1 = await service.findAll({ limit: 2 });
     expect(page1.items).toHaveLength(2);
     expect(page1.nextCursor).toBeTruthy();
-    const page2 = await service.findAll({ limit: 2, cursor: page1.nextCursor! });
+    const page2 = await service.findAll({
+      limit: 2,
+      cursor: page1.nextCursor!,
+    });
     expect(page2.items).toHaveLength(1);
     expect(page2.nextCursor).toBeNull();
   });
@@ -107,14 +119,22 @@ describe('TestCasesService', () => {
 
   it('updates a test case', async () => {
     const created = await service.create(fixture(), 'user-1');
-    const updated = await service.update(created.id, { description: 'Updated' }, 'user-2');
+    const updated = await service.update(
+      created.id,
+      { description: 'Updated' },
+      'user-2',
+    );
     expect(updated.description).toBe('Updated');
     expect(updated.updatedBy).toBe('user-2');
   });
 
   it('clones a test case with a new name', async () => {
     const created = await service.create(fixture(), 'user-1');
-    const cloned = await service.clone(created.id, 'invoice-from-email-v2', 'user-2');
+    const cloned = await service.clone(
+      created.id,
+      'invoice-from-email-v2',
+      'user-2',
+    );
     expect(cloned.id).not.toBe(created.id);
     expect(cloned.name).toBe('invoice-from-email-v2');
     expect(cloned.systemPrompt).toBe(created.systemPrompt);

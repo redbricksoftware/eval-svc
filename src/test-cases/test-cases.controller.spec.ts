@@ -42,18 +42,30 @@ describe('TestCasesController', () => {
   it('POST /test-cases delegates to service.create', async () => {
     service.create.mockResolvedValue({ id: 'abc' } as never);
     const result = await controller.create(dto(), 'user-1');
-    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'x' }), 'user-1');
+    expect(service.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'x' }),
+      'user-1',
+    );
     expect(result).toEqual({ id: 'abc' });
   });
 
   it('GET /test-cases delegates to service.findAll', async () => {
     service.findAll.mockResolvedValue({ items: [], nextCursor: null });
-    await controller.findAll('billing,email', undefined, undefined, 'true', '50', undefined);
-    expect(service.findAll).toHaveBeenCalledWith(expect.objectContaining({
-      tags: ['billing', 'email'],
-      enabledOnly: true,
-      limit: 50,
-    }));
+    await controller.findAll(
+      'billing,email',
+      undefined,
+      undefined,
+      'true',
+      '50',
+      undefined,
+    );
+    expect(service.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tags: ['billing', 'email'],
+        enabledOnly: true,
+        limit: 50,
+      }),
+    );
   });
 
   it('GET /test-cases/:id delegates to service.findById', async () => {

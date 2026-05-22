@@ -7,9 +7,16 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { ArrayOverlap, FindOptionsWhere, MoreThan, Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { TestCaseDTO, CreateTestCaseDTO, UpdateTestCaseDTO } from '@kineticflux/shared-dto/dist/eval/test-case.dto';
+import {
+  TestCaseDTO,
+  CreateTestCaseDTO,
+  UpdateTestCaseDTO,
+} from '@kineticflux/shared-dto/dist/eval/test-case.dto';
 import { TestCaseEntity } from './entities/test-case.entity';
-import { validateTestCaseInvariants, InvariantError } from './test-cases-invariants';
+import {
+  validateTestCaseInvariants,
+  InvariantError,
+} from './test-cases-invariants';
 
 export interface FindAllOpts {
   tags?: string[];
@@ -32,15 +39,21 @@ export class TestCasesService {
     private readonly repo: Repository<TestCaseEntity>,
   ) {}
 
-  async create(dto: CreateTestCaseDTO, userId: string | null): Promise<TestCaseDTO> {
+  async create(
+    dto: CreateTestCaseDTO,
+    userId: string | null,
+  ): Promise<TestCaseDTO> {
     this.applyInvariants(dto);
 
     const now = new Date();
     const id = uuidv7();
 
     return this.repo.manager.transaction(async (em) => {
-      const existing = await em.findOne(TestCaseEntity, { where: { name: dto.name } });
-      if (existing) throw new ConflictException(`name "${dto.name}" already in use`);
+      const existing = await em.findOne(TestCaseEntity, {
+        where: { name: dto.name },
+      });
+      if (existing)
+        throw new ConflictException(`name "${dto.name}" already in use`);
 
       const entity = em.create(TestCaseEntity, {
         id,
@@ -96,25 +109,36 @@ export class TestCasesService {
     };
   }
 
-  async update(id: string, dto: UpdateTestCaseDTO, userId: string | null): Promise<TestCaseDTO> {
+  async update(
+    id: string,
+    dto: UpdateTestCaseDTO,
+    userId: string | null,
+  ): Promise<TestCaseDTO> {
     return this.repo.manager.transaction(async (em) => {
       const entity = await em.findOne(TestCaseEntity, { where: { id } });
       if (!entity) throw new NotFoundException(`test case ${id} not found`);
 
       if (dto.name !== undefined && dto.name !== entity.name) {
-        const dup = await em.findOne(TestCaseEntity, { where: { name: dto.name } });
-        if (dup) throw new ConflictException(`name "${dto.name}" already in use`);
+        const dup = await em.findOne(TestCaseEntity, {
+          where: { name: dto.name },
+        });
+        if (dup)
+          throw new ConflictException(`name "${dto.name}" already in use`);
         entity.name = dto.name;
       }
-      if (dto.description !== undefined) entity.description = dto.description ?? null;
-      if (dto.systemPrompt !== undefined) entity.systemPrompt = dto.systemPrompt;
+      if (dto.description !== undefined)
+        entity.description = dto.description ?? null;
+      if (dto.systemPrompt !== undefined)
+        entity.systemPrompt = dto.systemPrompt;
       if (dto.userPrompt !== undefined) entity.userPrompt = dto.userPrompt;
       if (dto.inputData !== undefined) entity.inputData = dto.inputData;
       if (dto.evalType !== undefined) entity.evalType = dto.evalType;
       if ('expectedJson' in dto) entity.expectedJson = dto.expectedJson ?? null;
-      if (dto.evalPrompt !== undefined) entity.evalPrompt = dto.evalPrompt ?? null;
+      if (dto.evalPrompt !== undefined)
+        entity.evalPrompt = dto.evalPrompt ?? null;
       if (dto.models !== undefined) entity.models = dto.models;
-      if ('fieldOverrides' in dto) entity.fieldOverrides = dto.fieldOverrides ?? null;
+      if ('fieldOverrides' in dto)
+        entity.fieldOverrides = dto.fieldOverrides ?? null;
       if (dto.tags !== undefined) entity.tags = dto.tags;
       if (dto.enabled !== undefined) entity.enabled = dto.enabled;
       entity.updatedBy = userId;
@@ -127,7 +151,11 @@ export class TestCasesService {
     });
   }
 
-  async clone(id: string, newName: string, userId: string | null): Promise<TestCaseDTO> {
+  async clone(
+    id: string,
+    newName: string,
+    userId: string | null,
+  ): Promise<TestCaseDTO> {
     const src = await this.findById(id);
     return this.create(
       {
@@ -150,21 +178,23 @@ export class TestCasesService {
 
   async delete(id: string): Promise<void> {
     const result = await this.repo.delete({ id });
-    if (result.affected === 0) throw new NotFoundException(`test case ${id} not found`);
+    if (result.affected === 0)
+      throw new NotFoundException(`test case ${id} not found`);
   }
 
   private applyInvariants(input: {
     evalType: unknown;
-    expectedJson: unknown;
-    evalPrompt: unknown;
+    expectedJson?: unknown;
+    evalPrompt?: unknown;
     models: unknown;
   }): void {
     try {
       validateTestCaseInvariants({
         evalType: input.evalType as never,
-        expectedJson: input.expectedJson as unknown,
+        expectedJson: input.expectedJson,
         evalPrompt: input.evalPrompt as string | null,
-        models: (input.models as Array<{ provider: string; modelId: string }>) ?? [],
+        models:
+          (input.models as Array<{ provider: string; modelId: string }>) ?? [],
       });
     } catch (e) {
       if (e instanceof InvariantError) {
@@ -185,7 +215,7 @@ export class TestCasesService {
     dto.evalType = entity.evalType;
     dto.expectedJson = entity.expectedJson;
     dto.evalPrompt = entity.evalPrompt;
-    dto.models = entity.models as never;
+    dto.models = entity.models;
     dto.fieldOverrides = entity.fieldOverrides;
     dto.tags = entity.tags;
     dto.enabled = entity.enabled;

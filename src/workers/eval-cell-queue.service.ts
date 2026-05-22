@@ -23,12 +23,19 @@ export class EvalCellQueueService {
   private readonly log = new Logger(EvalCellQueueService.name);
 
   constructor(
-    @Optional() @InjectQueue(EVAL_CELL_QUEUE) private readonly cellQueue?: Queue<CellJobPayload>,
-    @Optional() @InjectQueue(EVAL_RUN_FINALIZE_QUEUE) private readonly finalizeQueue?: Queue<RunFinalizePayload>,
+    @Optional()
+    @InjectQueue(EVAL_CELL_QUEUE)
+    private readonly cellQueue?: Queue<CellJobPayload>,
+    @Optional()
+    @InjectQueue(EVAL_RUN_FINALIZE_QUEUE)
+    private readonly finalizeQueue?: Queue<RunFinalizePayload>,
   ) {}
 
   async enqueueCell(payload: CellJobPayload): Promise<void> {
-    this.log.log('Enqueuing eval:cell job', { cellId: payload.cellId, runId: payload.runId });
+    this.log.log('Enqueuing eval:cell job', {
+      cellId: payload.cellId,
+      runId: payload.runId,
+    });
     if (this.cellQueue) {
       await this.cellQueue.add('process', payload, {
         attempts: 3,

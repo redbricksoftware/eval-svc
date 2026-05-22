@@ -13,11 +13,15 @@ import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import { DriverError } from '../llmMcpClient/errors';
 import { SseEventBus } from '../sse/sse-event-bus';
-import { EvalCellQueueService, CellJobPayload, EVAL_CELL_QUEUE } from './eval-cell-queue.service';
+import {
+  EvalCellQueueService,
+  CellJobPayload,
+  EVAL_CELL_QUEUE,
+} from './eval-cell-queue.service';
 
 interface TestCaseSnapshot {
   evalType: EvalTypeENUM;
-  expectedJson: unknown | null;
+  expectedJson: unknown;
   evalPrompt: string | null;
   systemPrompt: string;
   userPrompt: string;
@@ -63,8 +67,14 @@ export class EvalCellWorker extends WorkerHost {
 
     // Mark cell as RUNNING and run as RUNNING
     await this.cells.update(cellId, { status: EvalRunCellStatusENUM.RUNNING });
-    await this.runs.update(runId, { status: 'RUNNING' as never, startedAt: new Date() });
-    this.sseEventBus.publish(runId, { type: 'cell.status', data: { cellId, status: EvalRunCellStatusENUM.RUNNING } });
+    await this.runs.update(runId, {
+      status: 'RUNNING' as never,
+      startedAt: new Date(),
+    });
+    this.sseEventBus.publish(runId, {
+      type: 'cell.status',
+      data: { cellId, status: EvalRunCellStatusENUM.RUNNING },
+    });
 
     try {
       // 2. Invoke model under test
@@ -81,16 +91,17 @@ export class EvalCellWorker extends WorkerHost {
         forceToolUse: 'AUTO',
         abortSignal: new AbortController().signal,
         apiKey,
-        baseUrl: cell.provider === EvalProviderENUM.OLLAMA
-          ? (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
-          : undefined,
+        baseUrl:
+          cell.provider === EvalProviderENUM.OLLAMA
+            ? (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
+            : undefined,
       });
       const latencyMs = Date.now() - startMs;
 
       const capturedOutput = result.textContent ?? null;
 
       // 3. Parse output as JSON if evalType != AGENT
-      let capturedJson: unknown | null = null;
+      let capturedJson: unknown = null;
       let parseError: string | null = null;
       if (snapshot.evalType !== EvalTypeENUM.AGENT) {
         try {
@@ -102,8 +113,8 @@ export class EvalCellWorker extends WorkerHost {
 
       // 4. Evaluate
       let status: EvalRunCellStatusENUM;
-      let judgeVerdict: unknown | null = null;
-      let diffSummary: unknown | null = null;
+      let judgeVerdict: unknown = null;
+      let diffSummary: unknown = null;
       let errorCode: string | null = parseError;
 
       if (parseError) {
@@ -182,7 +193,10 @@ export class EvalCellWorker extends WorkerHost {
 
       // 8. Check if run is complete
       const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (updatedRun && updatedRun.completedCells + 1 >= updatedRun.totalCells) {
+      if (
+        updatedRun &&
+        updatedRun.completedCells + 1 >= updatedRun.totalCells
+      ) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
     } catch (e) {
@@ -206,11 +220,21 @@ export class EvalCellWorker extends WorkerHost {
 
       this.sseEventBus.publish(runId, {
         type: 'cell.completed',
-        data: { cellId, status: EvalRunCellStatusENUM.ERRORED, passedDelta: 0, failedDelta: 0, erroredDelta: 1, costDelta: 0 },
+        data: {
+          cellId,
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+          costDelta: 0,
+        },
       });
 
       const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (updatedRun && updatedRun.completedCells + 1 >= updatedRun.totalCells) {
+      if (
+        updatedRun &&
+        updatedRun.completedCells + 1 >= updatedRun.totalCells
+      ) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
 
@@ -223,10 +247,14 @@ export class EvalCellWorker extends WorkerHost {
 
   private getApiKey(provider: EvalProviderENUM): string | undefined {
     switch (provider) {
-      case EvalProviderENUM.ANTHROPIC: return process.env.ANTHROPIC_API_KEY;
-      case EvalProviderENUM.OPENAI: return process.env.OPENAI_API_KEY;
-      case EvalProviderENUM.GEMINI: return process.env.GEMINI_API_KEY;
-      case EvalProviderENUM.OLLAMA: return undefined;
+      case EvalProviderENUM.ANTHROPIC:
+        return process.env.ANTHROPIC_API_KEY;
+      case EvalProviderENUM.OPENAI:
+        return process.env.OPENAI_API_KEY;
+      case EvalProviderENUM.GEMINI:
+        return process.env.GEMINI_API_KEY;
+      case EvalProviderENUM.OLLAMA:
+        return undefined;
     }
   }
 }

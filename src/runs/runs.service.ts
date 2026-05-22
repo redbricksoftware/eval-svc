@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, NotImplementedException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
@@ -52,7 +52,7 @@ export class RunsService {
       const run = em.create(RunEntity, {
         id: runId,
         testCaseId,
-        testCaseSnapshot: testCase as unknown,
+        testCaseSnapshot: testCase,
         kind: EvalRunKindENUM.MANUAL,
         triggeredByUserId: userId,
         status: EvalRunStatusENUM.PENDING,
@@ -129,10 +129,11 @@ export class RunsService {
     const items = await qb.getMany();
     const hasMore = items.length > limit;
     const sliced = hasMore ? items.slice(0, limit) : items;
-    const nextCursor =
-      hasMore
-        ? Buffer.from(sliced[sliced.length - 1].createdAt.toISOString()).toString('base64')
-        : null;
+    const nextCursor = hasMore
+      ? Buffer.from(sliced[sliced.length - 1].createdAt.toISOString()).toString(
+          'base64',
+        )
+      : null;
 
     return { items: sliced.map((r) => this.toDTO(r)), nextCursor };
   }

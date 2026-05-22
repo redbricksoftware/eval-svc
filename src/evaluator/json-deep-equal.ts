@@ -21,7 +21,11 @@ export function jsonDeepEqual(expected: unknown, actual: unknown): boolean {
     const expKeys = Object.keys(exp);
     const actKeys = Object.keys(act);
     if (expKeys.length !== actKeys.length) return false;
-    return expKeys.every((k) => Object.prototype.hasOwnProperty.call(act, k) && jsonDeepEqual(exp[k], act[k]));
+    return expKeys.every(
+      (k) =>
+        Object.prototype.hasOwnProperty.call(act, k) &&
+        jsonDeepEqual(exp[k], act[k]),
+    );
   }
 
   return expected === actual;

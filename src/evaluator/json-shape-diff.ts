@@ -24,7 +24,7 @@ function diff(
     if (!Object.prototype.hasOwnProperty.call(actual, k)) {
       result.missingKeys.push(path);
     } else if (isPlainObject(expected[k]) && isPlainObject(actual[k])) {
-      diff(expected[k] as Record<string, unknown>, actual[k] as Record<string, unknown>, path, result);
+      diff(expected[k], actual[k], path, result);
     } else if (!jsonDeepEqual(expected[k], actual[k])) {
       result.diffPaths.push(path);
     }
@@ -48,7 +48,11 @@ export function jsonShapeDiff(
   expected: unknown,
   actual: unknown,
 ): ShapeDiffResult {
-  const result: ShapeDiffResult = { missingKeys: [], extraKeys: [], diffPaths: [] };
+  const result: ShapeDiffResult = {
+    missingKeys: [],
+    extraKeys: [],
+    diffPaths: [],
+  };
 
   if (!isPlainObject(expected) || !isPlainObject(actual)) {
     // If either is not a plain object, treat as a direct comparison

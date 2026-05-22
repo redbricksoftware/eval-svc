@@ -30,7 +30,9 @@ export class HealthController {
     try {
       await this.ds.query('SELECT 1');
     } catch (err) {
-      throw new ServiceUnavailableException(`Database not ready: ${(err as Error).message}`);
+      throw new ServiceUnavailableException(
+        `Database not ready: ${(err as Error).message}`,
+      );
     }
     return { status: 'ok' };
   }

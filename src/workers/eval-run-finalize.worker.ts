@@ -3,8 +3,10 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { RunsService } from '../runs/runs.service';
 import { SseEventBus } from '../sse/sse-event-bus';
-import { EVAL_RUN_FINALIZE_QUEUE, RunFinalizePayload } from './eval-cell-queue.service';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
+import {
+  EVAL_RUN_FINALIZE_QUEUE,
+  RunFinalizePayload,
+} from './eval-cell-queue.service';
 
 @Processor(EVAL_RUN_FINALIZE_QUEUE)
 @Injectable()
@@ -25,7 +27,7 @@ export class EvalRunFinalizeWorker extends WorkerHost {
     await this.runsService.finalize(runId);
 
     const run = await this.runsService.getById(runId);
-    const status = run.status as EvalRunStatusENUM;
+    const status = run.status;
 
     this.sseEventBus.publish(runId, {
       type: 'run.completed',

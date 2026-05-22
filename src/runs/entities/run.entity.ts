@@ -18,13 +18,22 @@ export class RunEntity {
   @Column({ type: 'jsonb' })
   testCaseSnapshot!: unknown;
 
-  @Column({ type: 'enum', enum: EvalRunKindENUM, enumName: 'eval_run_kind_enum' })
+  @Column({
+    type: 'enum',
+    enum: EvalRunKindENUM,
+    enumName: 'eval_run_kind_enum',
+  })
   kind!: EvalRunKindENUM;
 
   @Column({ type: 'varchar', nullable: true })
   triggeredByUserId!: string | null;
 
-  @Column({ type: 'enum', enum: EvalRunStatusENUM, enumName: 'eval_run_status_enum', default: EvalRunStatusENUM.PENDING })
+  @Column({
+    type: 'enum',
+    enum: EvalRunStatusENUM,
+    enumName: 'eval_run_status_enum',
+    default: EvalRunStatusENUM.PENDING,
+  })
   status!: EvalRunStatusENUM;
 
   @Column({ type: 'int', default: 0 })

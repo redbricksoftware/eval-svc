@@ -14,26 +14,35 @@ export class RunCellEntity {
   @ManyToOne(() => RunEntity, (run) => run.cells, { onDelete: 'CASCADE' })
   run!: RunEntity;
 
-  @Column({ type: 'enum', enum: EvalProviderENUM, enumName: 'eval_provider_enum' })
+  @Column({
+    type: 'enum',
+    enum: EvalProviderENUM,
+    enumName: 'eval_provider_enum',
+  })
   provider!: EvalProviderENUM;
 
   @Column({ length: 200 })
   modelId!: string;
 
-  @Column({ type: 'enum', enum: EvalRunCellStatusENUM, enumName: 'eval_run_cell_status_enum', default: EvalRunCellStatusENUM.PENDING })
+  @Column({
+    type: 'enum',
+    enum: EvalRunCellStatusENUM,
+    enumName: 'eval_run_cell_status_enum',
+    default: EvalRunCellStatusENUM.PENDING,
+  })
   status!: EvalRunCellStatusENUM;
 
   @Column({ type: 'text', nullable: true })
   capturedOutput!: string | null;
 
   @Column({ type: 'jsonb', nullable: true })
-  capturedJson!: unknown | null;
+  capturedJson!: unknown;
 
   @Column({ type: 'jsonb', nullable: true })
-  judgeVerdict!: unknown | null;
+  judgeVerdict!: unknown;
 
   @Column({ type: 'jsonb', nullable: true })
-  diffSummary!: unknown | null;
+  diffSummary!: unknown;
 
   @Column({ type: 'int', default: 0 })
   tokensIn!: number;

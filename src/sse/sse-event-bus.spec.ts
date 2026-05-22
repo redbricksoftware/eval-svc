@@ -26,13 +26,21 @@ describe('SseEventBus', () => {
       },
     });
 
-    bus.publish('run-1', { type: 'cell.status', data: { cellId: 'c1', status: 'RUNNING' } });
-    bus.publish('run-1', { type: 'run.completed', data: { runId: 'run-1', status: 'COMPLETED' } });
+    bus.publish('run-1', {
+      type: 'cell.status',
+      data: { cellId: 'c1', status: 'RUNNING' },
+    });
+    bus.publish('run-1', {
+      type: 'run.completed',
+      data: { runId: 'run-1', status: 'COMPLETED' },
+    });
   });
 
   it('does not deliver events to other runId subscribers', (done) => {
     const events: unknown[] = [];
-    const sub = bus.subscribe('run-X').subscribe({ next: (e) => events.push(e) });
+    const sub = bus
+      .subscribe('run-X')
+      .subscribe({ next: (e) => events.push(e) });
 
     bus.publish('run-Y', { type: 'cell.status', data: {} });
 
