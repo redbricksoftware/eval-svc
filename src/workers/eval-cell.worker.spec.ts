@@ -51,6 +51,7 @@ describe('EvalCellWorkerBase', () => {
     findOne: jest.Mock;
     find: jest.Mock;
     update: jest.Mock;
+    count: jest.Mock;
     query?: jest.Mock;
   }>;
   let runsRepo: jest.Mocked<{
@@ -72,7 +73,16 @@ describe('EvalCellWorkerBase', () => {
     driverRegistry = new DriverRegistry();
     driverRegistry.register(EvalProviderENUM.ANTHROPIC, mockDriver);
 
-    cellsRepo = { findOne: jest.fn(), find: jest.fn(), update: jest.fn() };
+    cellsRepo = {
+      findOne: jest.fn(),
+      find: jest.fn(),
+      update: jest.fn(),
+      // Default to 0 terminal cells — tests that expect finalize to fire override
+      // this to >= totalCells. The new gate logic queries run_cells directly
+      // (not the cached `runs.completedCells` counter), so each finalize-firing
+      // assertion needs an explicit `cellsRepo.count.mockResolvedValueOnce(N)`.
+      count: jest.fn().mockResolvedValue(0),
+    };
     runsRepo = { findOne: jest.fn(), update: jest.fn(), query: jest.fn() };
     evaluator = {
       evaluate: jest.fn().mockResolvedValue({
@@ -105,6 +115,8 @@ describe('EvalCellWorkerBase', () => {
       .mockResolvedValueOnce(makeRun())
       // After UPDATE, completedCells is 1 (DB was already incremented)
       .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+    // 1-cell run, 1 terminal cell after this one finishes → finalize fires.
+    cellsRepo.count.mockResolvedValueOnce(1);
 
     mockDriver.queueResponse({
       toolCalls: [],
@@ -177,21 +189,24 @@ describe('EvalCellWorkerBase', () => {
     expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
   });
 
-  describe('Issue 7 — finalize gate off-by-one fix', () => {
+  describe('Issue 7 — finalize gate fires only when all cells terminal', () => {
     it('enqueues finalize after BOTH cells complete in a 2-cell run', async () => {
       // Simulate a 2-cell run: process cell-1 first, then cell-2.
-      // After cell-1 completes: completedCells = 1, totalCells = 2 → no finalize.
-      // After cell-2 completes: completedCells = 2, totalCells = 2 → finalize.
+      // After cell-1: 1 terminal cell of 2 → no finalize.
+      // After cell-2: 2 terminal cells of 2 → finalize.
 
-      // --- Cell 1 ---
       cellsRepo.findOne
         .mockResolvedValueOnce(makeCell({ id: 'cell-1' }))
         .mockResolvedValueOnce(makeCell({ id: 'cell-2' }));
       runsRepo.findOne
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 })) // initial load
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // after cell-1 UPDATE
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 })) // initial load cell-1
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // isRunTerminal after cell-1
         .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // initial load cell-2
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 2 })); // after cell-2 UPDATE
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 2 })); // isRunTerminal after cell-2
+      // Cells-table-derived gate: after cell-1 only one terminal cell, after cell-2 two.
+      cellsRepo.count
+        .mockResolvedValueOnce(1) // gate after cell-1
+        .mockResolvedValueOnce(2); // gate after cell-2
 
       for (let i = 0; i < 2; i++) {
         mockDriver.queueResponse({
@@ -201,35 +216,27 @@ describe('EvalCellWorkerBase', () => {
         });
       }
 
-      // Process cell-1
       await worker.process({
         data: { cellId: 'cell-1', runId: 'run-1' },
       } as never);
-      // After cell-1: completedCells = 1 < totalCells = 2, no finalize yet
       expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
 
-      // Process cell-2
-      // need a fresh worker with a re-registered driver response
       driverRegistry.register(EvalProviderENUM.ANTHROPIC, mockDriver);
       await worker.process({
         data: { cellId: 'cell-2', runId: 'run-1' },
       } as never);
-      // After cell-2: completedCells = 2 >= totalCells = 2 → finalize
       expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
       expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
         runId: 'run-1',
       });
     });
 
-    it('does NOT enqueue finalize prematurely after first cell with the old +1 logic', async () => {
-      // This test explicitly verifies the fix: old code did completedCells + 1 >= totalCells
-      // which would fire finalize when completedCells = 1 and totalCells = 2.
-      // New code: completedCells >= totalCells — 1 >= 2 is false, no premature fire.
+    it('does NOT enqueue finalize after first cell of a 2-cell run', async () => {
       cellsRepo.findOne.mockResolvedValue(makeCell());
       runsRepo.findOne
         .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 }))
-        // After UPDATE the DB row has completedCells = 1 (not 2)
         .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1); // 1 terminal of 2 → not yet
 
       mockDriver.queueResponse({
         toolCalls: [],
@@ -240,8 +247,70 @@ describe('EvalCellWorkerBase', () => {
       await worker.process({
         data: { cellId: 'cell-1', runId: 'run-1' },
       } as never);
-      // completedCells = 1 < totalCells = 2 → finalize should NOT fire
       expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('per-cell rerun finalize regression', () => {
+    it('fires finalize when the rerun-and-now-complete cell tips the cells-table gate', async () => {
+      // Reproduces the production bug: a 2-cell run completed (both cells terminal).
+      // User clicks "↻ Re-run" on cell-1. resetForRerun() zeros run.completedCells
+      // (and the sub-counters) and flips run.status back to RUNNING. cell-1 is
+      // reset to PENDING and re-enqueued; cell-2 is left in its previous FAILED
+      // state. The worker now processes the re-enqueued cell-1.
+      //
+      // OLD gate (broken): reads run.completedCells (== 1 after the worker's
+      //   atomic UPDATE) and compares to totalCells (== 2) → 1 >= 2 is false →
+      //   finalize NEVER fires → run stays RUNNING forever, UI stays "Running".
+      //
+      // NEW gate (fixed): counts terminal cells in run_cells (cell-1 just
+      //   finished + cell-2 still terminal = 2) → 2 >= 2 → finalize fires.
+
+      cellsRepo.findOne.mockResolvedValue(
+        makeCell({ id: 'cell-1', status: EvalRunCellStatusENUM.PENDING }),
+      );
+      runsRepo.findOne
+        .mockResolvedValueOnce(
+          makeRun({
+            totalCells: 2,
+            completedCells: 0, // zeroed by resetForRerun
+            failedCells: 0,
+            status: EvalRunStatusENUM.RUNNING,
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeRun({
+            totalCells: 2,
+            completedCells: 1, // bumped by the worker's atomic UPDATE for cell-1
+            failedCells: 1,
+            status: EvalRunStatusENUM.RUNNING,
+          }),
+        );
+      // The cells-table gate: cell-1 just transitioned to PASSED, cell-2 still
+      // FAILED from the prior run — two terminal cells, totalCells === 2.
+      cellsRepo.count.mockResolvedValueOnce(2);
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+      // The count query targets terminal statuses only.
+      expect(cellsRepo.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          runId: 'run-1',
+          status: expect.anything(),
+        }),
+      });
     });
   });
 
@@ -261,18 +330,19 @@ describe('EvalCellWorkerBase', () => {
       cellsRepo.findOne.mockResolvedValue(makeCell()); // initial load of cell-1
       runsRepo.findOne
         .mockResolvedValueOnce(run3) // initial run load
-        // After cell-1 error counter update: completedCells = 1
-        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 1 }))
-        // shortCircuitSlice: after cell-2 errored: completedCells = 2
+        // shortCircuitSlice: isRunTerminal after cell-2 errored
         .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 2 }))
-        // shortCircuitSlice: after cell-3 errored: completedCells = 3 → finalize
+        // shortCircuitSlice: isRunTerminal after cell-3 errored → finalize
         .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 3 }));
-      // H2 fix: the catch block must NOT fire a 5th findOne after shortCircuitSlice
-      // already enqueued finalize. If the old double-enqueue bug were still present,
-      // this 5th mock returning a "complete" run would trigger a second finalize call
-      // and the toHaveBeenCalledTimes(1) assertion below would catch it.
-      // With the fix, the catch block skips its gate check entirely (sliceEnqueuedFinalize=true),
-      // so this mock value is never consumed — confirming no 5th call happens.
+      // shortCircuitSlice loops through siblings and checks the cells-table gate
+      // after each one. After cell-2 errored, 2 terminal; after cell-3 errored, 3.
+      cellsRepo.count
+        .mockResolvedValueOnce(2) // after cell-2 → 2 of 3 → no finalize yet
+        .mockResolvedValueOnce(3); // after cell-3 → 3 of 3 → finalize, break
+      // H2 fix: the catch block must NOT re-enter the gate after shortCircuitSlice
+      // already enqueued finalize. If the catch block ran its gate, this 4th
+      // runsRepo.findOne mock would be consumed (and the assertion below would
+      // catch a double-enqueue).
       runsRepo.findOne.mockResolvedValueOnce(
         makeRun({ totalCells: 3, completedCells: 3 }),
       );

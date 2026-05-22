@@ -224,10 +224,12 @@ export class EvalCellWorkerBase extends WorkerHost {
       });
 
       // 8. Check if run is complete.
-      // After the UPDATE above, completedCells in DB is already incremented.
-      // Re-read the row and compare directly — no +1 adjustment needed (Issue 7).
-      const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
+      // Query run_cells directly rather than trusting `runs.completedCells`.
+      // The cached counter is unreliable across per-cell rerun: resetForRerun()
+      // zeros it, but only the re-enqueued cell increments it back — leaving
+      // N-1 cells in their previous terminal state without their counts being
+      // re-included. The cells table is the source of truth.
+      if (await this.isRunTerminal(runId)) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
     } catch (e) {
@@ -280,11 +282,8 @@ export class EvalCellWorkerBase extends WorkerHost {
 
       // Re-check finalize gate after the current cell's counter update, but only
       // if the short-circuit path didn't already enqueue it.
-      if (!sliceEnqueuedFinalize) {
-        const updatedRun = await this.runs.findOne({ where: { id: runId } });
-        if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
-          await this.queueService.enqueueRunFinalize({ runId });
-        }
+      if (!sliceEnqueuedFinalize && (await this.isRunTerminal(runId))) {
+        await this.queueService.enqueueRunFinalize({ runId });
       }
 
       // Re-throw so BullMQ retries retriable errors; suppress non-retriable ones.
@@ -364,8 +363,7 @@ export class EvalCellWorkerBase extends WorkerHost {
       });
 
       // Re-check finalize gate after each sibling increment.
-      const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
+      if (await this.isRunTerminal(runId)) {
         await this.queueService.enqueueRunFinalize({ runId });
         enqueuedFinalize = true;
         // Stop checking; finalize is enqueued at most once.
@@ -373,6 +371,29 @@ export class EvalCellWorkerBase extends WorkerHost {
       }
     }
     return enqueuedFinalize;
+  }
+
+  /**
+   * Returns true when every cell in the run is in a terminal status
+   * (PASSED/FAILED/ERRORED). Source of truth is `run_cells`, not the cached
+   * counters on `runs` — `resetForRerun()` zeros those counters but doesn't
+   * touch sibling cells, so a counter-based gate would never refire after a
+   * per-cell rerun on a multi-cell run.
+   */
+  private async isRunTerminal(runId: string): Promise<boolean> {
+    const run = await this.runs.findOne({ where: { id: runId } });
+    if (!run) return false;
+    const terminalCount = await this.cells.count({
+      where: {
+        runId,
+        status: In([
+          EvalRunCellStatusENUM.PASSED,
+          EvalRunCellStatusENUM.FAILED,
+          EvalRunCellStatusENUM.ERRORED,
+        ]),
+      },
+    });
+    return terminalCount >= run.totalCells;
   }
 
   private getApiKey(provider: EvalProviderENUM): string | undefined {

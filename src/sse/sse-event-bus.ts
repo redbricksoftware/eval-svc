@@ -81,9 +81,19 @@ export class SseEventBus implements OnModuleDestroy {
   }
 
   private toMessageEvent(event: SseEvent): MessageEvent {
+    // Include `type` in BOTH places: the SSE wire's `event:` line (via
+    // MessageEvent.type, written by NestJS @Sse) AND inside the JSON data
+    // payload. The eval-svc-ui client uses fetch-event-source and reads the
+    // type from `JSON.parse(ev.data).type` (see useRunEventsSse.onmessage),
+    // not from the `event:` line. Keeping the `event:` line preserves the
+    // standard SSE shape for any future client that listens by event type.
+    const payload = {
+      type: event.type,
+      ...(event.data as Record<string, unknown>),
+    };
     return {
       type: event.type,
-      data: JSON.stringify(event.data),
+      data: JSON.stringify(payload),
     } as unknown as MessageEvent;
   }
 }
