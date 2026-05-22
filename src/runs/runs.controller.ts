@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -9,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable } from 'rxjs';
+import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/dist/eval/create-cell-on-run.dto';
 import { RunsService } from './runs.service';
 import { RunCellsService } from '../run-cells/run-cells.service';
 import { SseEventBus } from '../sse/sse-event-bus';
@@ -55,6 +57,15 @@ export class RunsController {
     @Param('cellId', new ParseUUIDPipe()) cellId: string,
   ) {
     return this.runCellsService.rerun(cellId);
+  }
+
+  @Post(':id/cells')
+  @ApiOperation({ summary: 'Add a new cell to an existing run and enqueue it' })
+  addCell(
+    @Param('id', new ParseUUIDPipe()) runId: string,
+    @Body() body: CreateCellOnRunDTO,
+  ) {
+    return this.runCellsService.addCellAndRun(runId, body.provider, body.modelId);
   }
 
   @Sse(':id/events')
