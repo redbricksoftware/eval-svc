@@ -30,11 +30,11 @@ const canonicalTestCase: Partial<TestCaseEntity> = {
     due_date: 'May 31',
   },
   evalPrompt:
-    'Compare the ACTUAL JSON to the EXPECTED JSON for semantic equivalence. ' +
+    'Compare the EXPECTED JSON to the ACTUAL JSON for semantic equivalence. ' +
     'Minor formatting differences are equivalent: whitespace, indentation, key capitalization, ' +
-    'and date normalization (e.g. "May 31" vs "2026-05-31" vs "05/31") all count as equivalent ' +
-    'when they refer to the same date. Return strict JSON: ' +
-    '{"verdict":"equivalent"} or {"verdict":"not_equivalent","explanation":"..."}.',
+    'and date normalization (e.g. "May 31" vs "2026-05-31" vs "05/31") all count as ' +
+    'equivalent when they refer to the same date. Call the record_verdict tool with your ' +
+    'decision.\n\nEXPECTED:\n{{EXPECTED}}\n\nACTUAL:\n{{ACTUAL}}',
   models: [
     { provider: EvalProviderENUM.OLLAMA, modelId: 'llama3.1:8b' },
     { provider: EvalProviderENUM.OLLAMA, modelId: 'gemma4:latest' },

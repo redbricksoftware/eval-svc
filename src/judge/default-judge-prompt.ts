@@ -25,8 +25,23 @@ export function renderJudgePrompt(
   template: string,
   vars: { toolName: string; expected: unknown; actual: unknown },
 ): string {
-  return template
+  const expectedJson = JSON.stringify(vars.expected, null, 2);
+  const actualJson = JSON.stringify(vars.actual, null, 2);
+  let prompt = template
     .replaceAll('{{TOOL_NAME}}', vars.toolName)
-    .replaceAll('{{EXPECTED}}', JSON.stringify(vars.expected, null, 2))
-    .replaceAll('{{ACTUAL}}', JSON.stringify(vars.actual, null, 2));
+    .replaceAll('{{EXPECTED}}', expectedJson)
+    .replaceAll('{{ACTUAL}}', actualJson);
+
+  // Defensive append: if the operator's custom prompt doesn't include the
+  // EXPECTED / ACTUAL placeholders, the judge would see a prompt with no
+  // data and respond "no JSON was provided." Always make sure the judge
+  // sees both blocks — append them at the end of any override that omits
+  // either placeholder.
+  if (!template.includes('{{EXPECTED}}')) {
+    prompt += `\n\nEXPECTED:\n${expectedJson}`;
+  }
+  if (!template.includes('{{ACTUAL}}')) {
+    prompt += `\n\nACTUAL:\n${actualJson}`;
+  }
+  return prompt;
 }
