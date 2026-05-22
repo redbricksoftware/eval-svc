@@ -178,6 +178,13 @@ export class RunsService {
     } as never);
   }
 
+  async incrementTotalCells(id: string, delta: number): Promise<void> {
+    await this.runs.query(
+      `UPDATE runs SET "totalCells" = "totalCells" + $1 WHERE id = $2`,
+      [delta, id],
+    );
+  }
+
   async incrementCounters(id: string, deltas: CounterDeltas): Promise<void> {
     await this.runs.query(
       `UPDATE runs SET
