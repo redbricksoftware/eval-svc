@@ -25,6 +25,13 @@ describe('OllamaDriver', () => {
     baseUrl: 'http://localhost:11434',
   };
 
+  // Opts for non-AGENT prose/JSON eval calls (tools: [], forceToolUse: AUTO).
+  const proseOpts = {
+    ...baseOpts,
+    tools: [] as typeof baseOpts.tools,
+    forceToolUse: 'AUTO' as const,
+  };
+
   it('extracts a tool_calls response and zero tokens (Ollama omits usage)', async () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')
@@ -79,5 +86,57 @@ describe('OllamaDriver', () => {
     await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
       code: 'PROVIDER_5XX',
     });
+  });
+
+  it('sends response_format json_object and no tools when tools array is empty (prose/JSON eval path)', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (body: Record<string, unknown>) => {
+        capturedBody = body;
+        return true;
+      })
+      .reply(200, {
+        choices: [{ message: { content: '{"result":42}' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      });
+    const result = await driver.invoke(proseOpts);
+    expect(capturedBody).toMatchObject({
+      response_format: { type: 'json_object' },
+    });
+    expect(capturedBody).not.toHaveProperty('tools');
+    expect(capturedBody).not.toHaveProperty('tool_choice');
+    expect(result.textContent).toBe('{"result":42}');
+  });
+
+  it('does NOT send response_format when tools are present (tool-use/AGENT path)', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (body: Record<string, unknown>) => {
+        capturedBody = body;
+        return true;
+      })
+      .reply(200, {
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                {
+                  id: 'tc_2',
+                  type: 'function',
+                  function: {
+                    name: 'create_invoice',
+                    arguments: '{"customer_name":"Beta"}',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 20, completion_tokens: 6 },
+      });
+    await driver.invoke(baseOpts);
+    expect(capturedBody).not.toHaveProperty('response_format');
+    expect(capturedBody).toHaveProperty('tools');
+    expect(capturedBody).toHaveProperty('tool_choice');
   });
 });
