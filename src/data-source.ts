@@ -1,5 +1,8 @@
 import { DataSource } from 'typeorm';
 import { config } from 'dotenv';
+import { TestCaseEntity } from './test-cases/entities/test-case.entity';
+import { RunEntity } from './runs/entities/run.entity';
+import { RunCellEntity } from './run-cells/entities/run-cell.entity';
 
 config();
 
@@ -14,10 +17,7 @@ export const evalDataSource = new DataSource({
   database:
     process.env.DB_NAME ??
     (isTest ? 'kineticflux_eval_test' : 'kineticflux_eval'),
-  entities: [
-    __dirname +
-      '/../node_modules/@kineticflux/shared-dto/dist/eval/**/*.entity.{ts,js}',
-  ],
+  entities: [TestCaseEntity, RunEntity, RunCellEntity],
   migrations: [__dirname + '/migrations/*.{ts,js}'],
   migrationsRun: false,
   synchronize: false,

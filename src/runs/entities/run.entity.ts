@@ -1,0 +1,59 @@
+import { Column, Entity, ManyToOne, OneToMany, PrimaryColumn } from 'typeorm';
+import { EvalRunKindENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-kind.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
+import { TestCaseEntity } from '../../test-cases/entities/test-case.entity';
+import { RunCellEntity } from '../../run-cells/entities/run-cell.entity';
+
+@Entity('runs')
+export class RunEntity {
+  @PrimaryColumn('uuid')
+  id!: string;
+
+  @Column('uuid')
+  testCaseId!: string;
+
+  @ManyToOne(() => TestCaseEntity, { onDelete: 'CASCADE' })
+  testCase!: TestCaseEntity;
+
+  @Column({ type: 'jsonb' })
+  testCaseSnapshot!: unknown;
+
+  @Column({ type: 'enum', enum: EvalRunKindENUM, enumName: 'eval_run_kind_enum' })
+  kind!: EvalRunKindENUM;
+
+  @Column({ type: 'varchar', nullable: true })
+  triggeredByUserId!: string | null;
+
+  @Column({ type: 'enum', enum: EvalRunStatusENUM, enumName: 'eval_run_status_enum', default: EvalRunStatusENUM.PENDING })
+  status!: EvalRunStatusENUM;
+
+  @Column({ type: 'int', default: 0 })
+  totalCells!: number;
+
+  @Column({ type: 'int', default: 0 })
+  completedCells!: number;
+
+  @Column({ type: 'int', default: 0 })
+  passedCells!: number;
+
+  @Column({ type: 'int', default: 0 })
+  failedCells!: number;
+
+  @Column({ type: 'int', default: 0 })
+  erroredCells!: number;
+
+  @Column({ type: 'numeric', precision: 12, scale: 6, default: 0 })
+  totalCostUsd!: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  startedAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  completedAt!: Date | null;
+
+  @Column({ type: 'timestamptz' })
+  createdAt!: Date;
+
+  @OneToMany(() => RunCellEntity, (cell) => cell.run)
+  cells!: RunCellEntity[];
+}

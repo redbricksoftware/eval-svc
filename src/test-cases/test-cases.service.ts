@@ -1,120 +1,89 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThan, FindOptionsWhere, ArrayOverlap } from 'typeorm';
+import { ArrayOverlap, FindOptionsWhere, MoreThan, Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { EvalTestCase } from '@kineticflux/shared-dto/dist/eval/eval-test-case.entity';
-import { EvalTestCaseTool } from '@kineticflux/shared-dto/dist/eval/eval-test-case-tool.entity';
-import {
-  CreateEvalTestCaseDTO,
-  EvalTestCaseDTO,
-  EvalTestCaseToolInputDTO,
-  UpdateEvalTestCaseDTO,
-} from '@kineticflux/shared-dto/dist/eval/eval-test-case.dto';
+import { TestCaseDTO, CreateTestCaseDTO, UpdateTestCaseDTO } from '@kineticflux/shared-dto/dist/eval/test-case.dto';
+import { TestCaseEntity } from './entities/test-case.entity';
+import { validateTestCaseInvariants, InvariantError } from './test-cases-invariants';
 
 export interface FindAllOpts {
   tags?: string[];
+  search?: string;
+  evalType?: string;
   enabledOnly?: boolean;
   limit?: number;
   cursor?: string;
 }
 
 export interface PageResult {
-  items: EvalTestCaseDTO[];
+  items: TestCaseDTO[];
   nextCursor: string | null;
 }
 
 @Injectable()
 export class TestCasesService {
   constructor(
-    @InjectRepository(EvalTestCase)
-    private readonly testCases: Repository<EvalTestCase>,
-    @InjectRepository(EvalTestCaseTool)
-    private readonly tools: Repository<EvalTestCaseTool>,
+    @InjectRepository(TestCaseEntity)
+    private readonly repo: Repository<TestCaseEntity>,
   ) {}
 
-  async create(
-    dto: CreateEvalTestCaseDTO,
-    userId: string | null,
-  ): Promise<EvalTestCaseDTO> {
-    this.assertExpectedToolPresent(dto.expectedToolName, dto.tools);
+  async create(dto: CreateTestCaseDTO, userId: string | null): Promise<TestCaseDTO> {
+    this.applyInvariants(dto);
 
+    const now = new Date();
     const id = uuidv7();
-    return this.testCases.manager.transaction(async (em) => {
-      const existing = await em.findOne(EvalTestCase, {
-        where: { name: dto.name },
-      });
-      if (existing)
-        throw new ConflictException(`name "${dto.name}" already in use`);
 
-      const tc = em.create(EvalTestCase, {
+    return this.repo.manager.transaction(async (em) => {
+      const existing = await em.findOne(TestCaseEntity, { where: { name: dto.name } });
+      if (existing) throw new ConflictException(`name "${dto.name}" already in use`);
+
+      const entity = em.create(TestCaseEntity, {
         id,
         name: dto.name,
         description: dto.description ?? null,
-        inputType: dto.inputType,
-        inputs: dto.inputs,
-        expectedToolName: dto.expectedToolName,
-        expectedArgs: dto.expectedArgs,
-        validationRules: dto.validationRules as unknown as Record<
-          string,
-          unknown
-        >,
-        payloadJudge: (dto.payloadJudge ?? null) as unknown as Record<
-          string,
-          unknown
-        > | null,
+        systemPrompt: dto.systemPrompt,
+        userPrompt: dto.userPrompt,
+        inputData: dto.inputData,
+        evalType: dto.evalType,
+        expectedJson: dto.expectedJson ?? null,
+        evalPrompt: dto.evalPrompt ?? null,
+        models: dto.models,
+        fieldOverrides: dto.fieldOverrides ?? null,
         tags: dto.tags ?? [],
         enabled: dto.enabled ?? true,
         createdBy: userId,
         updatedBy: userId,
+        createdAt: now,
+        updatedAt: now,
       });
-      await em.save(tc);
 
-      const tools = dto.tools.map((t, i) =>
-        em.create(EvalTestCaseTool, {
-          id: uuidv7(),
-          testCaseId: id,
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema,
-          ordering: t.ordering ?? i,
-        }),
-      );
-      await em.save(tools);
-
-      const reloaded = await em.findOneOrFail(EvalTestCase, {
-        where: { id },
-        relations: ['tools'],
-      });
-      return EvalTestCaseDTO.fromEntity(reloaded);
+      await em.save(entity);
+      return this.toDTO(entity);
     });
   }
 
-  async findById(id: string): Promise<EvalTestCaseDTO> {
-    const tc = await this.testCases.findOne({
-      where: { id },
-      relations: ['tools'],
-    });
-    if (!tc) throw new NotFoundException(`test case ${id} not found`);
-    return EvalTestCaseDTO.fromEntity(tc);
+  async findById(id: string): Promise<TestCaseDTO> {
+    const entity = await this.repo.findOne({ where: { id } });
+    if (!entity) throw new NotFoundException(`test case ${id} not found`);
+    return this.toDTO(entity);
   }
 
   async findAll(opts: FindAllOpts): Promise<PageResult> {
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
-    const where: FindOptionsWhere<EvalTestCase> = {};
+    const where: FindOptionsWhere<TestCaseEntity> = {};
     if (opts.tags && opts.tags.length > 0) {
-      // ArrayOverlap = Postgres `&&` — match if row tags share ANY value with filter (OR-semantics).
       where.tags = ArrayOverlap(opts.tags);
     }
     if (opts.enabledOnly) where.enabled = true;
     if (opts.cursor) where.id = MoreThan(opts.cursor);
 
-    const items = await this.testCases.find({
+    const items = await this.repo.find({
       where,
-      relations: ['tools'],
       order: { id: 'ASC' },
       take: limit + 1,
     });
@@ -122,148 +91,108 @@ export class TestCasesService {
     const hasMore = items.length > limit;
     const sliced = hasMore ? items.slice(0, limit) : items;
     return {
-      items: sliced.map((tc) => EvalTestCaseDTO.fromEntity(tc)),
+      items: sliced.map((e) => this.toDTO(e)),
       nextCursor: hasMore ? sliced[sliced.length - 1].id : null,
     };
   }
 
-  async update(
-    id: string,
-    dto: UpdateEvalTestCaseDTO,
-    userId: string | null,
-  ): Promise<EvalTestCaseDTO> {
-    return this.testCases.manager.transaction(async (em) => {
-      // Load without tools relation to avoid TypeORM cascade confusion during save.
-      const tc = await em.findOne(EvalTestCase, { where: { id } });
-      if (!tc) throw new NotFoundException(`test case ${id} not found`);
+  async update(id: string, dto: UpdateTestCaseDTO, userId: string | null): Promise<TestCaseDTO> {
+    return this.repo.manager.transaction(async (em) => {
+      const entity = await em.findOne(TestCaseEntity, { where: { id } });
+      if (!entity) throw new NotFoundException(`test case ${id} not found`);
 
-      if (dto.name !== undefined && dto.name !== tc.name) {
-        const dup = await em.findOne(EvalTestCase, {
-          where: { name: dto.name },
-        });
-        if (dup)
-          throw new ConflictException(`name "${dto.name}" already in use`);
-        tc.name = dto.name;
+      if (dto.name !== undefined && dto.name !== entity.name) {
+        const dup = await em.findOne(TestCaseEntity, { where: { name: dto.name } });
+        if (dup) throw new ConflictException(`name "${dto.name}" already in use`);
+        entity.name = dto.name;
       }
-      if (dto.description !== undefined) tc.description = dto.description;
-      if (dto.inputType !== undefined) tc.inputType = dto.inputType;
-      if (dto.inputs !== undefined) tc.inputs = dto.inputs;
-      if (dto.expectedToolName !== undefined)
-        tc.expectedToolName = dto.expectedToolName;
-      if (dto.expectedArgs !== undefined) tc.expectedArgs = dto.expectedArgs;
-      if (dto.validationRules !== undefined) {
-        tc.validationRules = dto.validationRules as unknown as Record<
-          string,
-          unknown
-        >;
-      }
-      if (dto.payloadJudge !== undefined) {
-        tc.payloadJudge = dto.payloadJudge as unknown as Record<
-          string,
-          unknown
-        > | null;
-      }
-      if (dto.tags !== undefined) tc.tags = dto.tags;
-      if (dto.enabled !== undefined) tc.enabled = dto.enabled;
-      tc.updatedBy = userId;
+      if (dto.description !== undefined) entity.description = dto.description ?? null;
+      if (dto.systemPrompt !== undefined) entity.systemPrompt = dto.systemPrompt;
+      if (dto.userPrompt !== undefined) entity.userPrompt = dto.userPrompt;
+      if (dto.inputData !== undefined) entity.inputData = dto.inputData;
+      if (dto.evalType !== undefined) entity.evalType = dto.evalType;
+      if ('expectedJson' in dto) entity.expectedJson = dto.expectedJson ?? null;
+      if (dto.evalPrompt !== undefined) entity.evalPrompt = dto.evalPrompt ?? null;
+      if (dto.models !== undefined) entity.models = dto.models;
+      if ('fieldOverrides' in dto) entity.fieldOverrides = dto.fieldOverrides ?? null;
+      if (dto.tags !== undefined) entity.tags = dto.tags;
+      if (dto.enabled !== undefined) entity.enabled = dto.enabled;
+      entity.updatedBy = userId;
+      entity.updatedAt = new Date();
 
-      const finalToolList: EvalTestCaseToolInputDTO[] | undefined = dto.tools;
-      const finalExpectedToolName = dto.expectedToolName ?? tc.expectedToolName;
+      this.applyInvariants(entity);
 
-      if (finalToolList) {
-        this.assertExpectedToolPresent(finalExpectedToolName, finalToolList);
-        await em.query('DELETE FROM test_case_tools WHERE "testCaseId" = $1', [
-          id,
-        ]);
-        for (let i = 0; i < finalToolList.length; i++) {
-          const t = finalToolList[i];
-          await em.query(
-            `INSERT INTO test_case_tools (id, "testCaseId", name, description, "inputSchema", ordering)
-             VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-            [
-              uuidv7(),
-              id,
-              t.name,
-              t.description,
-              JSON.stringify(t.inputSchema),
-              t.ordering ?? i,
-            ],
-          );
-        }
-      } else {
-        // tools unchanged but expectedToolName changed → re-validate
-        const existingTools: EvalTestCaseTool[] = await em.find(
-          EvalTestCaseTool,
-          { where: { testCaseId: id } },
-        );
-        this.assertExpectedToolPresent(
-          finalExpectedToolName,
-          existingTools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: t.inputSchema,
-          })),
-        );
-      }
-
-      await em.save(tc);
-      const reloaded = await em.findOneOrFail(EvalTestCase, {
-        where: { id },
-        relations: ['tools'],
-      });
-      return EvalTestCaseDTO.fromEntity(reloaded);
+      await em.save(entity);
+      return this.toDTO(entity);
     });
   }
 
-  async clone(
-    id: string,
-    newName: string,
-    userId: string | null,
-  ): Promise<EvalTestCaseDTO> {
+  async clone(id: string, newName: string, userId: string | null): Promise<TestCaseDTO> {
     const src = await this.findById(id);
     return this.create(
       {
         name: newName,
         description: src.description ?? undefined,
-        inputType: src.inputType,
-        inputs: src.inputs,
-        expectedToolName: src.expectedToolName,
-        expectedArgs: src.expectedArgs,
-        validationRules: src.validationRules,
-        payloadJudge: src.payloadJudge ?? undefined,
+        systemPrompt: src.systemPrompt,
+        userPrompt: src.userPrompt,
+        inputData: src.inputData,
+        evalType: src.evalType,
+        expectedJson: src.expectedJson ?? undefined,
+        evalPrompt: src.evalPrompt ?? undefined,
+        models: src.models,
+        fieldOverrides: src.fieldOverrides ?? undefined,
         tags: src.tags,
         enabled: src.enabled,
-        tools: src.tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema,
-          ordering: t.ordering,
-        })),
       },
       userId,
     );
   }
 
   async delete(id: string): Promise<void> {
-    const result = await this.testCases.delete({ id });
-    if (result.affected === 0)
-      throw new NotFoundException(`test case ${id} not found`);
+    const result = await this.repo.delete({ id });
+    if (result.affected === 0) throw new NotFoundException(`test case ${id} not found`);
   }
 
-  private assertExpectedToolPresent(
-    expectedToolName: string,
-    tools: { name: string }[],
-  ): void {
-    const match = tools.filter((t) => t.name === expectedToolName);
-    if (match.length === 0) {
-      throw new ConflictException(
-        `expectedToolName "${expectedToolName}" must match exactly one tool in tools[]`,
-      );
+  private applyInvariants(input: {
+    evalType: unknown;
+    expectedJson: unknown;
+    evalPrompt: unknown;
+    models: unknown;
+  }): void {
+    try {
+      validateTestCaseInvariants({
+        evalType: input.evalType as never,
+        expectedJson: input.expectedJson as unknown,
+        evalPrompt: input.evalPrompt as string | null,
+        models: (input.models as Array<{ provider: string; modelId: string }>) ?? [],
+      });
+    } catch (e) {
+      if (e instanceof InvariantError) {
+        throw new BadRequestException({ field: e.field, message: e.message });
+      }
+      throw e;
     }
-    if (match.length > 1) {
-      throw new ConflictException(
-        `expectedToolName "${expectedToolName}" matches ${match.length} tools; must be unique`,
-      );
-    }
+  }
+
+  toDTO(entity: TestCaseEntity): TestCaseDTO {
+    const dto = new TestCaseDTO();
+    dto.id = entity.id;
+    dto.name = entity.name;
+    dto.description = entity.description;
+    dto.systemPrompt = entity.systemPrompt;
+    dto.userPrompt = entity.userPrompt;
+    dto.inputData = entity.inputData;
+    dto.evalType = entity.evalType;
+    dto.expectedJson = entity.expectedJson;
+    dto.evalPrompt = entity.evalPrompt;
+    dto.models = entity.models as never;
+    dto.fieldOverrides = entity.fieldOverrides;
+    dto.tags = entity.tags;
+    dto.enabled = entity.enabled;
+    dto.createdBy = entity.createdBy;
+    dto.updatedBy = entity.updatedBy;
+    dto.createdAt = entity.createdAt.toISOString();
+    dto.updatedAt = entity.updatedAt.toISOString();
+    return dto;
   }
 }
