@@ -267,6 +267,15 @@ describe('EvalCellWorkerBase', () => {
         .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 2 }))
         // shortCircuitSlice: after cell-3 errored: completedCells = 3 → finalize
         .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 3 }));
+      // H2 fix: the catch block must NOT fire a 5th findOne after shortCircuitSlice
+      // already enqueued finalize. If the old double-enqueue bug were still present,
+      // this 5th mock returning a "complete" run would trigger a second finalize call
+      // and the toHaveBeenCalledTimes(1) assertion below would catch it.
+      // With the fix, the catch block skips its gate check entirely (sliceEnqueuedFinalize=true),
+      // so this mock value is never consumed — confirming no 5th call happens.
+      runsRepo.findOne.mockResolvedValueOnce(
+        makeRun({ totalCells: 3, completedCells: 3 }),
+      );
 
       // find() in shortCircuitSlice returns cells 2+3
       cellsRepo.find = jest.fn().mockResolvedValue([cell2, cell3]);
@@ -328,11 +337,98 @@ describe('EvalCellWorkerBase', () => {
       expect(cellCompletedEvents).toContain('cell-2');
       expect(cellCompletedEvents).toContain('cell-3');
 
-      // Finalize enqueued after all cells complete
+      // Finalize enqueued exactly once — not twice (H2). The catch block's own
+      // finalize gate must be suppressed when shortCircuitSlice already fired it.
       expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
         runId: 'run-1',
       });
       expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('M3 — retriable errors re-throw so BullMQ retries', () => {
+    it('re-throws PROVIDER_5XX so BullMQ retries', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun()) // initial run load
+        // Finalize gate re-check in catch block (completedCells < totalCells → no finalize)
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      runsRepo.query.mockResolvedValue(undefined);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(new DriverError('PROVIDER_5XX', 'Upstream 503')),
+      });
+
+      await expect(
+        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+      ).rejects.toThrow('Upstream 503');
+
+      // Cell must be persisted as ERRORED BEFORE the re-throw so the UI shows
+      // the error state even while BullMQ is mid-retry.
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        'cell-1',
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'PROVIDER_5XX',
+        }),
+      );
+    });
+
+    it('re-throws PROVIDER_RATE_LIMIT so BullMQ retries', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun()) // initial run load
+        // Finalize gate re-check in catch block (completedCells < totalCells → no finalize)
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      runsRepo.query.mockResolvedValue(undefined);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(
+            new DriverError('PROVIDER_RATE_LIMIT', 'Rate limit exceeded'),
+          ),
+      });
+
+      await expect(
+        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+      ).rejects.toThrow('Rate limit exceeded');
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        'cell-1',
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'PROVIDER_RATE_LIMIT',
+        }),
+      );
+    });
+
+    it('does NOT re-throw PROVIDER_AUTH_FAIL (non-retriable)', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun()) // initial run load
+        // shortCircuitSlice finalize gate: no siblings, sliceEnqueuedFinalize=false
+        // catch block finalize gate: completedCells < totalCells → no finalize
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      runsRepo.query.mockResolvedValue(undefined);
+      cellsRepo.find = jest.fn().mockResolvedValue([]);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(
+            new DriverError('PROVIDER_AUTH_FAIL', 'Invalid API key'),
+          ),
+      });
+
+      await expect(
+        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+      ).resolves.not.toThrow();
     });
   });
 });

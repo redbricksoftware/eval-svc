@@ -179,18 +179,20 @@ export class RunsService {
   }
 
   async finalize(id: string): Promise<void> {
-    const run = await this.runs.findOne({ where: { id } });
-    if (!run) return;
-
-    const status =
-      run.erroredCells > 0 && run.erroredCells === run.totalCells
-        ? EvalRunStatusENUM.FAILED
-        : EvalRunStatusENUM.COMPLETED;
-
-    await this.runs.update(id, {
-      status,
-      completedAt: new Date(),
-    });
+    // Single atomic statement: no findOne + update race even if two finalize jobs
+    // somehow fire concurrently (M2 fix). The CASE expression mirrors the previous
+    // two-step logic: all cells errored → FAILED, otherwise → COMPLETED.
+    // The WHERE id = $1 guard makes this a safe no-op if the run doesn't exist.
+    await this.runs.query(
+      `UPDATE runs
+       SET status = CASE
+         WHEN "erroredCells" > 0 AND "erroredCells" = "totalCells" THEN $2
+         ELSE $3
+       END,
+       "completedAt" = NOW()
+       WHERE id = $1`,
+      [id, EvalRunStatusENUM.FAILED, EvalRunStatusENUM.COMPLETED],
+    );
   }
 
   toDTO(run: RunEntity): RunDTO {
