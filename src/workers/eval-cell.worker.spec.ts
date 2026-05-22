@@ -2,11 +2,12 @@ import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { EvalCellWorker } from './eval-cell.worker';
+import { EvalCellWorkerBase } from './eval-cell.worker';
 import { EvaluatorService } from '../evaluator/evaluator.service';
 import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver';
+import { DriverError } from '../llmMcpClient/errors';
 import { SseEventBus } from '../sse/sse-event-bus';
 import { EvalCellQueueService } from './eval-cell-queue.service';
 
@@ -44,10 +45,11 @@ function makeRun(overrides = {}) {
   };
 }
 
-describe('EvalCellWorker', () => {
-  let worker: EvalCellWorker;
+describe('EvalCellWorkerBase', () => {
+  let worker: EvalCellWorkerBase;
   let cellsRepo: jest.Mocked<{
     findOne: jest.Mock;
+    find: jest.Mock;
     update: jest.Mock;
     query?: jest.Mock;
   }>;
@@ -70,7 +72,7 @@ describe('EvalCellWorker', () => {
     driverRegistry = new DriverRegistry();
     driverRegistry.register(EvalProviderENUM.ANTHROPIC, mockDriver);
 
-    cellsRepo = { findOne: jest.fn(), update: jest.fn() };
+    cellsRepo = { findOne: jest.fn(), find: jest.fn(), update: jest.fn() };
     runsRepo = { findOne: jest.fn(), update: jest.fn(), query: jest.fn() };
     evaluator = {
       evaluate: jest.fn().mockResolvedValue({
@@ -86,7 +88,7 @@ describe('EvalCellWorker', () => {
       enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
     };
 
-    worker = new EvalCellWorker(
+    worker = new EvalCellWorkerBase(
       cellsRepo as never,
       runsRepo as never,
       evaluator as never,
@@ -101,7 +103,8 @@ describe('EvalCellWorker', () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
       .mockResolvedValueOnce(makeRun())
-      .mockResolvedValueOnce(makeRun({ completedCells: 0, totalCells: 1 }));
+      // After UPDATE, completedCells is 1 (DB was already incremented)
+      .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
 
     mockDriver.queueResponse({
       toolCalls: [],
@@ -134,7 +137,7 @@ describe('EvalCellWorker', () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
       .mockResolvedValueOnce(makeRun())
-      .mockResolvedValueOnce(makeRun({ completedCells: 0, totalCells: 1 }));
+      .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
 
     mockDriver.queueResponse({
       toolCalls: [],
@@ -159,5 +162,177 @@ describe('EvalCellWorker', () => {
     cellsRepo.findOne.mockResolvedValue(null);
     const job = { data: { cellId: 'missing', runId: 'run-1' } };
     await expect(worker.process(job as never)).resolves.not.toThrow();
+  });
+
+  it('skips gracefully when cell is already in terminal status', async () => {
+    // Issue 8 guard: sibling short-circuit marks cell ERRORED before job fires
+    cellsRepo.findOne.mockResolvedValue(
+      makeCell({ status: EvalRunCellStatusENUM.ERRORED }),
+    );
+    const job = { data: { cellId: 'cell-1', runId: 'run-1' } };
+    await worker.process(job as never);
+
+    // Should not have tried to run the model or update the run
+    expect(runsRepo.findOne).not.toHaveBeenCalled();
+    expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+  });
+
+  describe('Issue 7 — finalize gate off-by-one fix', () => {
+    it('enqueues finalize after BOTH cells complete in a 2-cell run', async () => {
+      // Simulate a 2-cell run: process cell-1 first, then cell-2.
+      // After cell-1 completes: completedCells = 1, totalCells = 2 → no finalize.
+      // After cell-2 completes: completedCells = 2, totalCells = 2 → finalize.
+
+      // --- Cell 1 ---
+      cellsRepo.findOne
+        .mockResolvedValueOnce(makeCell({ id: 'cell-1' }))
+        .mockResolvedValueOnce(makeCell({ id: 'cell-2' }));
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 })) // initial load
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // after cell-1 UPDATE
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // initial load cell-2
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 2 })); // after cell-2 UPDATE
+
+      for (let i = 0; i < 2; i++) {
+        mockDriver.queueResponse({
+          toolCalls: [],
+          textContent: JSON.stringify({ amount: 2400 }),
+          tokens: { in: 100, out: 50 },
+        });
+      }
+
+      // Process cell-1
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+      // After cell-1: completedCells = 1 < totalCells = 2, no finalize yet
+      expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+
+      // Process cell-2
+      // need a fresh worker with a re-registered driver response
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, mockDriver);
+      await worker.process({
+        data: { cellId: 'cell-2', runId: 'run-1' },
+      } as never);
+      // After cell-2: completedCells = 2 >= totalCells = 2 → finalize
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+    });
+
+    it('does NOT enqueue finalize prematurely after first cell with the old +1 logic', async () => {
+      // This test explicitly verifies the fix: old code did completedCells + 1 >= totalCells
+      // which would fire finalize when completedCells = 1 and totalCells = 2.
+      // New code: completedCells >= totalCells — 1 >= 2 is false, no premature fire.
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 }))
+        // After UPDATE the DB row has completedCells = 1 (not 2)
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+      // completedCells = 1 < totalCells = 2 → finalize should NOT fire
+      expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Issue 8 — PROVIDER_AUTH_FAIL slice short-circuit', () => {
+    it('marks sibling PENDING cells ERRORED and emits SSE when auth fails', async () => {
+      // 3-cell run: cell-1 fails with PROVIDER_AUTH_FAIL, cells 2+3 should be short-circuited.
+      const run3 = makeRun({ totalCells: 3, completedCells: 0 });
+      const cell2 = makeCell({
+        id: 'cell-2',
+        status: EvalRunCellStatusENUM.PENDING,
+      });
+      const cell3 = makeCell({
+        id: 'cell-3',
+        status: EvalRunCellStatusENUM.PENDING,
+      });
+
+      cellsRepo.findOne.mockResolvedValue(makeCell()); // initial load of cell-1
+      runsRepo.findOne
+        .mockResolvedValueOnce(run3) // initial run load
+        // After cell-1 error counter update: completedCells = 1
+        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 1 }))
+        // shortCircuitSlice: after cell-2 errored: completedCells = 2
+        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 2 }))
+        // shortCircuitSlice: after cell-3 errored: completedCells = 3 → finalize
+        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 3 }));
+
+      // find() in shortCircuitSlice returns cells 2+3
+      cellsRepo.find = jest.fn().mockResolvedValue([cell2, cell3]);
+
+      // Make the driver throw PROVIDER_AUTH_FAIL
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: '{}',
+        tokens: { in: 10, out: 5 },
+      });
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(
+            new DriverError('PROVIDER_AUTH_FAIL', 'Invalid API key'),
+          ),
+      });
+
+      await expect(
+        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+      ).resolves.not.toThrow(); // PROVIDER_AUTH_FAIL is NOT re-thrown
+
+      // cell-1 marked ERRORED
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        'cell-1',
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'PROVIDER_AUTH_FAIL',
+        }),
+      );
+
+      // sibling cells also marked ERRORED
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        'cell-2',
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'PROVIDER_AUTH_FAIL',
+        }),
+      );
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        'cell-3',
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'PROVIDER_AUTH_FAIL',
+        }),
+      );
+
+      // SSE emitted for all 3 cells
+      interface SseCall {
+        type: string;
+        data: { cellId: string };
+      }
+      const cellCompletedEvents = (sseEventBus.publish as jest.Mock).mock.calls
+        .map(([, ev]: [string, SseCall]) => ev)
+        .filter((ev) => ev.type === 'cell.completed')
+        .map((ev) => ev.data.cellId);
+      expect(cellCompletedEvents).toContain('cell-1');
+      expect(cellCompletedEvents).toContain('cell-2');
+      expect(cellCompletedEvents).toContain('cell-3');
+
+      // Finalize enqueued after all cells complete
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
+    });
   });
 });

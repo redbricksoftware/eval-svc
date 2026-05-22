@@ -9,7 +9,8 @@ export type DriverErrorCode =
   | 'PROVIDER_AUTH_FAIL'
   | 'MODEL_TOOL_UNSUPPORTED'
   | 'NO_TOOL_CALL'
-  | 'MCP_SESSION_LOST';
+  | 'MCP_SESSION_LOST'
+  | 'CONNECTION_REFUSED';
 
 export class DriverError extends Error {
   constructor(

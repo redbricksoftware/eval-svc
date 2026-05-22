@@ -8,7 +8,9 @@ import {
   RunFinalizePayload,
 } from './eval-cell-queue.service';
 
-@Processor(EVAL_RUN_FINALIZE_QUEUE)
+// Finalize worker is intentionally single-threaded (spec §10/§15): one
+// finalize job must run at a time to avoid double-COMPLETED races.
+@Processor(EVAL_RUN_FINALIZE_QUEUE, { concurrency: 1 })
 @Injectable()
 export class EvalRunFinalizeWorker extends WorkerHost {
   private readonly log = new Logger(EvalRunFinalizeWorker.name);

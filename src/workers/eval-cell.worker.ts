@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
@@ -16,8 +16,21 @@ import { SseEventBus } from '../sse/sse-event-bus';
 import {
   EvalCellQueueService,
   CellJobPayload,
-  EVAL_CELL_QUEUE,
+  EVAL_CELL_QUEUE_ANTHROPIC,
+  EVAL_CELL_QUEUE_OPENAI,
+  EVAL_CELL_QUEUE_GEMINI,
+  EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service';
+
+// Retriable error codes per spec §13.1.
+// PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
+const RETRIABLE_CODES = new Set([
+  'PROVIDER_RATE_LIMIT',
+  'PROVIDER_TIMEOUT',
+  'PROVIDER_5XX',
+  'CONNECTION_REFUSED',
+  'MCP_SESSION_LOST',
+]);
 
 interface TestCaseSnapshot {
   evalType: EvalTypeENUM;
@@ -28,21 +41,23 @@ interface TestCaseSnapshot {
   inputData: string;
 }
 
-@Processor(EVAL_CELL_QUEUE)
-@Injectable()
-export class EvalCellWorker extends WorkerHost {
-  private readonly log = new Logger(EvalCellWorker.name);
+/**
+ * Core worker logic shared by all four provider-specific workers.
+ * Split into per-provider classes so each sub-queue gets its own BullMQ
+ * limiter config (spec §10: Anthropic/OpenAI 50/min, Gemini 60/min, Ollama
+ * unlimited). All four classes extend this base and forward to process().
+ */
+export class EvalCellWorkerBase extends WorkerHost {
+  protected readonly log = new Logger(EvalCellWorkerBase.name);
 
   constructor(
-    @InjectRepository(RunCellEntity)
-    private readonly cells: Repository<RunCellEntity>,
-    @InjectRepository(RunEntity)
-    private readonly runs: Repository<RunEntity>,
-    private readonly evaluator: EvaluatorService,
-    private readonly costCalc: LocalCostCalculator,
-    private readonly driverRegistry: DriverRegistry,
-    private readonly sseEventBus: SseEventBus,
-    private readonly queueService: EvalCellQueueService,
+    protected readonly cells: Repository<RunCellEntity>,
+    protected readonly runs: Repository<RunEntity>,
+    protected readonly evaluator: EvaluatorService,
+    protected readonly costCalc: LocalCostCalculator,
+    protected readonly driverRegistry: DriverRegistry,
+    protected readonly sseEventBus: SseEventBus,
+    protected readonly queueService: EvalCellQueueService,
   ) {
     super();
   }
@@ -57,6 +72,23 @@ export class EvalCellWorker extends WorkerHost {
       this.log.warn('Cell not found, skipping', { cellId });
       return;
     }
+
+    // Guard: if a sibling auth-fail already marked this cell ERRORED, skip.
+    // (Spec §13.1 — short-circuit means sibling cells get marked terminal before
+    // their job fires; when the job eventually runs, bail out early.)
+    const terminalStatuses: EvalRunCellStatusENUM[] = [
+      EvalRunCellStatusENUM.PASSED,
+      EvalRunCellStatusENUM.FAILED,
+      EvalRunCellStatusENUM.ERRORED,
+    ];
+    if (terminalStatuses.includes(cell.status)) {
+      this.log.log('Cell already in terminal status, skipping', {
+        cellId,
+        status: cell.status,
+      });
+      return;
+    }
+
     const run = await this.runs.findOne({ where: { id: runId } });
     if (!run) {
       this.log.warn('Run not found, skipping', { runId });
@@ -191,12 +223,11 @@ export class EvalCellWorker extends WorkerHost {
         },
       });
 
-      // 8. Check if run is complete
+      // 8. Check if run is complete.
+      // After the UPDATE above, completedCells in DB is already incremented.
+      // Re-read the row and compare directly — no +1 adjustment needed (Issue 7).
       const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (
-        updatedRun &&
-        updatedRun.completedCells + 1 >= updatedRun.totalCells
-      ) {
+      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
     } catch (e) {
@@ -230,17 +261,95 @@ export class EvalCellWorker extends WorkerHost {
         },
       });
 
+      // Issue 8: PROVIDER_AUTH_FAIL short-circuits entire (provider, modelId) slice.
+      // Mark all sibling PENDING/RUNNING cells with the same provider+model as ERRORED
+      // so they don't needlessly consume queue capacity or fire LLM calls.
+      if (errorCode === 'PROVIDER_AUTH_FAIL') {
+        await this.shortCircuitSlice(
+          runId,
+          cell.provider,
+          cell.modelId,
+          cellId,
+        );
+      }
+
+      // Re-check finalize gate after the current cell's counter update.
+      // (Sibling short-circuit in shortCircuitSlice handles its own gate check.)
       const updatedRun = await this.runs.findOne({ where: { id: runId } });
-      if (
-        updatedRun &&
-        updatedRun.completedCells + 1 >= updatedRun.totalCells
-      ) {
+      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
 
-      // Re-throw so BullMQ retries (unless auth fail or json parse fail)
-      if (errorCode !== 'PROVIDER_AUTH_FAIL') {
+      // Re-throw so BullMQ retries retriable errors; suppress non-retriable ones.
+      if (RETRIABLE_CODES.has(errorCode)) {
         throw e;
+      }
+    }
+  }
+
+  /**
+   * Marks all PENDING/RUNNING cells in the same (runId, provider, modelId) slice
+   * as ERRORED (except the already-failed cellId) and increments run counters.
+   * Emits SSE cell.completed events for each. Checks finalize gate at the end.
+   * Spec §13.1 — "short-circuits all cells in same (provider, modelId) slice".
+   */
+  private async shortCircuitSlice(
+    runId: string,
+    provider: EvalProviderENUM,
+    modelId: string,
+    excludeCellId: string,
+  ): Promise<void> {
+    const siblings = await this.cells.find({
+      where: {
+        runId,
+        provider,
+        modelId,
+        status: In([
+          EvalRunCellStatusENUM.PENDING,
+          EvalRunCellStatusENUM.RUNNING,
+        ]),
+      },
+    });
+
+    const targets = siblings.filter((c) => c.id !== excludeCellId);
+    if (targets.length === 0) return;
+
+    const now = new Date();
+    for (const sibling of targets) {
+      await this.cells.update(sibling.id, {
+        status: EvalRunCellStatusENUM.ERRORED,
+        errorCode: 'PROVIDER_AUTH_FAIL',
+        errorMessage:
+          'Provider auth failed; sibling cell short-circuited the slice.',
+        completedAt: now,
+      });
+
+      await this.runs.query(
+        `UPDATE runs SET
+          "completedCells" = "completedCells" + 1,
+          "erroredCells" = "erroredCells" + 1
+        WHERE id = $1`,
+        [runId],
+      );
+
+      this.sseEventBus.publish(runId, {
+        type: 'cell.completed',
+        data: {
+          cellId: sibling.id,
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+          costDelta: 0,
+        },
+      });
+
+      // Re-check finalize gate after each sibling increment.
+      const updatedRun = await this.runs.findOne({ where: { id: runId } });
+      if (updatedRun && updatedRun.completedCells >= updatedRun.totalCells) {
+        await this.queueService.enqueueRunFinalize({ runId });
+        // Stop checking; finalize is enqueued at most once.
+        break;
       }
     }
   }
@@ -258,3 +367,132 @@ export class EvalCellWorker extends WorkerHost {
     }
   }
 }
+
+// Shared concurrency derived from EVAL_CELL_CONCURRENCY env (spec §10/§15).
+const CELL_CONCURRENCY = Number(process.env.EVAL_CELL_CONCURRENCY ?? 4);
+
+/**
+ * Per-provider worker subclasses.
+ * Each binds to its own sub-queue while sharing logic from EvalCellWorkerBase.
+ *
+ * Per-provider rate limits (spec §10) are enforced via the BullMQ worker-side
+ * `limiter` option (second arg of @Processor). In BullMQ v5 OSS, `limiter` is
+ * a WorkerOptions field, not a QueueOptions field.
+ *
+ *   Anthropic: 50 req/min
+ *   OpenAI:    50 req/min
+ *   Gemini:    60 req/min
+ *   Ollama:    unlimited (local service)
+ */
+@Processor(EVAL_CELL_QUEUE_ANTHROPIC, {
+  concurrency: CELL_CONCURRENCY,
+  limiter: { max: 50, duration: 60_000 },
+})
+@Injectable()
+export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
+  constructor(
+    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
+    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
+    evaluator: EvaluatorService,
+    costCalc: LocalCostCalculator,
+    driverRegistry: DriverRegistry,
+    sseEventBus: SseEventBus,
+    queueService: EvalCellQueueService,
+  ) {
+    super(
+      cells,
+      runs,
+      evaluator,
+      costCalc,
+      driverRegistry,
+      sseEventBus,
+      queueService,
+    );
+  }
+}
+
+@Processor(EVAL_CELL_QUEUE_OPENAI, {
+  concurrency: CELL_CONCURRENCY,
+  limiter: { max: 50, duration: 60_000 },
+})
+@Injectable()
+export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
+  constructor(
+    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
+    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
+    evaluator: EvaluatorService,
+    costCalc: LocalCostCalculator,
+    driverRegistry: DriverRegistry,
+    sseEventBus: SseEventBus,
+    queueService: EvalCellQueueService,
+  ) {
+    super(
+      cells,
+      runs,
+      evaluator,
+      costCalc,
+      driverRegistry,
+      sseEventBus,
+      queueService,
+    );
+  }
+}
+
+@Processor(EVAL_CELL_QUEUE_GEMINI, {
+  concurrency: CELL_CONCURRENCY,
+  limiter: { max: 60, duration: 60_000 },
+})
+@Injectable()
+export class EvalCellGeminiWorker extends EvalCellWorkerBase {
+  constructor(
+    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
+    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
+    evaluator: EvaluatorService,
+    costCalc: LocalCostCalculator,
+    driverRegistry: DriverRegistry,
+    sseEventBus: SseEventBus,
+    queueService: EvalCellQueueService,
+  ) {
+    super(
+      cells,
+      runs,
+      evaluator,
+      costCalc,
+      driverRegistry,
+      sseEventBus,
+      queueService,
+    );
+  }
+}
+
+@Processor(EVAL_CELL_QUEUE_OLLAMA, {
+  concurrency: CELL_CONCURRENCY,
+  // No limiter — Ollama is a local service (spec §10: "Ollama unlimited").
+})
+@Injectable()
+export class EvalCellOllamaWorker extends EvalCellWorkerBase {
+  constructor(
+    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
+    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
+    evaluator: EvaluatorService,
+    costCalc: LocalCostCalculator,
+    driverRegistry: DriverRegistry,
+    sseEventBus: SseEventBus,
+    queueService: EvalCellQueueService,
+  ) {
+    super(
+      cells,
+      runs,
+      evaluator,
+      costCalc,
+      driverRegistry,
+      sseEventBus,
+      queueService,
+    );
+  }
+}
+
+// Legacy alias kept for the spec test that imports EvalCellWorker by name.
+// Points at the Anthropic variant — unit tests mock all dependencies directly
+// so the specific sub-queue name doesn't matter in test context.
+export { EvalCellAnthropicWorker as EvalCellWorker };
