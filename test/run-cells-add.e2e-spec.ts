@@ -10,6 +10,16 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 
+// Guard against running against the wrong DB. evalDataSource resolves DB_NAME
+// at import time, so process.env assignments inside beforeAll are too late.
+// This check fires when the file is loaded — if it throws, jest fails the suite
+// with a clear message instead of silently wiping the dev DB.
+if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+  throw new Error(
+    `[run-cells-add.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // DB helpers — direct INSERTs to avoid BullMQ worker races
 // ---------------------------------------------------------------------------
@@ -94,9 +104,6 @@ describe('POST /runs/:id/cells (e2e)', () => {
   let ds: DataSource;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DB_NAME = 'kineticflux_eval_test';
-
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
     await evalDataSource.synchronize(true);
 
