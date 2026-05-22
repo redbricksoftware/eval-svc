@@ -13,6 +13,8 @@ import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import { DriverError } from '../llmMcpClient/errors';
 import { SseEventBus } from '../sse/sse-event-bus';
+import { EvalSettingsService } from '../settings/eval-settings.service';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,
@@ -58,6 +60,7 @@ export class EvalCellWorkerBase extends WorkerHost {
     protected readonly driverRegistry: DriverRegistry,
     protected readonly sseEventBus: SseEventBus,
     protected readonly queueService: EvalCellQueueService,
+    protected readonly settingsService: EvalSettingsService,
   ) {
     super();
   }
@@ -111,7 +114,12 @@ export class EvalCellWorkerBase extends WorkerHost {
     try {
       // 2. Invoke model under test
       const driver = this.driverRegistry.get(cell.provider);
-      const apiKey = this.getApiKey(cell.provider);
+      const resolved = await this.settingsService.getResolved();
+      const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
+      const baseUrl =
+        cell.provider === EvalProviderENUM.OLLAMA
+          ? resolved.ollamaBaseUrl ?? 'http://localhost:11434'
+          : undefined;
 
       const startMs = Date.now();
       const result = await driver.invoke({
@@ -123,10 +131,7 @@ export class EvalCellWorkerBase extends WorkerHost {
         forceToolUse: 'AUTO',
         abortSignal: new AbortController().signal,
         apiKey,
-        baseUrl:
-          cell.provider === EvalProviderENUM.OLLAMA
-            ? (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
-            : undefined,
+        baseUrl,
       });
       const latencyMs = Date.now() - startMs;
 
@@ -396,18 +401,6 @@ export class EvalCellWorkerBase extends WorkerHost {
     return terminalCount >= run.totalCells;
   }
 
-  private getApiKey(provider: EvalProviderENUM): string | undefined {
-    switch (provider) {
-      case EvalProviderENUM.ANTHROPIC:
-        return process.env.ANTHROPIC_API_KEY;
-      case EvalProviderENUM.OPENAI:
-        return process.env.OPENAI_API_KEY;
-      case EvalProviderENUM.GEMINI:
-        return process.env.GEMINI_API_KEY;
-      case EvalProviderENUM.OLLAMA:
-        return undefined;
-    }
-  }
 }
 
 // Shared concurrency derived from EVAL_CELL_CONCURRENCY env (spec §10/§15).
@@ -440,6 +433,7 @@ export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
+    settingsService: EvalSettingsService,
   ) {
     super(
       cells,
@@ -449,6 +443,7 @@ export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
       driverRegistry,
       sseEventBus,
       queueService,
+      settingsService,
     );
   }
 }
@@ -467,6 +462,7 @@ export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
+    settingsService: EvalSettingsService,
   ) {
     super(
       cells,
@@ -476,6 +472,7 @@ export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
       driverRegistry,
       sseEventBus,
       queueService,
+      settingsService,
     );
   }
 }
@@ -494,6 +491,7 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
+    settingsService: EvalSettingsService,
   ) {
     super(
       cells,
@@ -503,6 +501,7 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {
       driverRegistry,
       sseEventBus,
       queueService,
+      settingsService,
     );
   }
 }
@@ -521,6 +520,7 @@ export class EvalCellOllamaWorker extends EvalCellWorkerBase {
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
+    settingsService: EvalSettingsService,
   ) {
     super(
       cells,
@@ -530,6 +530,7 @@ export class EvalCellOllamaWorker extends EvalCellWorkerBase {
       driverRegistry,
       sseEventBus,
       queueService,
+      settingsService,
     );
   }
 }
