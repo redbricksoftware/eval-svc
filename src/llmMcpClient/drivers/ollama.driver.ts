@@ -13,6 +13,11 @@ export class OllamaDriver implements LLMDriver {
     const baseUrl = opts.baseUrl ?? 'http://localhost:11434';
     const start = Date.now();
 
+    // Non-AGENT calls (tools array is empty) expect JSON prose output. Pass
+    // response_format to constrain Ollama to valid JSON; omit it on tool-use
+    // calls because structured tool-call format and json_object mode conflict.
+    const isProseJsonCall = opts.tools.length === 0;
+
     let resp: Response;
     try {
       resp = await fetch(`${baseUrl}/v1/chat/completions`, {
@@ -24,8 +29,12 @@ export class OllamaDriver implements LLMDriver {
             { role: 'system', content: opts.systemPrompt },
             { role: 'user', content: opts.userPrompt },
           ],
-          tools: toOpenAICompatibleTools(opts.tools),
-          tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
+          ...(isProseJsonCall
+            ? { response_format: { type: 'json_object' } }
+            : {
+                tools: toOpenAICompatibleTools(opts.tools),
+                tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
+              }),
         }),
         signal: opts.abortSignal,
       });
