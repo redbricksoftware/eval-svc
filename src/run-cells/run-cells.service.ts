@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
-import { v7 as uuidv7 } from 'uuid';
 import { RunCellDTO } from '@kineticflux/shared-dto/dist/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
@@ -28,7 +27,10 @@ export class RunCellsService {
     return this.toDTO(cell);
   }
 
-  async listForRun(runId: string, opts: ListForRunOpts = {}): Promise<{ items: RunCellDTO[] }> {
+  async listForRun(
+    runId: string,
+    opts: ListForRunOpts = {},
+  ): Promise<{ items: RunCellDTO[] }> {
     const where: FindOptionsWhere<RunCellEntity> = { runId };
     if (opts.status) where.status = opts.status as EvalRunCellStatusENUM;
     if (opts.provider) where.provider = opts.provider as EvalProviderENUM;
@@ -42,17 +44,20 @@ export class RunCellsService {
     const cell = await this.cells.findOne({ where: { id: cellId } });
     if (!cell) throw new NotFoundException(`run cell ${cellId} not found`);
 
-    await this.cells.update(cellId, {
-      status: EvalRunCellStatusENUM.RUNNING,
-      attempt: cell.attempt + 1,
-      capturedOutput: null,
-      capturedJson: null,
-      judgeVerdict: null,
-      diffSummary: null,
-      errorCode: null,
-      errorMessage: null,
-      completedAt: null,
-    });
+    await this.cells.query(
+      `UPDATE run_cells SET
+        status = $1,
+        attempt = $2,
+        "capturedOutput" = NULL,
+        "capturedJson" = NULL,
+        "judgeVerdict" = NULL,
+        "diffSummary" = NULL,
+        "errorCode" = NULL,
+        "errorMessage" = NULL,
+        "completedAt" = NULL
+      WHERE id = $3`,
+      [EvalRunCellStatusENUM.RUNNING, cell.attempt + 1, cellId],
+    );
 
     await this.queueService.enqueueCell({ cellId, runId: cell.runId });
 

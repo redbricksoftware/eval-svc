@@ -24,7 +24,9 @@ describe('jsonDeepEqual', () => {
   });
 
   it('nested objects key-order-insensitive', () => {
-    expect(jsonDeepEqual({ x: { b: 2, a: 1 } }, { x: { a: 1, b: 2 } })).toBe(true);
+    expect(jsonDeepEqual({ x: { b: 2, a: 1 } }, { x: { a: 1, b: 2 } })).toBe(
+      true,
+    );
   });
 
   it('extra key in actual is not equal', () => {

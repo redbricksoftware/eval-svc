@@ -5,11 +5,21 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     // Enums first
-    await queryRunner.query(`CREATE TYPE "eval_type_enum" AS ENUM ('JSON_EXACT','JSON_SCHEMA_ONLY','JSON_REQUIRED_EXACT','JSON_REQUIRED_CLOSE','JSON_EXACT_SHAPE_CLOSE','AGENT')`);
-    await queryRunner.query(`CREATE TYPE "eval_run_kind_enum" AS ENUM ('MANUAL','SCHEDULED')`);
-    await queryRunner.query(`CREATE TYPE "eval_run_status_enum" AS ENUM ('PENDING','RUNNING','COMPLETED','FAILED')`);
-    await queryRunner.query(`CREATE TYPE "eval_run_cell_status_enum" AS ENUM ('PENDING','RUNNING','PASSED','FAILED','ERRORED')`);
-    await queryRunner.query(`CREATE TYPE "eval_provider_enum" AS ENUM ('ANTHROPIC','OPENAI','GEMINI','OLLAMA')`);
+    await queryRunner.query(
+      `CREATE TYPE "eval_type_enum" AS ENUM ('JSON_EXACT','JSON_SCHEMA_ONLY','JSON_REQUIRED_EXACT','JSON_REQUIRED_CLOSE','JSON_EXACT_SHAPE_CLOSE','AGENT')`,
+    );
+    await queryRunner.query(
+      `CREATE TYPE "eval_run_kind_enum" AS ENUM ('MANUAL','SCHEDULED')`,
+    );
+    await queryRunner.query(
+      `CREATE TYPE "eval_run_status_enum" AS ENUM ('PENDING','RUNNING','COMPLETED','FAILED')`,
+    );
+    await queryRunner.query(
+      `CREATE TYPE "eval_run_cell_status_enum" AS ENUM ('PENDING','RUNNING','PASSED','FAILED','ERRORED')`,
+    );
+    await queryRunner.query(
+      `CREATE TYPE "eval_provider_enum" AS ENUM ('ANTHROPIC','OPENAI','GEMINI','OLLAMA')`,
+    );
 
     // test_cases
     await queryRunner.query(`
@@ -33,7 +43,9 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
         "updatedAt" timestamptz NOT NULL DEFAULT now()
       )
     `);
-    await queryRunner.query(`CREATE INDEX "idx_test_cases_enabled_tags" ON "test_cases" USING GIN ("tags") WHERE "enabled" = true`);
+    await queryRunner.query(
+      `CREATE INDEX "idx_test_cases_enabled_tags" ON "test_cases" USING GIN ("tags") WHERE "enabled" = true`,
+    );
 
     // runs
     await queryRunner.query(`
@@ -55,8 +67,12 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
         "createdAt" timestamptz NOT NULL DEFAULT now()
       )
     `);
-    await queryRunner.query(`CREATE INDEX "idx_runs_testcase_started" ON "runs" ("testCaseId", "startedAt" DESC)`);
-    await queryRunner.query(`CREATE INDEX "idx_runs_status_started" ON "runs" ("status", "startedAt" DESC)`);
+    await queryRunner.query(
+      `CREATE INDEX "idx_runs_testcase_started" ON "runs" ("testCaseId", "startedAt" DESC)`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX "idx_runs_status_started" ON "runs" ("status", "startedAt" DESC)`,
+    );
 
     // run_cells
     await queryRunner.query(`
@@ -81,8 +97,12 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
         "completedAt" timestamptz
       )
     `);
-    await queryRunner.query(`CREATE INDEX "idx_run_cells_run_status" ON "run_cells" ("runId", "status")`);
-    await queryRunner.query(`CREATE INDEX "idx_run_cells_provider_model" ON "run_cells" ("provider", "modelId", "createdAt" DESC)`);
+    await queryRunner.query(
+      `CREATE INDEX "idx_run_cells_run_status" ON "run_cells" ("runId", "status")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX "idx_run_cells_provider_model" ON "run_cells" ("provider", "modelId", "createdAt" DESC)`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

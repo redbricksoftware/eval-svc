@@ -12,7 +12,7 @@ export class InvariantError extends Error {
 
 type Input = {
   evalType: EvalTypeENUM;
-  expectedJson: unknown | null;
+  expectedJson: unknown;
   evalPrompt: string | null | undefined;
   models: Array<{ provider: string; modelId: string }>;
 };
@@ -44,7 +44,9 @@ export function validateTestCaseInvariants(input: Input): void {
 
   if (
     REQUIRES_JUDGE.has(evalType) &&
-    (evalPrompt === null || evalPrompt === undefined || evalPrompt.trim() === '')
+    (evalPrompt === null ||
+      evalPrompt === undefined ||
+      evalPrompt.trim() === '')
   ) {
     throw new InvariantError(
       'evalPrompt',

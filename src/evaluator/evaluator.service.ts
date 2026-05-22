@@ -7,9 +7,9 @@ import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff';
 
 export interface EvaluatorInput {
   evalType: EvalTypeENUM;
-  expectedJson: unknown | null;
+  expectedJson: unknown;
   evalPrompt: string | null;
-  capturedJson: unknown | null;
+  capturedJson: unknown;
   capturedOutput: string | null;
 }
 
@@ -29,7 +29,8 @@ export class EvaluatorService {
   constructor(private readonly judge: JudgeService) {}
 
   async evaluate(input: EvaluatorInput): Promise<EvaluatorResult> {
-    const { evalType, expectedJson, evalPrompt, capturedJson, capturedOutput } = input;
+    const { evalType, expectedJson, evalPrompt, capturedJson, capturedOutput } =
+      input;
 
     switch (evalType) {
       case EvalTypeENUM.JSON_EXACT:
@@ -54,18 +55,24 @@ export class EvaluatorService {
 
   private exact(expectedJson: unknown, capturedJson: unknown): EvaluatorResult {
     const equal = jsonDeepEqual(expectedJson, capturedJson);
-    const diff = isPlainObject(expectedJson) && isPlainObject(capturedJson)
-      ? jsonShapeDiff(expectedJson, capturedJson)
-      : null;
+    const diff =
+      isPlainObject(expectedJson) && isPlainObject(capturedJson)
+        ? jsonShapeDiff(expectedJson, capturedJson)
+        : null;
     return {
-      status: equal ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: equal
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: null,
       diffSummary: diff,
       errorCode: null,
     };
   }
 
-  private schemaOnly(expectedJson: unknown, capturedJson: unknown): EvaluatorResult {
+  private schemaOnly(
+    expectedJson: unknown,
+    capturedJson: unknown,
+  ): EvaluatorResult {
     // Key-set equality (recursive on objects) — no extras, no missing
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
       return {
@@ -78,14 +85,19 @@ export class EvaluatorService {
     const diff = jsonShapeDiff(expectedJson, capturedJson);
     const passed = diff.missingKeys.length === 0 && diff.extraKeys.length === 0;
     return {
-      status: passed ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: passed
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: null,
       diffSummary: diff,
       errorCode: null,
     };
   }
 
-  private requiredExact(expectedJson: unknown, capturedJson: unknown): EvaluatorResult {
+  private requiredExact(
+    expectedJson: unknown,
+    capturedJson: unknown,
+  ): EvaluatorResult {
     // Subset check: every expected key must exist with exact value; extras allowed
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
       return {
@@ -99,7 +111,9 @@ export class EvaluatorService {
     const diff = jsonShapeDiff(expectedJson, capturedJson);
     const passed = diff.missingKeys.length === 0 && diff.diffPaths.length === 0;
     return {
-      status: passed ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: passed
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: null,
       diffSummary: diff,
       errorCode: null,
@@ -129,12 +143,20 @@ export class EvaluatorService {
         errorCode: null,
       };
     }
-    const verdict = await this.callJudge(expectedJson, capturedJson, evalPrompt);
+    const verdict = await this.callJudge(
+      expectedJson,
+      capturedJson,
+      evalPrompt,
+    );
     return {
-      status: verdict.equivalent ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: verdict.equivalent
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE') ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE')
+        ? 'JUDGE_UNAVAILABLE'
+        : null,
     };
   }
 
@@ -161,12 +183,20 @@ export class EvaluatorService {
         errorCode: null,
       };
     }
-    const verdict = await this.callJudge(expectedJson, capturedJson, evalPrompt);
+    const verdict = await this.callJudge(
+      expectedJson,
+      capturedJson,
+      evalPrompt,
+    );
     return {
-      status: verdict.equivalent ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: verdict.equivalent
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE') ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE')
+        ? 'JUDGE_UNAVAILABLE'
+        : null,
     };
   }
 
@@ -174,12 +204,20 @@ export class EvaluatorService {
     capturedOutput: string | null,
     evalPrompt: string,
   ): Promise<EvaluatorResult> {
-    const verdict = await this.callJudge(evalPrompt, capturedOutput, evalPrompt);
+    const verdict = await this.callJudge(
+      evalPrompt,
+      capturedOutput,
+      evalPrompt,
+    );
     return {
-      status: verdict.equivalent ? EvalRunCellStatusENUM.PASSED : EvalRunCellStatusENUM.FAILED,
+      status: verdict.equivalent
+        ? EvalRunCellStatusENUM.PASSED
+        : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: null,
-      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE') ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.reasoning.startsWith('JUDGE_UNAVAILABLE')
+        ? 'JUDGE_UNAVAILABLE'
+        : null,
     };
   }
 

@@ -72,7 +72,9 @@ describe('RunsService', () => {
       findOne: jest.fn(),
       update: jest.fn(),
       createQueryBuilder: jest.fn(),
-      manager: { transaction: jest.fn().mockImplementation((fn) => fn(mockManager)) },
+      manager: {
+        transaction: jest.fn().mockImplementation((fn) => fn(mockManager)),
+      },
       query: jest.fn(),
     };
     cellsRepo = {
@@ -82,7 +84,9 @@ describe('RunsService', () => {
       ]),
       save: jest.fn(),
     };
-    testCasesService = { findById: jest.fn().mockResolvedValue(makeTestCase()) };
+    testCasesService = {
+      findById: jest.fn().mockResolvedValue(makeTestCase()),
+    };
     queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
 
     service = new RunsService(
@@ -101,8 +105,12 @@ describe('RunsService', () => {
     });
 
     it('throws NotFoundException when test case not found', async () => {
-      testCasesService.findById.mockRejectedValue(new NotFoundException('not found'));
-      await expect(service.createForTestCase('bad-id', null)).rejects.toThrow(NotFoundException);
+      testCasesService.findById.mockRejectedValue(
+        new NotFoundException('not found'),
+      );
+      await expect(service.createForTestCase('bad-id', null)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -116,25 +124,37 @@ describe('RunsService', () => {
 
     it('throws NotFoundException when run missing', async () => {
       runsRepo.findOne.mockResolvedValue(null);
-      await expect(service.getById('missing')).rejects.toThrow(NotFoundException);
+      await expect(service.getById('missing')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
   describe('finalize', () => {
     it('sets COMPLETED when not all cells errored', async () => {
-      runsRepo.findOne.mockResolvedValue(makeRunEntity({ totalCells: 2, erroredCells: 1 }));
+      runsRepo.findOne.mockResolvedValue(
+        makeRunEntity({ totalCells: 2, erroredCells: 1 }),
+      );
       await service.finalize('run-1');
-      expect(runsRepo.update).toHaveBeenCalledWith('run-1', expect.objectContaining({
-        status: EvalRunStatusENUM.COMPLETED,
-      }));
+      expect(runsRepo.update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({
+          status: EvalRunStatusENUM.COMPLETED,
+        }),
+      );
     });
 
     it('sets FAILED when all cells errored', async () => {
-      runsRepo.findOne.mockResolvedValue(makeRunEntity({ totalCells: 2, erroredCells: 2 }));
+      runsRepo.findOne.mockResolvedValue(
+        makeRunEntity({ totalCells: 2, erroredCells: 2 }),
+      );
       await service.finalize('run-1');
-      expect(runsRepo.update).toHaveBeenCalledWith('run-1', expect.objectContaining({
-        status: EvalRunStatusENUM.FAILED,
-      }));
+      expect(runsRepo.update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({
+          status: EvalRunStatusENUM.FAILED,
+        }),
+      );
     });
 
     it('returns without error when run not found', async () => {

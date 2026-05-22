@@ -128,7 +128,10 @@ describe('EvaluatorService', () => {
 
   describe('JSON_EXACT_SHAPE_CLOSE', () => {
     it('calls judge when shape matches exactly', async () => {
-      mockJudge.judge.mockResolvedValue({ equivalent: false, reasoning: 'different' });
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        reasoning: 'different',
+      });
       const result = await service.evaluate({
         evalType: EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
         expectedJson: { a: 1 },
@@ -155,7 +158,10 @@ describe('EvaluatorService', () => {
 
   describe('AGENT', () => {
     it('calls judge with captured output and eval prompt', async () => {
-      mockJudge.judge.mockResolvedValue({ equivalent: true, reasoning: 'good' });
+      mockJudge.judge.mockResolvedValue({
+        equivalent: true,
+        reasoning: 'good',
+      });
       const result = await service.evaluate({
         evalType: EvalTypeENUM.AGENT,
         expectedJson: null,

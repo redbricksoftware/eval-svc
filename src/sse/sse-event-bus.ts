@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Observable, Subject, interval } from 'rxjs';
-import { filter, map, takeUntil, merge } from 'rxjs/operators';
+import { map } from 'rxjs/operators';
 
 export interface SseEvent {
   type: string;

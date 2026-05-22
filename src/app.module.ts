@@ -7,7 +7,6 @@ import { HealthModule } from './health/health.module';
 import { McpServerModule } from './llmMcpClient/mcpServer/mcp-server.module';
 import { TestCasesModule } from './test-cases/test-cases.module';
 import { RunsModule } from './runs/runs.module';
-import { RunCellsModule } from './run-cells/run-cells.module';
 import { EvaluatorModule } from './evaluator/evaluator.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { JudgeModule } from './judge/judge.module';

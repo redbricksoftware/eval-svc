@@ -9,8 +9,11 @@ import { CostCalculatorModule } from '../costCalculator/cost-calculator.module';
 import { JudgeModule, DRIVER_REGISTRY_TOKEN } from '../judge/judge.module';
 import { RunsModule } from '../runs/runs.module';
 import { DriverRegistry } from '../llmMcpClient/drivers';
-import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
-import { EvalCellQueueService, EVAL_CELL_QUEUE, EVAL_RUN_FINALIZE_QUEUE } from './eval-cell-queue.service';
+import {
+  EvalCellQueueService,
+  EVAL_CELL_QUEUE,
+  EVAL_RUN_FINALIZE_QUEUE,
+} from './eval-cell-queue.service';
 import { EvalCellWorker } from './eval-cell.worker';
 import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
 
@@ -29,7 +32,6 @@ import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
     BullModule.registerQueue(
       {
         name: EVAL_CELL_QUEUE,
-        limiter: undefined, // per-provider limiting handled inside worker logic
         defaultJobOptions: {
           attempts: 3,
           backoff: { type: 'exponential', delay: 1000 },

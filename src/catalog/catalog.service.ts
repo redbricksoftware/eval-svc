@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { CatalogResponseDTO, CatalogProviderDTO, CatalogModelDTO } from '@kineticflux/shared-dto/dist/eval/catalog.dto';
+import {
+  CatalogResponseDTO,
+  CatalogProviderDTO,
+  CatalogModelDTO,
+} from '@kineticflux/shared-dto/dist/eval/catalog.dto';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];
@@ -10,7 +14,11 @@ interface CachedOllamaModels {
 
 const STATIC_ANTHROPIC_MODELS: CatalogModelDTO[] = [
   { modelId: 'claude-opus-4-7', label: 'Claude Opus 4.7', family: 'claude' },
-  { modelId: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', family: 'claude' },
+  {
+    modelId: 'claude-sonnet-4-6',
+    label: 'Claude Sonnet 4.6',
+    family: 'claude',
+  },
   { modelId: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', family: 'claude' },
 ];
 
@@ -21,9 +29,17 @@ const STATIC_OPENAI_MODELS: CatalogModelDTO[] = [
 ];
 
 const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
-  { modelId: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', family: 'gemini-2' },
+  {
+    modelId: 'gemini-2.0-flash',
+    label: 'Gemini 2.0 Flash',
+    family: 'gemini-2',
+  },
   { modelId: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro', family: 'gemini-1.5' },
-  { modelId: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash', family: 'gemini-1.5' },
+  {
+    modelId: 'gemini-1.5-flash',
+    label: 'Gemini 1.5 Flash',
+    family: 'gemini-1.5',
+  },
 ];
 
 const OLLAMA_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -61,7 +77,9 @@ export class CatalogService {
 
     // Ollama
     const ollamaBaseUrl = this.cfg.get<string>('OLLAMA_BASE_URL');
-    const ollamaModels = ollamaBaseUrl ? await this.getOllamaModels(ollamaBaseUrl) : [];
+    const ollamaModels = ollamaBaseUrl
+      ? await this.getOllamaModels(ollamaBaseUrl)
+      : [];
     providers.push({
       provider: EvalProviderENUM.OLLAMA,
       configured: Boolean(ollamaBaseUrl),
@@ -82,7 +100,10 @@ export class CatalogService {
 
   private async getOllamaModels(baseUrl: string): Promise<CatalogModelDTO[]> {
     const now = Date.now();
-    if (this.ollamaCache && now - this.ollamaCache.fetchedAt < OLLAMA_CACHE_TTL_MS) {
+    if (
+      this.ollamaCache &&
+      now - this.ollamaCache.fetchedAt < OLLAMA_CACHE_TTL_MS
+    ) {
       return this.ollamaCache.models;
     }
 
