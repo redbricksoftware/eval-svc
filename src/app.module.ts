@@ -16,6 +16,8 @@ import { ReconcilerModule } from './reconciler/reconciler.module';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity';
 import { RunEntity } from './runs/entities/run.entity';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity';
+import { EvalSettingsEntity } from './settings/entities/eval-settings.entity';
+import { EvalSettingsModule } from './settings/eval-settings.module';
 
 @Module({
   imports: [
@@ -23,7 +25,7 @@ import { RunCellEntity } from './run-cells/entities/run-cell.entity';
     EventEmitterModule.forRoot(),
     TypeOrmModule.forRoot({
       ...evalDataSource.options,
-      entities: [TestCaseEntity, RunEntity, RunCellEntity],
+      entities: [TestCaseEntity, RunEntity, RunCellEntity, EvalSettingsEntity],
       autoLoadEntities: true,
     }),
     HealthModule,
@@ -38,6 +40,7 @@ import { RunCellEntity } from './run-cells/entities/run-cell.entity';
     // its worker processors initialize. The @Global flag means RunsService and
     // RunCellsService receive the correctly wired EvalCellQueueService without
     // needing an explicit import in RunsModule or RunCellsModule.
+    EvalSettingsModule,
     EvalQueueModule,
     WorkersModule,
     ReconcilerModule,

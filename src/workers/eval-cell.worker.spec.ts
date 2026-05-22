@@ -97,6 +97,18 @@ describe('EvalCellWorkerBase', () => {
     queueService = {
       enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
     };
+    const settingsService = {
+      async getResolved() {
+        return {
+          judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+          judgeModelId: 'claude-sonnet-4-6',
+          ollamaBaseUrl: 'http://localhost:11434',
+          anthropicApiKey: 'test-key',
+          openaiApiKey: null,
+          geminiApiKey: null,
+        };
+      },
+    };
 
     worker = new EvalCellWorkerBase(
       cellsRepo as never,
@@ -106,6 +118,7 @@ describe('EvalCellWorkerBase', () => {
       driverRegistry,
       sseEventBus as never,
       queueService as never,
+      settingsService as never,
     );
   });
 

@@ -3,6 +3,7 @@ import { config } from 'dotenv';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity';
 import { RunEntity } from './runs/entities/run.entity';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity';
+import { EvalSettingsEntity } from './settings/entities/eval-settings.entity';
 
 config();
 
@@ -17,7 +18,7 @@ export const evalDataSource = new DataSource({
   database:
     process.env.DB_NAME ??
     (isTest ? 'kineticflux_eval_test' : 'kineticflux_eval'),
-  entities: [TestCaseEntity, RunEntity, RunCellEntity],
+  entities: [TestCaseEntity, RunEntity, RunCellEntity, EvalSettingsEntity],
   migrations: [__dirname + '/migrations/*.{ts,js}'],
   migrationsRun: false,
   synchronize: false,

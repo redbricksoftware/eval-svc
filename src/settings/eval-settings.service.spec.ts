@@ -1,0 +1,92 @@
+import { NotFoundException } from '@nestjs/common';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalSettingsService } from './eval-settings.service';
+
+function makeRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '00000000-0000-0000-0000-000000000001',
+    judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+    judgeModelId: 'claude-sonnet-4-6',
+    ollamaBaseUrl: 'http://localhost:11434',
+    anthropicApiKey: 'sk-test-anth',
+    openaiApiKey: null,
+    geminiApiKey: null,
+    updatedAt: new Date('2026-05-22T12:00:00Z'),
+    ...overrides,
+  };
+}
+
+describe('EvalSettingsService', () => {
+  let repo: {
+    findOne: jest.Mock;
+    save: jest.Mock;
+  };
+  let service: EvalSettingsService;
+
+  beforeEach(() => {
+    repo = { findOne: jest.fn(), save: jest.fn() };
+    service = new EvalSettingsService(repo as never);
+  });
+
+  describe('getResolved', () => {
+    it('returns the full row including raw API keys', async () => {
+      repo.findOne.mockResolvedValue(makeRow());
+      const resolved = await service.getResolved();
+      expect(resolved.judgeModelProvider).toBe(EvalProviderENUM.ANTHROPIC);
+      expect(resolved.anthropicApiKey).toBe('sk-test-anth');
+      expect(resolved.openaiApiKey).toBeNull();
+    });
+
+    it('throws NotFoundException when the singleton row is missing', async () => {
+      repo.findOne.mockResolvedValue(null);
+      await expect(service.getResolved()).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getDTO', () => {
+    it('returns hasXKey booleans, never raw key values', async () => {
+      repo.findOne.mockResolvedValue(
+        makeRow({ anthropicApiKey: 'sk-leak', openaiApiKey: '' }),
+      );
+      const dto = await service.getDTO();
+      expect(dto.hasAnthropicKey).toBe(true);
+      // Empty string is also considered "not set" (consistent with env-style truthiness)
+      expect(dto.hasOpenaiKey).toBe(false);
+      // The raw key MUST NOT be in the DTO
+      expect(JSON.stringify(dto)).not.toContain('sk-leak');
+    });
+  });
+
+  describe('update', () => {
+    it('applies partial patch and persists, leaving omitted fields unchanged', async () => {
+      const existing = makeRow();
+      repo.findOne.mockResolvedValue(existing);
+      repo.save.mockResolvedValue(existing);
+
+      await service.update({ judgeModelProvider: EvalProviderENUM.OLLAMA });
+
+      expect(existing.judgeModelProvider).toBe(EvalProviderENUM.OLLAMA);
+      // unrelated fields untouched
+      expect(existing.judgeModelId).toBe('claude-sonnet-4-6');
+      expect(existing.anthropicApiKey).toBe('sk-test-anth');
+      expect(repo.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('null on an API-key field clears the stored value', async () => {
+      const existing = makeRow();
+      repo.findOne.mockResolvedValue(existing);
+      repo.save.mockResolvedValue(existing);
+
+      await service.update({ anthropicApiKey: null });
+
+      expect(existing.anthropicApiKey).toBeNull();
+    });
+
+    it('throws when the singleton row is missing', async () => {
+      repo.findOne.mockResolvedValue(null);
+      await expect(
+        service.update({ judgeModelProvider: EvalProviderENUM.OLLAMA }),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+});

@@ -1,19 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import { DriverError } from '../llmMcpClient/errors';
+import { EvalSettingsService } from '../settings/eval-settings.service';
 import {
   DEFAULT_JUDGE_PROMPT,
   VERDICT_TOOL,
   renderJudgePrompt,
 } from './default-judge-prompt';
-
-export interface JudgeConfig {
-  provider: EvalProviderENUM;
-  modelId: string;
-  apiKey: string | undefined;
-  baseUrl?: string;
-}
 
 export interface JudgeRequest {
   expected: unknown;
@@ -34,12 +29,19 @@ const JUDGE_TIMEOUT_MS = 30_000;
 export class JudgeService {
   constructor(
     private readonly registry: DriverRegistry,
-    private readonly config: JudgeConfig,
+    private readonly settings: EvalSettingsService,
   ) {}
 
   async judge(req: JudgeRequest): Promise<JudgeVerdict> {
-    const driver = this.registry.get(this.config.provider);
-    const modelId = req.judgeModelOverride ?? this.config.modelId;
+    const resolved = await this.settings.getResolved();
+    const provider = resolved.judgeModelProvider;
+    const driver = this.registry.get(provider);
+    const modelId = req.judgeModelOverride ?? resolved.judgeModelId;
+    const apiKey = apiKeyForProvider(resolved, provider) ?? undefined;
+    const baseUrl =
+      provider === EvalProviderENUM.OLLAMA
+        ? resolved.ollamaBaseUrl ?? 'http://localhost:11434'
+        : undefined;
     const userPrompt = renderJudgePrompt(
       req.judgePromptOverride ?? DEFAULT_JUDGE_PROMPT,
       {
@@ -59,8 +61,8 @@ export class JudgeService {
         timeoutMs: JUDGE_TIMEOUT_MS,
         forceToolUse: 'ANY',
         abortSignal: new AbortController().signal,
-        apiKey: this.config.apiKey,
-        baseUrl: this.config.baseUrl,
+        apiKey,
+        baseUrl,
       });
       const call = result.toolCalls[0];
       if (!call || call.name !== 'record_verdict') {

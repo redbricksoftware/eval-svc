@@ -8,11 +8,21 @@ describe('JudgeService', () => {
   function build(driver: MockLLMDriver) {
     const registry = new DriverRegistry();
     registry.register(EvalProviderENUM.ANTHROPIC, driver);
-    return new JudgeService(registry, {
-      provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-sonnet-4-6',
-      apiKey: 'test-key',
-    });
+    const settings = {
+      async getResolved() {
+        return {
+          judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+          judgeModelId: 'claude-sonnet-4-6',
+          ollamaBaseUrl: 'http://localhost:11434',
+          anthropicApiKey: 'test-key',
+          openaiApiKey: null,
+          geminiApiKey: null,
+        };
+      },
+    };
+    // EvalSettingsService is duck-typed via a structural Pick — tests only
+    // need getResolved().
+    return new JudgeService(registry, settings as never);
   }
 
   it('extracts equivalent + reasoning from a record_verdict tool call', async () => {
