@@ -64,7 +64,7 @@ export class EvalCellWorkerBase extends WorkerHost {
 
   async process(job: Job<CellJobPayload>): Promise<void> {
     const { cellId, runId } = job.data;
-    this.log.log('Processing eval:cell job', { cellId, runId });
+    this.log.log('Processing eval-cell job', { cellId, runId });
 
     // 1. Load cell + parent run
     const cell = await this.cells.findOne({ where: { id: cellId } });
