@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Observable, Subject, interval } from 'rxjs';
 import { map } from 'rxjs/operators';
 
@@ -13,21 +13,32 @@ export interface SseEvent {
  */
 @Injectable()
 export class SseEventBus implements OnModuleDestroy {
+  private readonly log = new Logger(SseEventBus.name);
   private readonly subjects = new Map<string, Subject<SseEvent>>();
   private readonly destroy$ = new Subject<void>();
 
   publish(runId: string, event: SseEvent): void {
     const subject = this.subjects.get(runId);
-    if (subject && !subject.closed) {
-      subject.next(event);
+    const hasSubject = subject !== undefined;
+    const subjectClosed = subject?.closed ?? false;
+    const delivered = hasSubject && !subjectClosed;
+    this.log.log(
+      `[SSE] publish runId=${runId} type=${event.type} hasSubject=${hasSubject} closed=${subjectClosed} delivered=${delivered}`,
+    );
+    if (delivered) {
+      subject!.next(event);
     }
   }
 
   subscribe(runId: string): Observable<MessageEvent> {
-    if (!this.subjects.has(runId)) {
+    const isNew = !this.subjects.has(runId);
+    if (isNew) {
       this.subjects.set(runId, new Subject<SseEvent>());
     }
     const subject = this.subjects.get(runId)!;
+    this.log.log(
+      `[SSE] subscribe runId=${runId} newSubject=${isNew} totalSubjects=${this.subjects.size}`,
+    );
 
     // Heartbeat every 30 seconds
     const heartbeat$ = interval(30_000).pipe(
@@ -39,9 +50,15 @@ export class SseEventBus implements OnModuleDestroy {
 
       const sub = events$.subscribe({
         next: (event) => {
+          this.log.log(
+            `[SSE] deliver runId=${runId} type=${event.type}`,
+          );
           subscriber.next(this.toMessageEvent(event));
           // Auto-complete and cleanup on run.completed
           if (event.type === 'run.completed') {
+            this.log.log(
+              `[SSE] auto-complete runId=${runId} on run.completed`,
+            );
             subscriber.complete();
             this.cleanup(runId);
           }
@@ -57,6 +74,7 @@ export class SseEventBus implements OnModuleDestroy {
       });
 
       return () => {
+        this.log.log(`[SSE] teardown runId=${runId}`);
         sub.unsubscribe();
         heartbeatSub.unsubscribe();
       };
@@ -66,6 +84,9 @@ export class SseEventBus implements OnModuleDestroy {
   private cleanup(runId: string): void {
     const subject = this.subjects.get(runId);
     if (subject) {
+      this.log.log(
+        `[SSE] cleanup runId=${runId} totalSubjectsBefore=${this.subjects.size}`,
+      );
       subject.complete();
       this.subjects.delete(runId);
     }
