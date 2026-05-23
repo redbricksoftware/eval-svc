@@ -22,7 +22,7 @@ export class SseEventBus implements OnModuleDestroy {
     const hasSubject = subject !== undefined;
     const subjectClosed = subject?.closed ?? false;
     const delivered = hasSubject && !subjectClosed;
-    this.log.log(
+    this.log.debug(
       `[SSE] publish runId=${runId} type=${event.type} hasSubject=${hasSubject} closed=${subjectClosed} delivered=${delivered}`,
     );
     if (delivered) {
@@ -36,7 +36,7 @@ export class SseEventBus implements OnModuleDestroy {
       this.subjects.set(runId, new Subject<SseEvent>());
     }
     const subject = this.subjects.get(runId)!;
-    this.log.log(
+    this.log.debug(
       `[SSE] subscribe runId=${runId} newSubject=${isNew} totalSubjects=${this.subjects.size}`,
     );
 
@@ -50,13 +50,13 @@ export class SseEventBus implements OnModuleDestroy {
 
       const sub = events$.subscribe({
         next: (event) => {
-          this.log.log(
+          this.log.debug(
             `[SSE] deliver runId=${runId} type=${event.type}`,
           );
           subscriber.next(this.toMessageEvent(event));
           // Auto-complete and cleanup on run.completed
           if (event.type === 'run.completed') {
-            this.log.log(
+            this.log.debug(
               `[SSE] auto-complete runId=${runId} on run.completed`,
             );
             subscriber.complete();
@@ -74,7 +74,7 @@ export class SseEventBus implements OnModuleDestroy {
       });
 
       return () => {
-        this.log.log(`[SSE] teardown runId=${runId}`);
+        this.log.debug(`[SSE] teardown runId=${runId}`);
         sub.unsubscribe();
         heartbeatSub.unsubscribe();
       };
@@ -84,7 +84,7 @@ export class SseEventBus implements OnModuleDestroy {
   private cleanup(runId: string): void {
     const subject = this.subjects.get(runId);
     if (subject) {
-      this.log.log(
+      this.log.debug(
         `[SSE] cleanup runId=${runId} totalSubjectsBefore=${this.subjects.size}`,
       );
       subject.complete();

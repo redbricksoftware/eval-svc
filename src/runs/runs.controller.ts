@@ -74,16 +74,16 @@ export class RunsController {
   @Sse(':id/events')
   @ApiOperation({ summary: 'SSE stream for run events' })
   events(@Param('id') id: string): Observable<MessageEvent> {
-    this.log.log(`[SSE] @Sse endpoint hit runId=${id}`);
+    this.log.debug(`[SSE] @Sse endpoint hit runId=${id}`);
     return this.sseEventBus.subscribe(id).pipe(
       tap({
-        subscribe: () => this.log.log(`[SSE] @Sse subscribed runId=${id}`),
+        subscribe: () => this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
         next: (ev) =>
-          this.log.log(
+          this.log.debug(
             `[SSE] @Sse wire-frame runId=${id} type=${(ev as MessageEvent).type}`,
           ),
       }),
-      finalize(() => this.log.log(`[SSE] @Sse finalized runId=${id}`)),
+      finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
     );
   }
 }
