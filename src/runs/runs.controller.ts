@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   Param,
   ParseUUIDPipe,
   Post,
@@ -9,7 +10,7 @@ import {
   Sse,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Observable } from 'rxjs';
+import { Observable, finalize, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/dist/eval/create-cell-on-run.dto';
 import { RunsService } from './runs.service';
 import { RunCellsService } from '../run-cells/run-cells.service';
@@ -18,6 +19,8 @@ import { SseEventBus } from '../sse/sse-event-bus';
 @ApiTags('runs')
 @Controller('runs')
 export class RunsController {
+  private readonly log = new Logger(RunsController.name);
+
   constructor(
     private readonly runsService: RunsService,
     private readonly runCellsService: RunCellsService,
@@ -71,6 +74,16 @@ export class RunsController {
   @Sse(':id/events')
   @ApiOperation({ summary: 'SSE stream for run events' })
   events(@Param('id') id: string): Observable<MessageEvent> {
-    return this.sseEventBus.subscribe(id);
+    this.log.log(`[SSE] @Sse endpoint hit runId=${id}`);
+    return this.sseEventBus.subscribe(id).pipe(
+      tap({
+        subscribe: () => this.log.log(`[SSE] @Sse subscribed runId=${id}`),
+        next: (ev) =>
+          this.log.log(
+            `[SSE] @Sse wire-frame runId=${id} type=${(ev as MessageEvent).type}`,
+          ),
+      }),
+      finalize(() => this.log.log(`[SSE] @Sse finalized runId=${id}`)),
+    );
   }
 }
