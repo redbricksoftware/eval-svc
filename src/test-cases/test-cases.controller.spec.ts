@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { TestCasesController } from './test-cases.controller';
 import { TestCasesService } from './test-cases.service';
 

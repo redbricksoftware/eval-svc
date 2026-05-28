@@ -1,7 +1,7 @@
 import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { RunCellsService } from './run-cells.service';
 
 function makeCell(overrides: Record<string, unknown> = {}) {

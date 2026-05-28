@@ -3,12 +3,12 @@ import { JSONPath } from 'jsonpath-plus';
 import {
   EvalFieldValidationResultDTO,
   EvalValidationResultDTO,
-} from '@kineticflux/shared-dto/dist/eval/eval-validation-result.dto';
+} from '@kineticflux/shared-dto/eval/eval-validation-result.dto';
 import {
   EvalValidationRulesDTO,
   EvalValidationRuleDTO,
-} from '@kineticflux/shared-dto/dist/eval/eval-validation-rule.dto';
-import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
+} from '@kineticflux/shared-dto/eval/eval-validation-rule.dto';
+import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 import { evaluatePresence, PresenceOutcome } from './presence';
 import { applyMatcher, MatcherOutcome } from './matchers';
 

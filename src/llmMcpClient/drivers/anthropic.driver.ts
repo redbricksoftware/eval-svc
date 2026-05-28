@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
 import { DriverError, driverErrorCodeForStatus } from '../errors';
 import { extractAnthropicToolCalls, toAnthropicTools } from '../toolTranslator';

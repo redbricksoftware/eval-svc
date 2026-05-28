@@ -8,7 +8,7 @@ import { AppModule } from '../src/app.module';
 import { evalDataSource } from '../src/data-source';
 import { DriverRegistry } from '../src/llmMcpClient/drivers';
 import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { DRIVER_REGISTRY_TOKEN } from '../src/judge/judge.module';
 
 interface CreatedTestCase {

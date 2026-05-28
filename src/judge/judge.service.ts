@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { apiKeyForProvider } from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { DriverRegistry } from '../llmMcpClient/drivers';
 import { DriverError } from '../llmMcpClient/errors';
 import { EvalSettingsService } from '../settings/eval-settings.service';

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { CostCalcInput, CostCalculator } from './cost-calculator.interface';
 import { rateFor } from './cost-rates';
 

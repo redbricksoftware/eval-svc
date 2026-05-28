@@ -1,8 +1,8 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { EVAL_SETTINGS_SINGLETON_ID } from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EVAL_SETTINGS_SINGLETON_ID } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { EvalSettingsEntity } from './entities/eval-settings.entity';
 
 /**

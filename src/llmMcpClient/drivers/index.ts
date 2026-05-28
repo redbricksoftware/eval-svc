@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { LLMDriver } from '../types';
 import { AnthropicDriver } from './anthropic.driver';
 import { GeminiDriver } from './gemini.driver';

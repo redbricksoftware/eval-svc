@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { DryRunCostGuard, DryRunCostGuardError } from './dry-run-cost-guard';
 import { LocalCostCalculator } from './local-cost-calculator';
 

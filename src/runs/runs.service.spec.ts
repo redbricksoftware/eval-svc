@@ -1,8 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
-import { EvalRunKindENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-kind.enum';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunsService } from './runs.service';
 import { TestCasesService } from '../test-cases/test-cases.service';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';

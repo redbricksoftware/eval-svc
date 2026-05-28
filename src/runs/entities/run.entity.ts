@@ -1,6 +1,6 @@
 import { Column, Entity, ManyToOne, OneToMany, PrimaryColumn } from 'typeorm';
-import { EvalRunKindENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-kind.enum';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
+import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { TestCaseEntity } from '../../test-cases/entities/test-case.entity';
 import { RunCellEntity } from '../../run-cells/entities/run-cell.entity';
 

@@ -1,5 +1,5 @@
 import { applyMatcher, MatcherInput, MatcherOutcome } from './matchers';
-import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
+import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 
 const base: Omit<MatcherInput, 'matcher'> = {
   actual: undefined,

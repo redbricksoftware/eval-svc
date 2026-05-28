@@ -21,7 +21,7 @@ import {
   TestCaseDTO,
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
-} from '@kineticflux/shared-dto/dist/eval/test-case.dto';
+} from '@kineticflux/shared-dto/eval/test-case.dto';
 import { TestCasesService } from './test-cases.service';
 
 @ApiTags('test-cases')
