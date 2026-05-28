@@ -1,7 +1,7 @@
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalCellWorkerBase } from './eval-cell.worker';
 import { EvaluatorService } from '../evaluator/evaluator.service';
 import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';

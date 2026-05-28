@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
-import type { EvalRunCellDTO } from '@kineticflux/shared-dto/dist/eval/eval-run-cell.dto';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import type { EvalRunCellDTO } from '@kineticflux/shared-dto/eval/eval-run-cell.dto';
 import { DriverError } from './errors';
 import type { LLMDriver, McpToolDef } from './types';
 import { McpServerService } from './mcpServer/mcp-server.service';

@@ -10,8 +10,8 @@
 import 'reflect-metadata';
 import { evalDataSource } from '../src/data-source';
 import { TestCaseEntity } from '../src/test-cases/entities/test-case.entity';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
 const CANONICAL_TEST_CASE_ID = '019e507e-bc3b-7057-bfe7-3e5384d0a96a';
 

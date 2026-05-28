@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { defaultDriverRegistry, DriverRegistry } from './index';
 import { MockLLMDriver } from './mock.driver';
 

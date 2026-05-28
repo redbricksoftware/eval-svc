@@ -7,8 +7,8 @@ import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver';
 import { McpServerService } from '../src/llmMcpClient/mcpServer/mcp-server.service';
 import { McpSessionRegistry } from '../src/llmMcpClient/mcpServer/mcp-session.registry';
 import { DriverError } from '../src/llmMcpClient/errors';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 
 describe('CellLoop end-to-end', () => {
   let app: INestApplication;

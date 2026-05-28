@@ -1,6 +1,6 @@
 import { ValidationService } from './validation.service';
-import { EvalPresenceENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-presence.enum';
-import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
+import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
+import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 
 const noJudge = async () => ({
   equivalent: false,

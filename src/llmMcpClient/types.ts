@@ -1,9 +1,9 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import {
   EvalDriverResultDTO,
   EvalDriverTokensDTO,
   EvalToolCallDTO,
-} from '@kineticflux/shared-dto/dist/eval/eval-driver.dto';
+} from '@kineticflux/shared-dto/eval/eval-driver.dto';
 
 /**
  * MCP tool definition as surfaced via tools/list. Matches the JSON-Schema

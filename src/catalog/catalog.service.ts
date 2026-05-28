@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import {
   CatalogResponseDTO,
   CatalogProviderDTO,
   CatalogModelDTO,
-} from '@kineticflux/shared-dto/dist/eval/catalog.dto';
+} from '@kineticflux/shared-dto/eval/catalog.dto';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];

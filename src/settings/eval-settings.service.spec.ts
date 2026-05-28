@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalSettingsService } from './eval-settings.service';
 
 function makeRow(overrides: Record<string, unknown> = {}) {

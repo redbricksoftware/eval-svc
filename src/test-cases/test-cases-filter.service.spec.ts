@@ -4,7 +4,7 @@
  * Verifies Issue 2 fix: `search` and `evalType` query params are applied.
  */
 import { FindOptionsWhere, ILike, Repository } from 'typeorm';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { TestCasesService } from './test-cases.service';
 import { TestCaseEntity } from './entities/test-case.entity';
 

@@ -9,14 +9,14 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, QueryFailedError, Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { RunCellDTO } from '@kineticflux/shared-dto/dist/eval/run-cell.dto';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { RunCellDTO } from '@kineticflux/shared-dto/eval/run-cell.dto';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity';
 import { RunEntity } from '../runs/entities/run.entity';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
 import { RunsService } from '../runs/runs.service';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-status.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { TestCasesService } from '../test-cases/test-cases.service';
 
 export interface ListForRunOpts {

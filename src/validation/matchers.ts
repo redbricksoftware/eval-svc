@@ -1,5 +1,5 @@
 import { JSONPath } from 'jsonpath-plus';
-import { EvalMatcherENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-matcher.enum';
+import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 
 export enum MatcherOutcome {
   STRICT = 'STRICT',

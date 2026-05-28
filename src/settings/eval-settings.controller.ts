@@ -7,7 +7,7 @@ import {
 import {
   EvalSettingsDTO,
   UpdateEvalSettingsDTO,
-} from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
+} from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { InternalGuard } from '../guards/internal.guard';
 import { EvalSettingsService } from './eval-settings.service';
 

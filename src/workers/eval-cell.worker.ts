@@ -3,9 +3,9 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-type.enum';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-run-cell-status.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
 import { RunEntity } from '../runs/entities/run.entity';
 import { EvaluatorService } from '../evaluator/evaluator.service';
@@ -14,7 +14,7 @@ import { DriverRegistry } from '../llmMcpClient/drivers';
 import { DriverError } from '../llmMcpClient/errors';
 import { SseEventBus } from '../sse/sse-event-bus';
 import { EvalSettingsService } from '../settings/eval-settings.service';
-import { apiKeyForProvider } from '@kineticflux/shared-dto/dist/eval/eval-settings.dto';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,

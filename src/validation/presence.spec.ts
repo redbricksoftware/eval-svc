@@ -1,4 +1,4 @@
-import { EvalPresenceENUM } from '@kineticflux/shared-dto/dist/shared/enums/eval-presence.enum';
+import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
 import { evaluatePresence, PresenceOutcome } from './presence';
 
 describe('evaluatePresence', () => {
