@@ -54,6 +54,21 @@ describe('OllamaDiscoveryService', () => {
     expect(svc.reachable()).toBe(false);
   });
 
+  it('does not fetch and stays unreachable when baseUrl is a blocked metadata IP (prod)', async () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      // No nock interceptor: the SSRF guard must reject before any fetch, so
+      // refresh returns the (empty) cache and marks the service unreachable.
+      const svc = new OllamaDiscoveryService('http://169.254.169.254');
+      const models = await svc.refresh();
+      expect(models).toEqual([]);
+      expect(svc.reachable()).toBe(false);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
   it('snapshot returns the last-known list even when refresh fails', async () => {
     nock('http://localhost:11434')
       .get('/api/tags')

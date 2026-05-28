@@ -32,6 +32,19 @@ describe('OllamaDriver', () => {
     forceToolUse: 'AUTO' as const,
   };
 
+  it('rejects with SSRF_BLOCKED before fetching when baseUrl is a metadata IP (prod)', async () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      // No nock interceptor — the guard must reject before any outbound fetch.
+      await expect(
+        driver.invoke({ ...baseOpts, baseUrl: 'http://169.254.169.254' }),
+      ).rejects.toMatchObject({ code: 'SSRF_BLOCKED' });
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
   it('extracts a tool_calls response and zero tokens (Ollama omits usage)', async () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')
