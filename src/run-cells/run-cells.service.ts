@@ -18,6 +18,8 @@ import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
 import { RunsService } from '../runs/runs.service';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { TestCasesService } from '../test-cases/test-cases.service';
+import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard';
+import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost';
 
 export interface ListForRunOpts {
   status?: string;
@@ -34,6 +36,7 @@ export class RunCellsService {
     @Inject(forwardRef(() => RunsService))
     private readonly runsService: RunsService,
     private readonly testCasesService: TestCasesService,
+    private readonly costGuard: DryRunCostGuard,
   ) {}
 
   async getById(id: string): Promise<RunCellDTO> {
@@ -110,6 +113,12 @@ export class RunCellsService {
       );
     }
 
+    // Pre-flight cost ceiling for the single model being added. Throws
+    // DryRunCostGuardError (mapped to 400) before any row is written.
+    await assertRunWithinCeiling(this.costGuard, testCase, [
+      { provider, modelId },
+    ]);
+
     const existing = await this.cells.findOne({
       where: { runId, provider, modelId },
     });
@@ -162,13 +171,13 @@ export class RunCellsService {
           failedCells: 0,
           erroredCells: 0,
           completedAt: null,
-        } as never);
+        });
       });
     } catch (err) {
       if (
         err instanceof QueryFailedError &&
-        (err as QueryFailedError & { driverError?: { code?: string } }).driverError?.code ===
-          '23505'
+        (err as QueryFailedError & { driverError?: { code?: string } })
+          .driverError?.code === '23505'
       ) {
         throw new ConflictException(
           `cell already exists for run ${runId} / ${provider} / ${modelId}`,

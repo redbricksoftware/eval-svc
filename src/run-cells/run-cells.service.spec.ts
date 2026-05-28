@@ -1,8 +1,13 @@
-import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { RunCellsService } from './run-cells.service';
+import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard';
 
 function makeCell(overrides: Record<string, unknown> = {}) {
   return {
@@ -45,6 +50,7 @@ describe('RunCellsService', () => {
     incrementTotalCells: jest.Mock;
   };
   let testCasesService: { findById: jest.Mock };
+  let costGuard: { assertEstimateUnderCeiling: jest.Mock };
 
   beforeEach(() => {
     cellsRepo = {
@@ -62,18 +68,25 @@ describe('RunCellsService', () => {
       incrementTotalCells: jest.fn().mockResolvedValue(undefined),
     };
     testCasesService = { findById: jest.fn() };
+    costGuard = {
+      assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
+    };
 
     service = new RunCellsService(
       cellsRepo as never,
       queueService as never,
       runsService as never,
       testCasesService as never,
+      costGuard as never,
     );
   });
 
   describe('addCellAndRun', () => {
     it('inserts a PENDING cell, bumps totalCells, resets counters, and enqueues in correct order', async () => {
-      runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
       testCasesService.findById.mockResolvedValue({
         id: 'tc-1',
         models: [
@@ -87,13 +100,18 @@ describe('RunCellsService', () => {
       const emSave = jest.fn().mockImplementation(async (_, data) => data);
       const emQuery = jest.fn().mockResolvedValue(undefined);
       const emUpdate = jest.fn().mockResolvedValue(undefined);
-      cellsRepo.manager.transaction = jest.fn().mockImplementation(async (fn) =>
-        fn({ save: emSave, query: emQuery, update: emUpdate }),
-      );
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation(async (fn) =>
+          fn({ save: emSave, query: emQuery, update: emUpdate }),
+        );
 
       // post-txn findOne to hydrate the DTO
       cellsRepo.findOne.mockResolvedValueOnce(
-        makeCell({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }),
+        makeCell({
+          provider: EvalProviderENUM.OLLAMA,
+          modelId: 'qwen3.6:latest',
+        }),
       );
 
       const result = await service.addCellAndRun(
@@ -128,56 +146,110 @@ describe('RunCellsService', () => {
       expect(result.provider).toBe(EvalProviderENUM.OLLAMA);
 
       // Call ORDER: save → query → update, then enqueueCell after transaction
-      expect(emSave.mock.invocationCallOrder[0])
-        .toBeLessThan(emQuery.mock.invocationCallOrder[0]);
-      expect(emQuery.mock.invocationCallOrder[0])
-        .toBeLessThan(emUpdate.mock.invocationCallOrder[0]);
-      expect(emUpdate.mock.invocationCallOrder[0])
-        .toBeLessThan(queueService.enqueueCell.mock.invocationCallOrder[0]);
+      expect(emSave.mock.invocationCallOrder[0]).toBeLessThan(
+        emQuery.mock.invocationCallOrder[0],
+      );
+      expect(emQuery.mock.invocationCallOrder[0]).toBeLessThan(
+        emUpdate.mock.invocationCallOrder[0],
+      );
+      expect(emUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+        queueService.enqueueCell.mock.invocationCallOrder[0],
+      );
     });
 
     it('throws ConflictException when a cell already exists for (provider, modelId)', async () => {
-      runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
       testCasesService.findById.mockResolvedValue({
         id: 'tc-1',
-        models: [{ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }],
+        models: [
+          { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+        ],
       });
       cellsRepo.findOne.mockResolvedValueOnce(
-        makeCell({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }),
+        makeCell({
+          provider: EvalProviderENUM.OLLAMA,
+          modelId: 'qwen3.6:latest',
+        }),
       );
 
       await expect(
-        service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
+        service.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException when (provider, modelId) is not in testCase.models', async () => {
-      runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
       testCasesService.findById.mockResolvedValue({
         id: 'tc-1',
         models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
       });
 
       await expect(
-        service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
+        service.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException when run does not exist', async () => {
-      runsService.getById.mockRejectedValue(new NotFoundException('run not found'));
+      runsService.getById.mockRejectedValue(
+        new NotFoundException('run not found'),
+      );
       await expect(
-        service.addCellAndRun('bad-run', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
+        service.addCellAndRun(
+          'bad-run',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('translates Postgres 23505 (unique_violation) to ConflictException', async () => {
-      runsService.getById.mockResolvedValue({ id: 'run-1', testCaseId: 'tc-1' });
+    it('refuses to add a cell when the estimate exceeds the hard ceiling', async () => {
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
       testCasesService.findById.mockResolvedValue({
         id: 'tc-1',
-        models: [{ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' }],
+        models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
+      });
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+      costGuard.assertEstimateUnderCeiling.mockRejectedValue(
+        new DryRunCostGuardError(99, 0.0001),
+      );
+
+      await expect(
+        service.addCellAndRun('run-1', EvalProviderENUM.ANTHROPIC, 'claude-3'),
+      ).rejects.toBeInstanceOf(DryRunCostGuardError);
+      expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
+      expect(queueService.enqueueCell).not.toHaveBeenCalled();
+    });
+
+    it('translates Postgres 23505 (unique_violation) to ConflictException', async () => {
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
+      testCasesService.findById.mockResolvedValue({
+        id: 'tc-1',
+        models: [
+          { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+        ],
       });
       // app-level pre-check passes (null), but DB constraint fires inside txn
       cellsRepo.findOne.mockResolvedValueOnce(null);
@@ -189,7 +261,11 @@ describe('RunCellsService', () => {
       cellsRepo.manager.transaction = jest.fn().mockRejectedValue(dbError);
 
       await expect(
-        service.addCellAndRun('run-1', EvalProviderENUM.OLLAMA, 'qwen3.6:latest'),
+        service.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });

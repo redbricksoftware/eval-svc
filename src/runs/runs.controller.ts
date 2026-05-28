@@ -68,7 +68,11 @@ export class RunsController {
     @Param('id', new ParseUUIDPipe()) runId: string,
     @Body() body: CreateCellOnRunDTO,
   ) {
-    return this.runCellsService.addCellAndRun(runId, body.provider, body.modelId);
+    return this.runCellsService.addCellAndRun(
+      runId,
+      body.provider,
+      body.modelId,
+    );
   }
 
   @Sse(':id/events')
@@ -79,9 +83,7 @@ export class RunsController {
       tap({
         subscribe: () => this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
         next: (ev) =>
-          this.log.debug(
-            `[SSE] @Sse wire-frame runId=${id} type=${(ev as MessageEvent).type}`,
-          ),
+          this.log.debug(`[SSE] @Sse wire-frame runId=${id} type=${ev.type}`),
       }),
       finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
     );

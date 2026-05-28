@@ -6,6 +6,10 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import { RunsService } from './runs.service';
 import { TestCasesService } from '../test-cases/test-cases.service';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
+import {
+  DryRunCostGuard,
+  DryRunCostGuardError,
+} from '../costCalculator/dry-run-cost-guard';
 
 function makeRunEntity(overrides: Record<string, unknown> = {}) {
   return {
@@ -61,6 +65,9 @@ describe('RunsService', () => {
   let cellsRepo: jest.Mocked<{ find: jest.Mock; save: jest.Mock }>;
   let testCasesService: jest.Mocked<Pick<TestCasesService, 'findById'>>;
   let queueService: jest.Mocked<Pick<EvalCellQueueService, 'enqueueCell'>>;
+  let costGuard: jest.Mocked<
+    Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
+  >;
 
   beforeEach(() => {
     const mockManager = {
@@ -88,12 +95,16 @@ describe('RunsService', () => {
       findById: jest.fn().mockResolvedValue(makeTestCase()),
     };
     queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
+    costGuard = {
+      assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
+    };
 
     service = new RunsService(
       runsRepo as never,
       cellsRepo as never,
       testCasesService as never,
       queueService as never,
+      costGuard as never,
     );
   });
 
@@ -111,6 +122,23 @@ describe('RunsService', () => {
       await expect(service.createForTestCase('bad-id', null)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('runs the cost-ceiling guard once per model before persisting', async () => {
+      await service.createForTestCase('tc-1', 'user-1');
+      // makeTestCase() has 2 models
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses to persist when the estimate exceeds the hard ceiling', async () => {
+      costGuard.assertEstimateUnderCeiling.mockRejectedValue(
+        new DryRunCostGuardError(99, 0.0001),
+      );
+      await expect(service.createForTestCase('tc-1', 'user-1')).rejects.toThrow(
+        DryRunCostGuardError,
+      );
+      // Nothing enqueued — refused before the transaction.
+      expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
   });
 
@@ -155,8 +183,8 @@ describe('RunsService', () => {
         string,
         [string, string, string],
       ];
-      expect(params[0]).toBe('run-1');                    // $1 = id
-      expect(params[1]).toBe(EvalRunStatusENUM.FAILED);   // $2 = FAILED branch
+      expect(params[0]).toBe('run-1'); // $1 = id
+      expect(params[1]).toBe(EvalRunStatusENUM.FAILED); // $2 = FAILED branch
       expect(params[2]).toBe(EvalRunStatusENUM.COMPLETED); // $3 = ELSE branch
     });
 

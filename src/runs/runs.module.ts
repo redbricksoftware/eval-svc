@@ -8,6 +8,7 @@ import { TestCaseRunsController } from './test-case-runs.controller';
 import { RunCellsModule } from '../run-cells/run-cells.module';
 import { TestCasesModule } from '../test-cases/test-cases.module';
 import { SseEventBus } from '../sse/sse-event-bus';
+import { CostCalculatorModule } from '../costCalculator/cost-calculator.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { SseEventBus } from '../sse/sse-event-bus';
     // RunCellsService now depends on RunsService (resetForRerun).
     forwardRef(() => RunCellsModule),
     TestCasesModule,
+    CostCalculatorModule,
   ],
   controllers: [RunsController, TestCaseRunsController],
   providers: [RunsService, SseEventBus],
