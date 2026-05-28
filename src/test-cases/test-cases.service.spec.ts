@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { UpdateTestCaseDTO } from '@kineticflux/shared-dto/eval/test-case.dto';
 import { TestCasesService } from './test-cases.service';
 import { TestCaseEntity } from './entities/test-case.entity';
 import { evalDataSource } from '../data-source';
@@ -23,7 +24,12 @@ describe('TestCasesService', () => {
       );
     }
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.synchronize(true);
+    // Build the schema via migrations, NOT synchronize(true). synchronize
+    // derives DDL from entities and silently skips migrations, masking
+    // ordering bugs (memory: "TypeORM synchronize masks migration ordering").
+    // dropDatabase() clears any prior schema so runMigrations() starts clean.
+    await evalDataSource.dropDatabase();
+    await evalDataSource.runMigrations();
   });
 
   afterAll(async () => {
@@ -136,6 +142,23 @@ describe('TestCasesService', () => {
     );
     expect(updated.description).toBe('Updated');
     expect(updated.updatedBy).toBe('user-2');
+  });
+
+  it('does not clobber expectedJson when a PATCH omits it (class-instance DTO)', async () => {
+    const created = await service.create(fixture(), 'user-1');
+    // Simulate what the ValidationPipe (transform:true) hands the service: a
+    // class instance where every declared optional property exists as
+    // `undefined`. The update() guard must use `!== undefined`, not `'x' in
+    // dto`, or it would null out the persisted expectedJson on a
+    // description-only PATCH and break the JSON_EXACT invariant.
+    const patch = new UpdateTestCaseDTO();
+    patch.description = 'Updated';
+    const updated = await service.update(created.id, patch, 'user-2');
+    expect(updated.description).toBe('Updated');
+    expect(updated.expectedJson).toEqual({
+      customer_name: 'Acme Corp',
+      amount_usd: 2400,
+    });
   });
 
   it('clones a test case with a new name', async () => {

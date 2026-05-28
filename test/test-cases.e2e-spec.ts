@@ -4,13 +4,15 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { evalDataSource } from '../src/data-source';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
 interface TestCaseBody {
   id: string;
   name: string;
   description: string | null;
   updatedBy: string | null;
-  tools: unknown[];
+  models: Array<{ provider: string; modelId: string }>;
 }
 
 interface ListBody {
@@ -30,7 +32,11 @@ describe('test-cases e2e', () => {
     process.env.DB_NAME = 'kineticflux_eval_test';
 
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.synchronize(true);
+    // Build the schema via migrations, NOT synchronize(true). synchronize
+    // derives DDL from entities and silently skips migrations, masking
+    // ordering bugs (memory: "TypeORM synchronize masks migration ordering").
+    await evalDataSource.dropDatabase();
+    await evalDataSource.runMigrations();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -51,24 +57,20 @@ describe('test-cases e2e', () => {
     if (evalDataSource.isInitialized) await evalDataSource.destroy();
   });
 
+  // Current test-case schema: prompt triplet + evalType + expectedJson + models.
   const sample = {
     name: 'e2e-1',
-    inputType: 'JSON',
-    inputs: { foo: 'bar' },
-    expectedToolName: 'do_thing',
-    expectedArgs: { x: 1 },
-    validationRules: {
-      fields: [
-        { path: '$.x', presence: 'REQUIRED', matcher: 'EQUALS', expected: 1 },
-      ],
-    },
-    tools: [
-      {
-        name: 'do_thing',
-        description: 'desc',
-        inputSchema: { type: 'object' },
-      },
+    description: 'map free-text email to invoice JSON',
+    systemPrompt: 'You are a billing assistant. Output JSON.',
+    userPrompt: 'Convert this email to invoice JSON.',
+    inputData: 'Bill Acme Corp $2,400 for renewal due May 31.',
+    evalType: EvalTypeENUM.JSON_EXACT,
+    expectedJson: { customer_name: 'Acme Corp', amount_usd: 2400 },
+    models: [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
     ],
+    tags: ['billing'],
+    enabled: true,
   };
 
   it('GET /health returns ok', async () => {
@@ -93,7 +95,7 @@ describe('test-cases e2e', () => {
       .expect(200);
     const fetchedBody = fetched.body as TestCaseBody;
     expect(fetchedBody.name).toBe('e2e-1');
-    expect(fetchedBody.tools).toHaveLength(1);
+    expect(fetchedBody.models).toHaveLength(1);
 
     const updated = await request(app.getHttpServer())
       .patch(`/test-cases/${id}`)
@@ -126,18 +128,24 @@ describe('test-cases e2e', () => {
   it('rejects invalid create payload via class-validator', async () => {
     const res = await request(app.getHttpServer())
       .post('/test-cases')
-      .send({ name: '', inputType: 'BOGUS' })
+      .send({ name: '', evalType: 'BOGUS' })
       .expect(400);
     const body = res.body as ErrorBody;
     expect(body.message).toBeDefined();
   });
 
-  it('rejects when expectedToolName not in tools[]', async () => {
-    const bad = { ...sample, name: 'mismatch', expectedToolName: 'other_tool' };
+  it('rejects when invariants violated (AGENT must have null expectedJson)', async () => {
+    const bad = {
+      ...sample,
+      name: 'agent-mismatch',
+      evalType: EvalTypeENUM.AGENT,
+      expectedJson: { x: 1 },
+      evalPrompt: 'judge it',
+    };
     await request(app.getHttpServer())
       .post('/test-cases')
       .set('X-User-Id', 'e2e-user')
       .send(bad)
-      .expect(409);
+      .expect(400);
   });
 });

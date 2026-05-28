@@ -105,7 +105,11 @@ describe('POST /runs/:id/cells (e2e)', () => {
 
   beforeAll(async () => {
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.synchronize(true);
+    // Build the schema via migrations, NOT synchronize(true). synchronize
+    // derives DDL from entities and silently skips migrations, masking
+    // ordering bugs (memory: "TypeORM synchronize masks migration ordering").
+    await evalDataSource.dropDatabase();
+    await evalDataSource.runMigrations();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
