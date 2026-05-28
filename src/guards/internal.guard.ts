@@ -14,36 +14,25 @@ import { timingSafeEqual } from 'crypto';
  * a shared secret set via the `EVAL_INTERNAL_TOKEN` env var. Only the svc proxy
  * is expected to call eval-svc directly — the browser goes through svc.
  *
- * In development (no `NODE_ENV=production` or `EVAL_INTERNAL_TOKEN` unset),
- * requests are allowed through with a warning — matching the dev-only relaxation
- * pattern used by `listOllamaModels` SSRF blocklist in svc.
+ * Fails closed when `EVAL_INTERNAL_TOKEN` is unset — in EVERY environment, not
+ * just production. The previous dev relaxation (allow-all on unset) left an
+ * unauthenticated surface whenever the env var was missing locally; the
+ * `start:dev` script now exports a known dev token so local dev still works.
  *
  * See: meta/docs/superpowers/specs/2026-05-22-eval-svc-ui-design.md §4
  */
 @Injectable()
 export class InternalGuard implements CanActivate {
   private readonly logger = new Logger(InternalGuard.name);
-  // Per-process flag: log the dev-mode warning once, not on every request.
-  private static devWarningLogged = false;
 
   canActivate(context: ExecutionContext): boolean {
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
-    const isProd = process.env['NODE_ENV'] === 'production';
 
     if (!expectedToken) {
-      if (isProd) {
-        this.logger.error(
-          'EVAL_INTERNAL_TOKEN is not set in production — rejecting all requests',
-        );
-        throw new UnauthorizedException('Eval service not configured');
-      }
-      if (!InternalGuard.devWarningLogged) {
-        this.logger.warn(
-          'EVAL_INTERNAL_TOKEN is not set — allowing all requests in dev mode',
-        );
-        InternalGuard.devWarningLogged = true;
-      }
-      return true;
+      this.logger.error(
+        'EVAL_INTERNAL_TOKEN is not configured — rejecting all requests',
+      );
+      throw new UnauthorizedException('EVAL_INTERNAL_TOKEN not configured');
     }
 
     const request = context.switchToHttp().getRequest<{

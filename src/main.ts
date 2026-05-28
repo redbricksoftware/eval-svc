@@ -23,12 +23,20 @@ async function bootstrap() {
   );
   app.useGlobalGuards(new InternalGuard());
 
-  const swagger = new DocumentBuilder()
-    .setTitle('eval-svc')
-    .setDescription('LLM mapping accuracy evaluation service')
-    .setVersion('0.1.0')
-    .build();
-  SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, swagger));
+  // Swagger exposes the full API surface with no auth at /docs. Only mount it
+  // outside production so it can never be reached on the prod service.
+  if (process.env.NODE_ENV !== 'production') {
+    const swagger = new DocumentBuilder()
+      .setTitle('eval-svc')
+      .setDescription('LLM mapping accuracy evaluation service')
+      .setVersion('0.1.0')
+      .build();
+    SwaggerModule.setup(
+      'docs',
+      app,
+      SwaggerModule.createDocument(app, swagger),
+    );
+  }
 
   await app.listen(process.env.PORT ? Number(process.env.PORT) : 3002);
 }
