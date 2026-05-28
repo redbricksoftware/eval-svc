@@ -202,6 +202,79 @@ describe('EvalCellWorkerBase', () => {
     expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
   });
 
+  describe('write-before-publish ordering', () => {
+    it('persists the terminal cell row before publishing the cell.completed SSE event', async () => {
+      const order: string[] = [];
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      // Record the terminal-status persist relative to the SSE publish.
+      cellsRepo.update.mockImplementation(
+        (_id: string, patch: { status?: string }) => {
+          if (
+            patch.status === EvalRunCellStatusENUM.PASSED ||
+            patch.status === EvalRunCellStatusENUM.FAILED ||
+            patch.status === EvalRunCellStatusENUM.ERRORED
+          ) {
+            order.push('persist-terminal');
+          }
+          return Promise.resolve(undefined);
+        },
+      );
+      (sseEventBus.publish as jest.Mock).mockImplementation(
+        (_runId: string, ev: { type: string }) => {
+          if (ev.type === 'cell.completed') order.push('publish-completed');
+        },
+      );
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // The terminal row write must commit before a subscriber can observe the
+      // completed event (memory: "SSE terminal events" — write-then-publish).
+      expect(order).toEqual(['persist-terminal', 'publish-completed']);
+    });
+  });
+
+  describe('KFLogger arg order', () => {
+    it('passes metadata as the second arg (msg, meta), preserving fields', async () => {
+      const logSpy = jest.spyOn(worker['log'], 'log');
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // The "Processing eval-cell job" line carries {cellId, runId} as a meta
+      // object in the SECOND arg, never serialized into the message string.
+      const processingCall = logSpy.mock.calls.find(
+        ([msg]) => msg === 'Processing eval-cell job',
+      );
+      expect(processingCall).toBeDefined();
+      expect(processingCall![0]).toBe('Processing eval-cell job');
+      expect(processingCall![1]).toEqual({ cellId: 'cell-1', runId: 'run-1' });
+    });
+  });
+
   describe('Issue 7 — finalize gate fires only when all cells terminal', () => {
     it('enqueues finalize after BOTH cells complete in a 2-cell run', async () => {
       // Simulate a 2-cell run: process cell-1 first, then cell-2.
