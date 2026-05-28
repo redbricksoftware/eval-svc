@@ -30,6 +30,20 @@ export interface CellExecuteOpts {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
+/**
+ * Hard cap on the serialized byte size of a single tool call's arguments before
+ * we forward them to the MCP server. A model that emits a multi-megabyte tool
+ * payload would otherwise be captured and persisted verbatim, blowing up the
+ * row size and (for any future multi-turn loop) the context + cost. Env-
+ * overridable; default 256 KiB.
+ */
+export function maxToolArgsBytes(): number {
+  const raw = process.env.EVAL_MAX_TOOL_RESULT_BYTES;
+  if (raw === undefined || raw === '') return 256 * 1024;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 256 * 1024;
+}
+
 export class CellLoop {
   constructor(
     private readonly registry: McpSessionRegistry,
@@ -85,12 +99,24 @@ export class CellLoop {
       }
 
       if (driverResult && driverResult.toolCalls.length > 0) {
-        try {
-          await client.callTool(driverResult.toolCalls[0]);
-        } catch (e) {
-          errorCode = 'MCP_SESSION_LOST';
-          errorMessage = (e as Error).message;
+        const call = driverResult.toolCalls[0];
+        const argsBytes = Buffer.byteLength(
+          JSON.stringify(call.args ?? {}),
+          'utf8',
+        );
+        const cap = maxToolArgsBytes();
+        if (argsBytes > cap) {
+          errorCode = 'TOOL_ARGS_TOO_LARGE';
+          errorMessage = `tool call args ${argsBytes} bytes exceed cap ${cap} bytes`;
           providerStatus = EvalRunCellStatusENUM.ERRORED;
+        } else {
+          try {
+            await client.callTool(call);
+          } catch (e) {
+            errorCode = 'MCP_SESSION_LOST';
+            errorMessage = (e as Error).message;
+            providerStatus = EvalRunCellStatusENUM.ERRORED;
+          }
         }
       } else if (
         driverResult &&

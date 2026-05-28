@@ -1,8 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { CostCalculator } from './cost-calculator.interface';
 
-export class DryRunCostGuardError extends Error {
+/**
+ * Extends BadRequestException so Nest maps it to HTTP 400 automatically — a run
+ * that would blow the cost ceiling is a client error, not a 500.
+ */
+export class DryRunCostGuardError extends BadRequestException {
   constructor(
     public readonly estimatedUsd: number,
     public readonly ceilingUsd: number,

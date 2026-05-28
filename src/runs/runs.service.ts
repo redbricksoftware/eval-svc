@@ -10,6 +10,8 @@ import { RunEntity } from './entities/run.entity';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
 import { TestCasesService } from '../test-cases/test-cases.service';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
+import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard';
+import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost';
 
 export interface PageResult<T> {
   items: T[];
@@ -38,6 +40,7 @@ export class RunsService {
     private readonly cells: Repository<RunCellEntity>,
     private readonly testCasesService: TestCasesService,
     private readonly queueService: EvalCellQueueService,
+    private readonly costGuard: DryRunCostGuard,
   ) {}
 
   async createForTestCase(
@@ -45,6 +48,12 @@ export class RunsService {
     userId: string | null,
   ): Promise<{ runId: string }> {
     const testCase = await this.testCasesService.findById(testCaseId);
+
+    // Pre-flight cost ceiling: refuse the whole run before persisting anything
+    // if any model's estimated cost exceeds EVAL_HARD_CEILING_MAX_USD. Throws
+    // DryRunCostGuardError (mapped to 400 by the controller layer).
+    await assertRunWithinCeiling(this.costGuard, testCase, testCase.models);
+
     const runId = uuidv7();
     const now = new Date();
 
@@ -175,7 +184,7 @@ export class RunsService {
       failedCells: 0,
       erroredCells: 0,
       completedAt: null,
-    } as never);
+    });
   }
 
   async incrementTotalCells(id: string, delta: number): Promise<void> {
