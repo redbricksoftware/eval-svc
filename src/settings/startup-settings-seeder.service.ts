@@ -4,6 +4,13 @@ import { Repository } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EVAL_SETTINGS_SINGLETON_ID } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { EvalSettingsEntity } from './entities/eval-settings.entity';
+import { encryptKey } from './crypto/eval-key-crypto';
+
+/** Encrypt a seed key for storage; null/empty pass through unchanged. */
+function encryptForStorage(value: string | null): string | null {
+  if (value === null || value === '') return value;
+  return encryptKey(value);
+}
 
 /**
  * Initial-install bootstrap. If no eval_settings row exists yet, read the
@@ -33,18 +40,17 @@ export class StartupSettingsSeeder implements OnApplicationBootstrap {
       return;
     }
 
-    const provider = parseProvider(
-      process.env['JUDGE_MODEL_PROVIDER'],
-    );
+    const provider = parseProvider(process.env['JUDGE_MODEL_PROVIDER']);
     const seed = this.repo.create({
       id: EVAL_SETTINGS_SINGLETON_ID,
       judgeModelProvider: provider,
       judgeModelId: process.env['JUDGE_MODEL_ID'] ?? 'claude-sonnet-4-6',
-      ollamaBaseUrl:
-        process.env['OLLAMA_BASE_URL'] ?? 'http://localhost:11434',
-      anthropicApiKey: process.env['ANTHROPIC_API_KEY'] || null,
-      openaiApiKey: process.env['OPENAI_API_KEY'] || null,
-      geminiApiKey: process.env['GEMINI_API_KEY'] || null,
+      ollamaBaseUrl: process.env['OLLAMA_BASE_URL'] ?? 'http://localhost:11434',
+      anthropicApiKey: encryptForStorage(
+        process.env['ANTHROPIC_API_KEY'] || null,
+      ),
+      openaiApiKey: encryptForStorage(process.env['OPENAI_API_KEY'] || null),
+      geminiApiKey: encryptForStorage(process.env['GEMINI_API_KEY'] || null),
       updatedAt: new Date(),
     });
     await this.repo.save(seed);

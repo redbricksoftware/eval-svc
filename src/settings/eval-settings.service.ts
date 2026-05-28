@@ -8,6 +8,24 @@ import {
   EVAL_SETTINGS_SINGLETON_ID,
 } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { EvalSettingsEntity } from './entities/eval-settings.entity';
+import { encryptKey, decryptKey } from './crypto/eval-key-crypto';
+
+/** True when the stored value is in the `iv:tag:ct` ciphertext envelope. */
+function looksEncrypted(value: string): boolean {
+  return value.split(':').length === 3;
+}
+
+/** Decrypt a stored key, tolerating a legacy plaintext value (pre-backfill). */
+function decryptStored(value: string | null): string | null {
+  if (value === null || value === '') return value;
+  return looksEncrypted(value) ? decryptKey(value) : value;
+}
+
+/** Encrypt a key for storage; null/empty pass through unchanged. */
+function encryptForStorage(value: string | null): string | null {
+  if (value === null || value === '') return value;
+  return encryptKey(value);
+}
 
 @Injectable()
 export class EvalSettingsService {
@@ -35,9 +53,9 @@ export class EvalSettingsService {
       judgeModelProvider: row.judgeModelProvider,
       judgeModelId: row.judgeModelId,
       ollamaBaseUrl: row.ollamaBaseUrl,
-      anthropicApiKey: row.anthropicApiKey,
-      openaiApiKey: row.openaiApiKey,
-      geminiApiKey: row.geminiApiKey,
+      anthropicApiKey: decryptStored(row.anthropicApiKey),
+      openaiApiKey: decryptStored(row.openaiApiKey),
+      geminiApiKey: decryptStored(row.geminiApiKey),
     };
   }
 
@@ -78,11 +96,11 @@ export class EvalSettingsService {
     if (patch.ollamaBaseUrl !== undefined)
       row.ollamaBaseUrl = patch.ollamaBaseUrl;
     if (patch.anthropicApiKey !== undefined)
-      row.anthropicApiKey = patch.anthropicApiKey;
+      row.anthropicApiKey = encryptForStorage(patch.anthropicApiKey);
     if (patch.openaiApiKey !== undefined)
-      row.openaiApiKey = patch.openaiApiKey;
+      row.openaiApiKey = encryptForStorage(patch.openaiApiKey);
     if (patch.geminiApiKey !== undefined)
-      row.geminiApiKey = patch.geminiApiKey;
+      row.geminiApiKey = encryptForStorage(patch.geminiApiKey);
     row.updatedAt = new Date();
     await this.repo.save(row);
     return this.getDTO();

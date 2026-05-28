@@ -6,8 +6,13 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { InternalGuard } from './guards/internal.guard';
+import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto';
 
 async function bootstrap() {
+  // Fail fast if the at-rest encryption key is missing/malformed, before we
+  // accept any traffic that could read or write provider API keys.
+  assertEvalEncryptionKey();
+
   const app = await NestFactory.create(AppModule);
   app.useGlobalPipes(
     new ValidationPipe({
