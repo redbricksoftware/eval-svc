@@ -158,11 +158,18 @@ export class TestCasesService {
       if (dto.userPrompt !== undefined) entity.userPrompt = dto.userPrompt;
       if (dto.inputData !== undefined) entity.inputData = dto.inputData;
       if (dto.evalType !== undefined) entity.evalType = dto.evalType;
-      if ('expectedJson' in dto) entity.expectedJson = dto.expectedJson ?? null;
+      // Use `!== undefined` (NOT `'x' in dto`): after class-transformer builds
+      // the UpdateTestCaseDTO instance, every declared optional property exists
+      // on the instance as `undefined`, so `'expectedJson' in dto` is always
+      // true and would clobber the persisted value to null on any PATCH that
+      // omits the field. An explicit `null` still passes `!== undefined`, so
+      // callers can still clear the field (e.g. switching evalType to AGENT).
+      if (dto.expectedJson !== undefined)
+        entity.expectedJson = dto.expectedJson ?? null;
       if (dto.evalPrompt !== undefined)
         entity.evalPrompt = dto.evalPrompt ?? null;
       if (dto.models !== undefined) entity.models = dto.models;
-      if ('fieldOverrides' in dto)
+      if (dto.fieldOverrides !== undefined)
         entity.fieldOverrides = dto.fieldOverrides ?? null;
       if (dto.tags !== undefined) entity.tags = dto.tags;
       if (dto.enabled !== undefined) entity.enabled = dto.enabled;

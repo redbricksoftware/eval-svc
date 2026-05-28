@@ -1,85 +1,107 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import * as http from 'node:http';
-import * as bodyParser from 'body-parser';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { DataSource } from 'typeorm';
+import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module';
 import { evalDataSource } from '../src/data-source';
-import { DriverRegistry } from '../src/llmMcpClient/drivers';
-import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver';
+import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { DRIVER_REGISTRY_TOKEN } from '../src/judge/judge.module';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
-interface CreatedTestCase {
-  id: string;
+// Guard against running against the wrong DB. evalDataSource resolves DB_NAME
+// at import time, so process.env assignments inside beforeAll are too late.
+if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+  throw new Error(
+    `[dry-run.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e'.`,
+  );
 }
 
-interface DryRunResponseBody {
-  status: string;
-  runId: string | null;
-  testCaseId: string;
-  validationDetail: { passed: boolean } | null;
-  tokensIn: number;
-  costUsd: number | null;
+// The /test-cases/:id/dry-run endpoint was removed in the EvalTypeENUM reshape
+// (commit e422cfe). Synchronous cost-ceiling enforcement now lives on the
+// `POST /runs/:id/cells` path: addCellAndRun() calls assertRunWithinCeiling()
+// (DryRunCostGuard), which throws a 400 before any cell row is written when the
+// per-model estimate exceeds EVAL_HARD_CEILING_MAX_USD. This suite exercises
+// that HTTP mapping end-to-end with direct-INSERT seeding (no worker race).
+
+async function insertTestCase(
+  ds: DataSource,
+  id: string,
+  inputData: string,
+  models: Array<{ provider: string; modelId: string }>,
+): Promise<void> {
+  await ds.query(
+    `INSERT INTO test_cases (
+       id, name, "systemPrompt", "userPrompt", "inputData",
+       "evalType", "expectedJson", models, "createdAt", "updatedAt"
+     ) VALUES (
+       $1, $2, 'sys', 'user', $3,
+       'JSON_EXACT', '{}'::jsonb, $4::jsonb, now(), now()
+     )`,
+    [id, `tc-${id}`, inputData, JSON.stringify(models)],
+  );
 }
 
-interface ErrorResponseBody {
-  code?: string;
-  message?: { code?: string } | string;
+async function insertRun(
+  ds: DataSource,
+  id: string,
+  testCaseId: string,
+): Promise<void> {
+  await ds.query(
+    `INSERT INTO runs (
+       id, "testCaseId", "testCaseSnapshot", kind, status,
+       "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+       "totalCostUsd", "completedAt", "createdAt"
+     ) VALUES (
+       $1, $2, '{}'::jsonb, 'MANUAL', $3,
+       0, 0, 0, 0, 0,
+       0, NULL, now()
+     )`,
+    [id, testCaseId, EvalRunStatusENUM.COMPLETED],
+  );
 }
 
-describe('dry-run e2e', () => {
+describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
   let app: INestApplication<App>;
-  let mockDriver: MockLLMDriver;
+  let ds: DataSource;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.DB_NAME = 'kineticflux_eval_test';
-    process.env.EVAL_DRY_RUN_MAX_USD = '1';
+    // Tiny ceiling so any real prompt with a known per-token rate trips the
+    // guard. Read at module-compile time by resolveHardCeilingUsd(), so it must
+    // be set BEFORE Test.createTestingModule() compiles the CostCalculatorModule.
+    process.env.EVAL_HARD_CEILING_MAX_USD = '0.0000001';
 
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.synchronize(true);
+    // Build the schema via migrations, NOT synchronize(true) (memory:
+    // "TypeORM synchronize masks migration ordering").
+    await evalDataSource.dropDatabase();
+    await evalDataSource.runMigrations();
 
-    // Single shared mock driver. Both the symbol-token and the class-token
-    // overrides register the SAME instance so anything that queues responses
-    // to it sees them at invocation time, regardless of which provider Nest
-    // resolves through.
-    mockDriver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
-    const buildRegistry = () => {
-      const r = new DriverRegistry();
-      r.register(EvalProviderENUM.ANTHROPIC, mockDriver);
-      return r;
-    };
-
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(DRIVER_REGISTRY_TOKEN)
-      .useFactory({ factory: buildRegistry })
-      .overrideProvider(DriverRegistry)
-      .useFactory({ factory: buildRegistry })
+    // Stub the queue so the OLLAMA happy-path doesn't leave a real BullMQ job
+    // in the shared Redis namespace — a dangling job races other e2e suites
+    // (maxWorkers:1, but the worker processes asynchronously across suites).
+    // This suite only asserts the synchronous guard/HTTP contract, not worker
+    // execution.
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(EvalCellQueueService)
+      .useValue({
+        enqueueCell: jest.fn().mockResolvedValue(undefined),
+        enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
+      })
       .compile();
 
-    app = moduleRef.createNestApplication({ bodyParser: false });
-    // Bump JSON body limit so the ESTIMATE_TOO_HIGH test can POST a ~10MB
-    // input without tripping express's default 100KB cap.
-    app.use(bodyParser.json({ limit: '20mb' }));
-    app.use(bodyParser.urlencoded({ limit: '20mb', extended: true }));
+    app = moduleRef.createNestApplication();
     app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }),
     );
-    await app.listen(0);
+    await app.init();
 
-    // Inject the bound port back into PORT so CellLoop's default
-    // `mcpBaseUrl = http://localhost:${process.env.PORT ?? '3002'}` routes
-    // back to the in-test listener instead of a stale dev server.
-    const server = app.getHttpServer() as http.Server;
-    const addr = server.address();
-    if (typeof addr === 'string' || !addr) throw new Error('no address');
-    process.env.PORT = String(addr.port);
+    ds = app.get(DataSource);
   });
 
   afterAll(async () => {
@@ -87,120 +109,66 @@ describe('dry-run e2e', () => {
     if (evalDataSource.isInitialized) await evalDataSource.destroy();
   });
 
-  beforeEach(() => {
-    mockDriver?.reset();
+  it('400 when the per-model estimate exceeds EVAL_HARD_CEILING_MAX_USD', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    // claude-opus-4-7 has a known cost rate; with a tiny ceiling and a
+    // non-trivial prompt the estimate exceeds it.
+    await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+    ]);
+    await insertRun(ds, runId, testCaseId);
+
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${runId}/cells`)
+      .send({
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-opus-4-7',
+      });
+
+    expect(res.status).toBe(400);
+
+    // The guard rejects BEFORE any cell row is written.
+    const cells = await ds.query<Array<{ id: string }>>(
+      `SELECT id FROM run_cells WHERE "runId" = $1`,
+      [runId],
+    );
+    expect(cells).toHaveLength(0);
   });
 
-  const fixture = (name: string) => ({
-    name,
-    inputType: 'JSON',
-    inputs: { ask: 'do it' } as Record<string, unknown>,
-    expectedToolName: 'create_invoice',
-    expectedArgs: { customer_name: 'Acme' },
-    validationRules: {
-      fields: [
-        {
-          path: '$.customer_name',
-          presence: 'REQUIRED',
-          matcher: 'EQUALS',
-          expected: 'Acme',
-        },
-      ],
-    },
-    tools: [
-      {
-        name: 'create_invoice',
-        description: 'd',
-        inputSchema: { type: 'object' },
-      },
-    ],
+  it('200/201 when the model has no known rate (OLLAMA is free, guard skips)', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    // OLLAMA has no rate row -> estimateCost returns null -> guard skips, cell
+    // is created normally even under a tiny ceiling.
+    await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
+    ]);
+    await insertRun(ds, runId, testCaseId);
+
+    const res = await request(app.getHttpServer())
+      .post(`/runs/${runId}/cells`)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' });
+
+    expect(res.status).toBe(201);
+
+    const cells = await ds.query<Array<{ id: string }>>(
+      `SELECT id FROM run_cells WHERE "runId" = $1`,
+      [runId],
+    );
+    expect(cells).toHaveLength(1);
   });
 
-  it('PASSED dry-run returns inline cell DTO', async () => {
-    const created = await request(app.getHttpServer())
-      .post('/test-cases')
-      .set('X-User-Id', 'e2e')
-      .send(fixture('dryrun-pass'))
-      .expect(201);
-    const createdBody = created.body as CreatedTestCase;
-
-    mockDriver.queueResponse({
-      toolCalls: [{ name: 'create_invoice', args: { customer_name: 'Acme' } }],
-      tokens: { in: 80, out: 20 },
-    });
-
-    const r = await request(app.getHttpServer())
-      .post(`/test-cases/${createdBody.id}/dry-run`)
-      .send({ provider: 'ANTHROPIC', modelId: 'claude-sonnet-4-6' })
-      .expect(201);
-    const body = r.body as DryRunResponseBody;
-
-    expect(body.status).toBe('PASSED');
-    expect(body.runId).toBeNull();
-    expect(body.testCaseId).toBe(createdBody.id);
-    expect(body.validationDetail?.passed).toBe(true);
-    expect(body.tokensIn).toBe(80);
-    expect(body.costUsd ?? 0).toBeGreaterThan(0);
-  });
-
-  it('FAILED dry-run when validation fails', async () => {
-    const created = await request(app.getHttpServer())
-      .post('/test-cases')
-      .set('X-User-Id', 'e2e')
-      .send(fixture('dryrun-fail'))
-      .expect(201);
-    const createdBody = created.body as CreatedTestCase;
-
-    mockDriver.queueResponse({
-      toolCalls: [{ name: 'create_invoice', args: { customer_name: 'WRONG' } }],
-      tokens: { in: 50, out: 25 },
-    });
-
-    const r = await request(app.getHttpServer())
-      .post(`/test-cases/${createdBody.id}/dry-run`)
-      .send({ provider: 'ANTHROPIC', modelId: 'claude-sonnet-4-6' })
-      .expect(201);
-    const body = r.body as DryRunResponseBody;
-
-    expect(body.status).toBe('FAILED');
-    expect(body.validationDetail?.passed).toBe(false);
-  });
-
-  it('400 ESTIMATE_TOO_HIGH when estimated cost exceeds EVAL_DRY_RUN_MAX_USD', async () => {
-    const f = fixture('dryrun-cost-cap');
-    f.inputs = { ask: 'x'.repeat(10_000_000) };
-    const created = await request(app.getHttpServer())
-      .post('/test-cases')
-      .set('X-User-Id', 'e2e')
-      .send(f)
-      .expect(201);
-    const createdBody = created.body as CreatedTestCase;
-
-    mockDriver.queueResponse({
-      toolCalls: [{ name: 'create_invoice', args: { customer_name: 'Acme' } }],
-    });
-
-    const r = await request(app.getHttpServer())
-      .post(`/test-cases/${createdBody.id}/dry-run`)
-      .send({ provider: 'ANTHROPIC', modelId: 'claude-opus-4-7' })
-      .expect(400);
-    const body = r.body as ErrorResponseBody;
-    const code =
-      body.code ??
-      (typeof body.message === 'object' ? body.message?.code : undefined);
-    expect(code).toBe('ESTIMATE_TOO_HIGH');
-  });
-
-  it('400 from class-validator on invalid payload', async () => {
-    const created = await request(app.getHttpServer())
-      .post('/test-cases')
-      .set('X-User-Id', 'e2e')
-      .send(fixture('dryrun-validate'))
-      .expect(201);
-    const createdBody = created.body as CreatedTestCase;
+  it('400 from class-validator on invalid provider payload', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    await insertTestCase(ds, testCaseId, 'tiny', [
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
+    ]);
+    await insertRun(ds, runId, testCaseId);
 
     await request(app.getHttpServer())
-      .post(`/test-cases/${createdBody.id}/dry-run`)
+      .post(`/runs/${runId}/cells`)
       .send({ provider: 'NOT_A_PROVIDER', modelId: 'm' })
       .expect(400);
   });
