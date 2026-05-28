@@ -5,6 +5,7 @@ import {
   extractOpenAICompatibleToolCalls,
   toOpenAICompatibleTools,
 } from '../toolTranslator';
+import { assertOllamaUrlSafe } from '../ollama-ssrf.guard';
 
 export class OllamaDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OLLAMA;
@@ -12,6 +13,14 @@ export class OllamaDriver implements LLMDriver {
   async invoke(opts: DriverInvokeOpts): Promise<DriverResult> {
     const baseUrl = opts.baseUrl ?? 'http://localhost:11434';
     const start = Date.now();
+
+    // SSRF guard at request time (DNS rebinding can change resolution between
+    // the settings write and this run). Reject before any outbound fetch.
+    try {
+      await assertOllamaUrlSafe(baseUrl);
+    } catch (e) {
+      throw new DriverError('SSRF_BLOCKED', (e as Error).message, e);
+    }
 
     // Non-AGENT calls (tools array is empty) expect JSON prose output. Pass
     // response_format to constrain Ollama to valid JSON; omit it on tool-use

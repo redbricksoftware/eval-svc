@@ -6,6 +6,7 @@ import {
   CatalogProviderDTO,
   CatalogModelDTO,
 } from '@kineticflux/shared-dto/eval/catalog.dto';
+import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];
@@ -108,6 +109,7 @@ export class CatalogService {
     }
 
     try {
+      await assertOllamaUrlSafe(baseUrl);
       const response = await fetch(`${baseUrl}/api/tags`, {
         signal: AbortSignal.timeout(5000),
       });

@@ -10,7 +10,8 @@ export type DriverErrorCode =
   | 'MODEL_TOOL_UNSUPPORTED'
   | 'NO_TOOL_CALL'
   | 'MCP_SESSION_LOST'
-  | 'CONNECTION_REFUSED';
+  | 'CONNECTION_REFUSED'
+  | 'SSRF_BLOCKED';
 
 export class DriverError extends Error {
   constructor(
