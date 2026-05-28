@@ -55,4 +55,58 @@ describe('McpSessionRegistry', () => {
     expect(reg.getCapture('cell-A')).toEqual({ name: 'a', args: { x: 1 } });
     expect(reg.getCapture('cell-B')).toEqual({ name: 'b', args: { x: 2 } });
   });
+
+  // A cell that crashes (or whose client never calls close()) would otherwise
+  // leak its Session forever. The TTL sweep evicts sessions older than
+  // SESSION_TTL_MS so the registry can't grow unbounded across a long-lived
+  // process (eval-svc-findings LOW-4 / leak-on-disconnect).
+  describe('TTL sweep (leak-on-disconnect eviction)', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('evicts a session older than the TTL on the periodic sweep', () => {
+      const reg = new McpSessionRegistry();
+      reg.onModuleInit();
+      try {
+        const { sessionToken } = reg.open('cell-stale', []);
+        expect(reg.cellIdOf(sessionToken)).toBe('cell-stale');
+
+        // Advance past the TTL + one sweep interval.
+        jest.advanceTimersByTime(
+          McpSessionRegistry.SESSION_TTL_MS +
+            McpSessionRegistry.SWEEP_INTERVAL_MS,
+        );
+
+        expect(reg.cellIdOf(sessionToken)).toBeNull();
+      } finally {
+        reg.onModuleDestroy();
+      }
+    });
+
+    it('keeps a fresh session through a sweep', () => {
+      const reg = new McpSessionRegistry();
+      reg.onModuleInit();
+      try {
+        const { sessionToken } = reg.open('cell-fresh', []);
+        // One sweep interval, well under the TTL.
+        jest.advanceTimersByTime(McpSessionRegistry.SWEEP_INTERVAL_MS);
+        expect(reg.cellIdOf(sessionToken)).toBe('cell-fresh');
+      } finally {
+        reg.onModuleDestroy();
+      }
+    });
+
+    it('onModuleDestroy clears the sweep timer (no further sweeps)', () => {
+      const reg = new McpSessionRegistry();
+      reg.onModuleInit();
+      const { sessionToken } = reg.open('cell-x', []);
+      reg.onModuleDestroy();
+      // After destroy, advancing time must not evict (timer is cleared).
+      jest.advanceTimersByTime(
+        McpSessionRegistry.SESSION_TTL_MS +
+          McpSessionRegistry.SWEEP_INTERVAL_MS,
+      );
+      expect(reg.cellIdOf(sessionToken)).toBe('cell-x');
+    });
+  });
 });

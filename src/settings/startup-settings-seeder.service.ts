@@ -54,7 +54,9 @@ export class StartupSettingsSeeder implements OnApplicationBootstrap {
       updatedAt: new Date(),
     });
     await this.repo.save(seed);
-    this.logger.warn(
+    // Normal first-install bootstrap, not an anomaly — log at info, not warn,
+    // so it doesn't pollute warning-level alerting on every fresh deploy.
+    this.logger.log(
       `EvalSettings seeded from env: provider=${seed.judgeModelProvider} model=${seed.judgeModelId} ` +
         `anthropicKey=${seed.anthropicApiKey ? 'set' : 'unset'} ` +
         `openaiKey=${seed.openaiApiKey ? 'set' : 'unset'} ` +

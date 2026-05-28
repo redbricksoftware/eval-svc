@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import type { McpToolDef } from '../types';
@@ -12,6 +17,8 @@ interface Session {
   cellId: string;
   tools: McpToolDef[];
   capture: Capture | null;
+  /** Epoch ms when the session was opened — used by the TTL sweep. */
+  openedAt: number;
 }
 
 export interface OpenSessionResult {
@@ -27,8 +34,19 @@ export interface OpenSessionResult {
 }
 
 @Injectable()
-export class McpSessionRegistry {
+export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
+  /**
+   * Max lifetime of a session before the sweep evicts it. A single eval cell
+   * resolves in seconds; 10 min is a generous ceiling that only ever catches
+   * leaked sessions (a cell that crashed or whose client never called close).
+   */
+  static readonly SESSION_TTL_MS = 10 * 60 * 1000;
+  /** How often the background sweep runs. */
+  static readonly SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+
+  private readonly log = new Logger(McpSessionRegistry.name);
   private bySessionToken = new Map<string, Session>();
+  private sweepTimer: NodeJS.Timeout | null = null;
   /**
    * Per-process HMAC signing secret. Random at construction, never logged,
    * never leaves the process — there is no env knob because the secret only
@@ -37,9 +55,48 @@ export class McpSessionRegistry {
    */
   private readonly hmacSecret = randomBytes(32);
 
+  onModuleInit(): void {
+    // Periodic eviction of leaked sessions. unref() so the timer never keeps
+    // the process alive on shutdown.
+    this.sweepTimer = setInterval(
+      () => this.sweepExpired(),
+      McpSessionRegistry.SWEEP_INTERVAL_MS,
+    );
+    this.sweepTimer.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+  }
+
+  /** Evict every session whose age exceeds SESSION_TTL_MS. */
+  private sweepExpired(): void {
+    const cutoff = Date.now() - McpSessionRegistry.SESSION_TTL_MS;
+    let evicted = 0;
+    for (const [token, session] of this.bySessionToken) {
+      if (session.openedAt <= cutoff) {
+        this.bySessionToken.delete(token);
+        evicted++;
+      }
+    }
+    if (evicted > 0) {
+      this.log.warn(
+        `Evicted ${evicted} stale MCP session(s) (TTL ${McpSessionRegistry.SESSION_TTL_MS}ms exceeded — leaked client?)`,
+      );
+    }
+  }
+
   open(cellId: string, tools: McpToolDef[]): OpenSessionResult {
     const sessionToken = uuidv7();
-    this.bySessionToken.set(sessionToken, { cellId, tools, capture: null });
+    this.bySessionToken.set(sessionToken, {
+      cellId,
+      tools,
+      capture: null,
+      openedAt: Date.now(),
+    });
     return { sessionToken, sessionHmac: this.hmacFor(sessionToken) };
   }
 

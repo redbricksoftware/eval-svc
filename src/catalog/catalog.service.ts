@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import {
   CatalogResponseDTO,
@@ -7,6 +6,7 @@ import {
   CatalogModelDTO,
 } from '@kineticflux/shared-dto/eval/catalog.dto';
 import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard';
+import { EvalSettingsService } from '../settings/eval-settings.service';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];
@@ -50,34 +50,39 @@ export class CatalogService {
   private readonly log = new Logger(CatalogService.name);
   private ollamaCache: CachedOllamaModels | null = null;
 
-  constructor(private readonly cfg: ConfigService) {}
+  constructor(private readonly settings: EvalSettingsService) {}
 
   async getCatalog(): Promise<CatalogResponseDTO> {
+    // Source of truth is the eval_settings DB row (seeded once from env at
+    // first boot, then env is ignored — see StartupSettingsSeeder). Reading
+    // ConfigService here would diverge from what an admin set via the settings
+    // page (eval-svc-findings LOW-3).
+    const resolved = await this.settings.getResolved();
     const providers: CatalogProviderDTO[] = [];
 
     // Anthropic
     providers.push({
       provider: EvalProviderENUM.ANTHROPIC,
-      configured: Boolean(this.cfg.get<string>('ANTHROPIC_API_KEY')),
+      configured: Boolean(resolved.anthropicApiKey),
       models: STATIC_ANTHROPIC_MODELS,
     });
 
     // OpenAI
     providers.push({
       provider: EvalProviderENUM.OPENAI,
-      configured: Boolean(this.cfg.get<string>('OPENAI_API_KEY')),
+      configured: Boolean(resolved.openaiApiKey),
       models: STATIC_OPENAI_MODELS,
     });
 
     // Gemini
     providers.push({
       provider: EvalProviderENUM.GEMINI,
-      configured: Boolean(this.cfg.get<string>('GEMINI_API_KEY')),
+      configured: Boolean(resolved.geminiApiKey),
       models: STATIC_GEMINI_MODELS,
     });
 
     // Ollama
-    const ollamaBaseUrl = this.cfg.get<string>('OLLAMA_BASE_URL');
+    const ollamaBaseUrl = resolved.ollamaBaseUrl;
     const ollamaModels = ollamaBaseUrl
       ? await this.getOllamaModels(ollamaBaseUrl)
       : [];
@@ -93,10 +98,10 @@ export class CatalogService {
   }
 
   async refreshOllamaCache(): Promise<void> {
-    const baseUrl = this.cfg.get<string>('OLLAMA_BASE_URL');
-    if (!baseUrl) return;
+    const { ollamaBaseUrl } = await this.settings.getResolved();
+    if (!ollamaBaseUrl) return;
     this.ollamaCache = null;
-    await this.getOllamaModels(baseUrl);
+    await this.getOllamaModels(ollamaBaseUrl);
   }
 
   private async getOllamaModels(baseUrl: string): Promise<CatalogModelDTO[]> {
