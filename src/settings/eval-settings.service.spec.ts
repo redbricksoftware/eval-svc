@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalSettingsService } from './eval-settings.service';
+import { encryptKey } from './crypto/eval-key-crypto';
 
 function makeRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -8,7 +9,8 @@ function makeRow(overrides: Record<string, unknown> = {}) {
     judgeModelProvider: EvalProviderENUM.ANTHROPIC,
     judgeModelId: 'claude-sonnet-4-6',
     ollamaBaseUrl: 'http://localhost:11434',
-    anthropicApiKey: 'sk-test-anth',
+    // stored encrypted at rest (round-tripped by getResolved)
+    anthropicApiKey: encryptKey('sk-test-anth'),
     openaiApiKey: null,
     geminiApiKey: null,
     updatedAt: new Date('2026-05-22T12:00:00Z'),
@@ -17,6 +19,15 @@ function makeRow(overrides: Record<string, unknown> = {}) {
 }
 
 describe('EvalSettingsService', () => {
+  const originalKey = process.env.EVAL_ENCRYPTION_KEY;
+  beforeAll(() => {
+    process.env.EVAL_ENCRYPTION_KEY = '0'.repeat(64);
+  });
+  afterAll(() => {
+    if (originalKey === undefined) delete process.env.EVAL_ENCRYPTION_KEY;
+    else process.env.EVAL_ENCRYPTION_KEY = originalKey;
+  });
+
   let repo: {
     findOne: jest.Mock;
     save: jest.Mock;
@@ -63,13 +74,27 @@ describe('EvalSettingsService', () => {
       repo.findOne.mockResolvedValue(existing);
       repo.save.mockResolvedValue(existing);
 
+      const storedKeyBefore = existing.anthropicApiKey;
       await service.update({ judgeModelProvider: EvalProviderENUM.OLLAMA });
 
       expect(existing.judgeModelProvider).toBe(EvalProviderENUM.OLLAMA);
       // unrelated fields untouched
       expect(existing.judgeModelId).toBe('claude-sonnet-4-6');
-      expect(existing.anthropicApiKey).toBe('sk-test-anth');
+      expect(existing.anthropicApiKey).toBe(storedKeyBefore);
       expect(repo.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('encrypts an API key before persisting (ciphertext != plaintext)', async () => {
+      const existing = makeRow();
+      repo.findOne.mockResolvedValue(existing);
+      repo.save.mockResolvedValue(existing);
+
+      await service.update({ openaiApiKey: 'sk-openai-plain' });
+
+      const stored = existing.openaiApiKey as unknown as string;
+      expect(stored).not.toBe('sk-openai-plain');
+      expect(stored).not.toContain('sk-openai-plain');
+      expect(stored.split(':')).toHaveLength(3);
     });
 
     it('null on an API-key field clears the stored value', async () => {
