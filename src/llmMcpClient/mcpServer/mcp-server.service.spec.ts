@@ -61,4 +61,41 @@ describe('McpServerService', () => {
     svc.close(sessionToken);
     expect(svc.hasServer(sessionToken)).toBe(false);
   });
+
+  describe('per-session HMAC (defense-in-depth, eval-svc-findings MEDIUM-2)', () => {
+    it('open() issues a per-session HMAC', () => {
+      const svc = new McpServerService(new McpSessionRegistry());
+      const { sessionHmac } = svc.open('cell-1', []);
+      expect(sessionHmac).toMatch(/^[0-9a-f]{64}$/); // HMAC-SHA256 hex
+    });
+
+    it('verifyHmac() accepts the issued HMAC for the session', () => {
+      const svc = new McpServerService(new McpSessionRegistry());
+      const { sessionToken, sessionHmac } = svc.open('cell-1', []);
+      expect(svc.verifyHmac(sessionToken, sessionHmac)).toBe(true);
+    });
+
+    it('verifyHmac() rejects a missing HMAC (the 401 path)', () => {
+      const svc = new McpServerService(new McpSessionRegistry());
+      const { sessionToken } = svc.open('cell-1', []);
+      expect(svc.verifyHmac(sessionToken, undefined)).toBe(false);
+      expect(svc.verifyHmac(sessionToken, '')).toBe(false);
+    });
+
+    it('verifyHmac() rejects a wrong HMAC', () => {
+      const svc = new McpServerService(new McpSessionRegistry());
+      const { sessionToken } = svc.open('cell-1', []);
+      expect(svc.verifyHmac(sessionToken, 'f'.repeat(64))).toBe(false);
+      expect(svc.verifyHmac(sessionToken, 'short')).toBe(false);
+    });
+
+    it('verifyHmac() rejects an HMAC issued by a different process (different secret)', () => {
+      const svcA = new McpServerService(new McpSessionRegistry());
+      const svcB = new McpServerService(new McpSessionRegistry());
+      const a = svcA.open('cell-1', []);
+      // svcB never issued this token; its per-process secret differs, so the
+      // HMAC svcA produced cannot validate against svcB.
+      expect(svcB.verifyHmac(a.sessionToken, a.sessionHmac)).toBe(false);
+    });
+  });
 });

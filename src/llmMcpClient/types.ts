@@ -16,6 +16,13 @@ export interface McpToolDef {
 }
 
 /**
+ * HTTP header carrying the per-session HMAC on every MCP request. Lives here
+ * (not on the server service) so both the in-process client and the server
+ * controller can reference it without coupling the client to the service.
+ */
+export const MCP_SESSION_HMAC_HEADER = 'x-mcp-session-hmac';
+
+/**
  * Provider-agnostic driver options. Drivers translate to provider-native
  * shape internally.
  */

@@ -7,9 +7,13 @@ import {
 import type { McpToolDef } from '../types';
 import { McpSessionRegistry } from './mcp-session.registry';
 
+export { MCP_SESSION_HMAC_HEADER } from '../types';
+
 export interface OpenServerResult {
   sessionToken: string;
   sessionUrl: string;
+  /** Per-session HMAC the in-process client must echo on every request. */
+  sessionHmac: string;
 }
 
 const STUB_SUCCESS = { content: [{ type: 'text' as const, text: 'ok' }] };
@@ -21,11 +25,17 @@ export class McpServerService {
   constructor(private readonly registry: McpSessionRegistry) {}
 
   open(cellId: string, tools: McpToolDef[]): OpenServerResult {
-    const { sessionToken } = this.registry.open(cellId, tools);
+    const { sessionToken, sessionHmac } = this.registry.open(cellId, tools);
     return {
       sessionToken,
       sessionUrl: `/internal/mcp/${sessionToken}`,
+      sessionHmac,
     };
+  }
+
+  /** Constant-time verification of the per-session HMAC (controller authz). */
+  verifyHmac(sessionToken: string, presented: string | undefined): boolean {
+    return this.registry.verifyHmac(sessionToken, presented);
   }
 
   serverFor(sessionToken: string): Server {

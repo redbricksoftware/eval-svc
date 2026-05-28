@@ -56,7 +56,10 @@ export class CellLoop {
   ): Promise<EvalRunCellDTO> {
     const cellId = uuidv7();
     const startedAt = Date.now();
-    const { sessionToken, sessionUrl } = this.mcp.open(cellId, snap.tools);
+    const { sessionToken, sessionUrl, sessionHmac } = this.mcp.open(
+      cellId,
+      snap.tools,
+    );
     const client = opts.clientFactory
       ? opts.clientFactory()
       : new McpClientWrapper();
@@ -72,7 +75,7 @@ export class CellLoop {
     const timer = setTimeout(() => abort.abort(), timeoutMs);
 
     try {
-      await client.connect(sessionUrl, mcpBaseUrl);
+      await client.connect(sessionUrl, mcpBaseUrl, sessionHmac);
 
       try {
         driverResult = await opts.driver.invoke({
