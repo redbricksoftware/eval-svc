@@ -1,14 +1,30 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { MCP_SESSION_HMAC_HEADER } from './types';
 import type { McpToolDef, ToolCall } from './types';
 
 export class McpClientWrapper {
   private client: Client | null = null;
   private transport: StreamableHTTPClientTransport | null = null;
 
-  async connect(sessionUrl: string, baseUrl: string): Promise<void> {
+  /**
+   * @param sessionHmac per-session HMAC issued by McpServerService.open();
+   *   echoed on every request via the `x-mcp-session-hmac` header so the
+   *   server can authenticate this in-process client (defense-in-depth on top
+   *   of network isolation, eval-svc-findings MEDIUM-2). Optional only so test
+   *   seams can omit it; production callers always pass it.
+   */
+  async connect(
+    sessionUrl: string,
+    baseUrl: string,
+    sessionHmac?: string,
+  ): Promise<void> {
     const url = new URL(sessionUrl, baseUrl);
-    this.transport = new StreamableHTTPClientTransport(url);
+    this.transport = new StreamableHTTPClientTransport(url, {
+      requestInit: sessionHmac
+        ? { headers: { [MCP_SESSION_HMAC_HEADER]: sessionHmac } }
+        : undefined,
+    });
     this.client = new Client(
       { name: 'eval-svc-cell', version: '0.1.0' },
       { capabilities: {} },

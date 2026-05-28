@@ -21,9 +21,11 @@ function makeLoop() {
     getCapture: jest.fn().mockReturnValue(null),
   };
   const mcp = {
-    open: jest
-      .fn()
-      .mockReturnValue({ sessionToken: 'st', sessionUrl: '/mcp/st' }),
+    open: jest.fn().mockReturnValue({
+      sessionToken: 'st',
+      sessionUrl: '/mcp/st',
+      sessionHmac: 'test-hmac',
+    }),
     close: jest.fn(),
   };
   const loop = new CellLoop(registry as never, mcp as never);
