@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { CostCalcInput, CostCalculator } from './cost-calculator.interface';
-import { rateFor } from './cost-rates';
+import { CostCalcInput, CostCalculator } from './cost-calculator.interface.js';
+import { rateFor } from './cost-rates.js';
 
 const CHARS_PER_TOKEN_HEURISTIC = 4;
 const DEFAULT_EXPECTED_OUTPUT_TOKENS = 256;

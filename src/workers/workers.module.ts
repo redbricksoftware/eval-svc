@@ -1,20 +1,20 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
-import { RunEntity } from '../runs/entities/run.entity';
-import { EvaluatorModule } from '../evaluator/evaluator.module';
-import { CostCalculatorModule } from '../costCalculator/cost-calculator.module';
-import { JudgeModule, DRIVER_REGISTRY_TOKEN } from '../judge/judge.module';
-import { RunsModule } from '../runs/runs.module';
-import { DriverRegistry } from '../llmMcpClient/drivers';
-import { EvalQueueModule } from './eval-queue.module';
+import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
+import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvaluatorModule } from '../evaluator/evaluator.module.js';
+import { CostCalculatorModule } from '../costCalculator/cost-calculator.module.js';
+import { JudgeModule, DRIVER_REGISTRY_TOKEN } from '../judge/judge.module.js';
+import { RunsModule } from '../runs/runs.module.js';
+import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { EvalQueueModule } from './eval-queue.module.js';
 import {
   EvalCellAnthropicWorker,
   EvalCellOpenAIWorker,
   EvalCellGeminiWorker,
   EvalCellOllamaWorker,
-} from './eval-cell.worker';
-import { EvalRunFinalizeWorker } from './eval-run-finalize.worker';
+} from './eval-cell.worker.js';
+import { EvalRunFinalizeWorker } from './eval-run-finalize.worker.js';
 
 @Module({
   imports: [

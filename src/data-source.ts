@@ -1,9 +1,9 @@
 import { DataSource } from 'typeorm';
 import { config } from 'dotenv';
-import { TestCaseEntity } from './test-cases/entities/test-case.entity';
-import { RunEntity } from './runs/entities/run.entity';
-import { RunCellEntity } from './run-cells/entities/run-cell.entity';
-import { EvalSettingsEntity } from './settings/entities/eval-settings.entity';
+import { TestCaseEntity } from './test-cases/entities/test-case.entity.js';
+import { RunEntity } from './runs/entities/run.entity.js';
+import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
+import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
 
 config();
 

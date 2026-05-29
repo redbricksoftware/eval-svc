@@ -1,5 +1,5 @@
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
-import { evaluatePresence, PresenceOutcome } from './presence';
+import { evaluatePresence, PresenceOutcome } from './presence.js';
 
 describe('evaluatePresence', () => {
   it('REQUIRED + present (non-null) → CONTINUE', () => {

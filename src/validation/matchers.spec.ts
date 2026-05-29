@@ -1,4 +1,4 @@
-import { applyMatcher, MatcherInput, MatcherOutcome } from './matchers';
+import { applyMatcher, MatcherInput, MatcherOutcome } from './matchers.js';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 
 const base: Omit<MatcherInput, 'matcher'> = {

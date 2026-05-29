@@ -1,9 +1,9 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { LLMDriver } from '../types';
-import { AnthropicDriver } from './anthropic.driver';
-import { GeminiDriver } from './gemini.driver';
-import { OllamaDriver } from './ollama.driver';
-import { OpenAIDriver } from './openai.driver';
+import type { LLMDriver } from '../types.js';
+import { AnthropicDriver } from './anthropic.driver.js';
+import { GeminiDriver } from './gemini.driver.js';
+import { OllamaDriver } from './ollama.driver.js';
+import { OpenAIDriver } from './openai.driver.js';
 
 export class DriverRegistry {
   private map = new Map<EvalProviderENUM, LLMDriver>();
@@ -32,8 +32,8 @@ export function defaultDriverRegistry(): DriverRegistry {
   return r;
 }
 
-export { MockLLMDriver } from './mock.driver';
-export { AnthropicDriver } from './anthropic.driver';
-export { OpenAIDriver } from './openai.driver';
-export { GeminiDriver } from './gemini.driver';
-export { OllamaDriver } from './ollama.driver';
+export { MockLLMDriver } from './mock.driver.js';
+export { AnthropicDriver } from './anthropic.driver.js';
+export { OpenAIDriver } from './openai.driver.js';
+export { GeminiDriver } from './gemini.driver.js';
+export { OllamaDriver } from './ollama.driver.js';

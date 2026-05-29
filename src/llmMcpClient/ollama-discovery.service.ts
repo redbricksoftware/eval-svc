@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { assertOllamaUrlSafe } from './ollama-ssrf.guard';
+import { assertOllamaUrlSafe } from './ollama-ssrf.guard.js';
 
 export interface OllamaModel {
   modelId: string;

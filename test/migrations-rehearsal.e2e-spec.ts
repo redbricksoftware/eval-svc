@@ -1,5 +1,5 @@
 import { DataSource } from 'typeorm';
-import { evalDataSource } from '../src/data-source';
+import { evalDataSource } from '../src/data-source.js';
 
 /**
  * Fresh-DB migration rehearsal. Builds the schema the way prod does — via

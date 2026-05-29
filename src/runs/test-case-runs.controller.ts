@@ -16,7 +16,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { RunDTO } from '@kineticflux/shared-dto/eval/run.dto';
-import { RunsService } from './runs.service';
+import { RunsService } from './runs.service.js';
 
 @ApiTags('test-cases')
 @ApiHeader({

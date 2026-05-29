@@ -1,12 +1,12 @@
-import { initTracing } from './tracing';
+import { initTracing } from './tracing.js';
 initTracing('kf-eval-svc');
 
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { AppModule } from './app.module';
-import { InternalGuard } from './guards/internal.guard';
-import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto';
+import { AppModule } from './app.module.js';
+import { InternalGuard } from './guards/internal.guard.js';
+import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
 
 async function bootstrap() {
   // Fail fast if the at-rest encryption key is missing/malformed, before we

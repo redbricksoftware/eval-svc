@@ -1,9 +1,9 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { CellLoop, maxToolArgsBytes } from './cellLoop';
-import type { CellInputSnapshot } from './cellLoop';
-import { MockLLMDriver } from './drivers/mock.driver';
-import { McpClientWrapper } from './mcpClient';
+import { CellLoop, maxToolArgsBytes } from './cellLoop.js';
+import type { CellInputSnapshot } from './cellLoop.js';
+import { MockLLMDriver } from './drivers/mock.driver.js';
+import { McpClientWrapper } from './mcpClient.js';
 
 function makeSnap(): CellInputSnapshot {
   return {

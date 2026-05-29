@@ -5,8 +5,8 @@ import {
   CatalogProviderDTO,
   CatalogModelDTO,
 } from '@kineticflux/shared-dto/eval/catalog.dto';
-import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard';
-import { EvalSettingsService } from '../settings/eval-settings.service';
+import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];

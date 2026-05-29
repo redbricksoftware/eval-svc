@@ -18,11 +18,11 @@ import {
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
 } from '@kineticflux/shared-dto/eval/test-case.dto';
-import { TestCaseEntity } from './entities/test-case.entity';
+import { TestCaseEntity } from './entities/test-case.entity.js';
 import {
   validateTestCaseInvariants,
   InvariantError,
-} from './test-cases-invariants';
+} from './test-cases-invariants.js';
 
 export interface FindAllOpts {
   tags?: string[];

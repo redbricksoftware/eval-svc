@@ -1,5 +1,5 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { LocalCostCalculator } from './local-cost-calculator';
+import { LocalCostCalculator } from './local-cost-calculator.js';
 
 describe('LocalCostCalculator', () => {
   const calc = new LocalCostCalculator();

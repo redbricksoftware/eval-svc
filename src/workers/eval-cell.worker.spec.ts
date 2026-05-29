@@ -2,14 +2,14 @@ import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-ce
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EvalCellWorkerBase } from './eval-cell.worker';
-import { EvaluatorService } from '../evaluator/evaluator.service';
-import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
-import { DriverRegistry } from '../llmMcpClient/drivers';
-import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver';
-import { DriverError } from '../llmMcpClient/errors';
-import { SseEventBus } from '../sse/sse-event-bus';
-import { EvalCellQueueService } from './eval-cell-queue.service';
+import { EvalCellWorkerBase } from './eval-cell.worker.js';
+import { EvaluatorService } from '../evaluator/evaluator.service.js';
+import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js';
+import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';
+import { DriverError } from '../llmMcpClient/errors.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
+import { EvalCellQueueService } from './eval-cell-queue.service.js';
 
 function makeCell(overrides = {}) {
   return {

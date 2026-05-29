@@ -1,6 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError } from '../errors';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import { DriverError } from '../errors.js';
 
 export interface MockResponseSpec {
   toolCalls: Array<{ name: string; args: Record<string, unknown> }>;

@@ -1,4 +1,4 @@
-import type { McpToolDef, ToolCall } from './types';
+import type { McpToolDef, ToolCall } from './types.js';
 
 /* ----- Anthropic ----- */
 

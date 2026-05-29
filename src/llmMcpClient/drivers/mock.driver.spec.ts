@@ -1,6 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { MockLLMDriver } from './mock.driver';
-import { DriverError } from '../errors';
+import { MockLLMDriver } from './mock.driver.js';
+import { DriverError } from '../errors.js';
 
 describe('MockLLMDriver', () => {
   it('returns the queued tool call response', async () => {

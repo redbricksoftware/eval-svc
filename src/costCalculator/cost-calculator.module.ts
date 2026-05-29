@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { LocalCostCalculator } from './local-cost-calculator';
-import { DryRunCostGuard } from './dry-run-cost-guard';
+import { LocalCostCalculator } from './local-cost-calculator.js';
+import { DryRunCostGuard } from './dry-run-cost-guard.js';
 
 export const COST_CALCULATOR_TOKEN = Symbol('COST_CALCULATOR');
 

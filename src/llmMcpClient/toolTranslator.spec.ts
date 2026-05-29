@@ -7,8 +7,8 @@ import {
   extractGeminiToolCalls,
   toOpenAICompatibleTools,
   extractOpenAICompatibleToolCalls,
-} from './toolTranslator';
-import type { McpToolDef } from './types';
+} from './toolTranslator.js';
+import type { McpToolDef } from './types.js';
 
 const tools: McpToolDef[] = [
   {

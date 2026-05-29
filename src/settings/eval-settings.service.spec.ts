@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EvalSettingsService } from './eval-settings.service';
-import { encryptKey } from './crypto/eval-key-crypto';
+import { EvalSettingsService } from './eval-settings.service.js';
+import { encryptKey } from './crypto/eval-key-crypto.js';
 
 function makeRow(overrides: Record<string, unknown> = {}) {
   return {

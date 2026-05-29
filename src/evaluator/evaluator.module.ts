@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { JudgeModule } from '../judge/judge.module';
-import { EvaluatorService } from './evaluator.service';
+import { JudgeModule } from '../judge/judge.module.js';
+import { EvaluatorService } from './evaluator.service.js';
 
 @Module({
   imports: [JudgeModule],

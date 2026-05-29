@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { MCP_SESSION_HMAC_HEADER } from './types';
-import type { McpToolDef, ToolCall } from './types';
+import { MCP_SESSION_HMAC_HEADER } from './types.js';
+import type { McpToolDef, ToolCall } from './types.js';
 
 export class McpClientWrapper {
   private client: Client | null = null;

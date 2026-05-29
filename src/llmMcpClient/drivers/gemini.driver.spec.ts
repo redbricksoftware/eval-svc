@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { GeminiDriver } from './gemini.driver';
+import { GeminiDriver } from './gemini.driver.js';
 
 describe('GeminiDriver', () => {
   beforeAll(() => nock.disableNetConnect());

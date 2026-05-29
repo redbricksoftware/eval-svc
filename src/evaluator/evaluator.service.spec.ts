@@ -1,7 +1,7 @@
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { EvaluatorService } from './evaluator.service';
-import { JudgeService } from '../judge/judge.service';
+import { EvaluatorService } from './evaluator.service.js';
+import { JudgeService } from '../judge/judge.service.js';
 
 const mockJudge = {
   judge: jest.fn(),

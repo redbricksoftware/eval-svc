@@ -1,5 +1,5 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { DryRunCostGuard } from './dry-run-cost-guard';
+import { DryRunCostGuard } from './dry-run-cost-guard.js';
 
 /**
  * Minimal shape of a test case needed to estimate run cost. Kept structural so

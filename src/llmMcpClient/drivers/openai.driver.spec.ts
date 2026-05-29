@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { OpenAIDriver } from './openai.driver';
+import { OpenAIDriver } from './openai.driver.js';
 
 describe('OpenAIDriver', () => {
   beforeAll(() => nock.disableNetConnect());

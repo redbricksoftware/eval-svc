@@ -4,7 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import {
   McpServerService,
   MCP_SESSION_HMAC_HEADER,
-} from './mcp-server.service';
+} from './mcp-server.service.js';
 
 /**
  * INTERNAL ONLY — per spec §7.1, the future svc proxy MUST NOT forward

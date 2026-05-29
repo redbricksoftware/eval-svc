@@ -5,8 +5,8 @@
  */
 import { FindOptionsWhere, ILike, Repository } from 'typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
-import { TestCasesService } from './test-cases.service';
-import { TestCaseEntity } from './entities/test-case.entity';
+import { TestCasesService } from './test-cases.service.js';
+import { TestCaseEntity } from './entities/test-case.entity.js';
 
 interface FindCallArg {
   where: FindOptionsWhere<TestCaseEntity> | FindOptionsWhere<TestCaseEntity>[];

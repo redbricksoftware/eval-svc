@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { OllamaDriver } from './ollama.driver';
+import { OllamaDriver } from './ollama.driver.js';
 
 describe('OllamaDriver', () => {
   beforeAll(() => nock.disableNetConnect());

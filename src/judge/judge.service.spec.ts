@@ -1,8 +1,8 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { JudgeService } from './judge.service';
-import { DriverRegistry } from '../llmMcpClient/drivers';
-import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver';
-import { DriverError } from '../llmMcpClient/errors';
+import { JudgeService } from './judge.service.js';
+import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';
+import { DriverError } from '../llmMcpClient/errors.js';
 
 describe('JudgeService', () => {
   function build(driver: MockLLMDriver) {

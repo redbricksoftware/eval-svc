@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError, driverErrorCodeForStatus } from '../errors';
-import { extractAnthropicToolCalls, toAnthropicTools } from '../toolTranslator';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import { DriverError, driverErrorCodeForStatus } from '../errors.js';
+import { extractAnthropicToolCalls, toAnthropicTools } from '../toolTranslator.js';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;

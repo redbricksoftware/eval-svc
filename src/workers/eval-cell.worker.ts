@@ -6,14 +6,14 @@ import { In, Repository } from 'typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
-import { RunEntity } from '../runs/entities/run.entity';
-import { EvaluatorService } from '../evaluator/evaluator.service';
-import { LocalCostCalculator } from '../costCalculator/local-cost-calculator';
-import { DriverRegistry } from '../llmMcpClient/drivers';
-import { DriverError } from '../llmMcpClient/errors';
-import { SseEventBus } from '../sse/sse-event-bus';
-import { EvalSettingsService } from '../settings/eval-settings.service';
+import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
+import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvaluatorService } from '../evaluator/evaluator.service.js';
+import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js';
+import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { DriverError } from '../llmMcpClient/errors.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
@@ -22,7 +22,7 @@ import {
   EVAL_CELL_QUEUE_OPENAI,
   EVAL_CELL_QUEUE_GEMINI,
   EVAL_CELL_QUEUE_OLLAMA,
-} from './eval-cell-queue.service';
+} from './eval-cell-queue.service.js';
 
 // Retriable error codes per spec §13.1.
 // PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.

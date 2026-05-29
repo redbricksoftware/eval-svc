@@ -1,11 +1,10 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { AppModule } from '../src/app.module';
-import { evalDataSource } from '../src/data-source';
+import { AppModule } from '../src/app.module.js';
+import { evalDataSource } from '../src/data-source.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
@@ -100,7 +99,7 @@ async function insertRunCell(
 // ---------------------------------------------------------------------------
 
 describe('POST /runs/:id/cells (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication;
   let ds: DataSource;
 
   beforeAll(async () => {
