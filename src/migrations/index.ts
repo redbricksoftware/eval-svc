@@ -1,0 +1,16 @@
+// Explicit, ordered migration list. Under ESM (`type: module`) the previous
+// `__dirname + '/migrations/*.{ts,js}'` glob in data-source.ts breaks (`__dirname`
+// is undefined and directory globbing is unreliable across the ts/js build split).
+// Listing the classes explicitly — ascending by timestamp — mirrors the runner's
+// explicit-entity-array pattern and removes the last filesystem-introspection point.
+import { EvalTablesV21779460088014 } from './1779460088014-eval-tables-v2.js';
+import { EvalSettings1779484800000 } from './1779484800000-eval-settings.js';
+import { RunCellsUnique1779500000000 } from './1779500000000-run-cells-unique.js';
+import { EncryptApiKeys1779600000000 } from './1779600000000-encrypt-api-keys.js';
+
+export const MIGRATIONS = [
+  EvalTablesV21779460088014,
+  EvalSettings1779484800000,
+  RunCellsUnique1779500000000,
+  EncryptApiKeys1779600000000,
+];
