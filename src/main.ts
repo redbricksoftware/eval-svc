@@ -1,3 +1,8 @@
+// reflect-metadata MUST be the first import under ESM: the module graph is
+// evaluated in dependency order, so any decorated class imported before this
+// would lose its design:* metadata. (initTracing pulls OpenTelemetry, which
+// touches decorated providers.)
+import 'reflect-metadata';
 import { initTracing } from './tracing.js';
 initTracing('kf-eval-svc');
 

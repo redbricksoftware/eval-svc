@@ -12,7 +12,7 @@
     "start": "nest start",
     "start:dev": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} OTEL_ENABLED=true nest start --watch",
     "start:debug": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} nest start --debug --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "node dist/main.js",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "audit:gate": "node scripts/audit-gate.mjs",
     "test": "NODE_ENV=test DB_NAME=kineticflux_eval_test DB_READ_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest",
