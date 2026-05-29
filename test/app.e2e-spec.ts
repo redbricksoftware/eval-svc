@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
+import { evalDataSource } from './../src/data-source.js';
 
 describe('AppModule (e2e)', () => {
   let app: INestApplication;
@@ -10,6 +11,21 @@ describe('AppModule (e2e)', () => {
     process.env.NODE_ENV = 'test';
     process.env.DB_NAME = 'kineticflux_eval_test';
     process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'mysecretpassword';
+
+    // Build the schema before AppModule boots — StartupSettingsSeeder queries
+    // eval_settings on bootstrap. This spec runs first (alphabetical) so it must
+    // set up its own schema rather than rely on a sibling spec having run.
+    const dbName = (evalDataSource.options as { database?: string }).database;
+    if (dbName !== 'kineticflux_eval_test') {
+      throw new Error(
+        `Refusing to run app e2e against database "${dbName}". Expected ` +
+          `"kineticflux_eval_test" (set NODE_ENV=test before jest imports data-source.ts).`,
+      );
+    }
+    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
+    await evalDataSource.dropDatabase();
+    await evalDataSource.runMigrations();
+    await evalDataSource.destroy();
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
