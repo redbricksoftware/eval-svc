@@ -1,13 +1,19 @@
 {
+  "preset": "ts-jest/presets/default-esm",
   "moduleFileExtensions": ["js", "json", "ts"],
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "maxWorkers": 1,
-  "setupFiles": ["<rootDir>/e2e-setup.ts"],
-  "transform": { "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": "<rootDir>/../tsconfig.json" }] },
-  "transformIgnorePatterns": ["/node_modules/(?!(uuid|@modelcontextprotocol/sdk|jsonpath-plus))"],
+  "extensionsToTreatAsEsm": [".ts"],
+  "setupFiles": ["reflect-metadata", "<rootDir>/e2e-setup.ts"],
+  "setupFilesAfterEnv": ["<rootDir>/../test-support/jest-esm-globals.ts"],
+  "transform": {
+    "^.+\\.tsx?$": ["ts-jest", { "useESM": true, "tsconfig": "<rootDir>/../tsconfig.test.json" }]
+  },
+  "transformIgnorePatterns": ["/node_modules/(?!(uuid|@modelcontextprotocol/sdk|jsonpath-plus)/)"],
   "moduleNameMapper": {
+    "^(\\.{1,2}/.*)\\.js$": "$1",
     "^class-transformer$": "<rootDir>/../node_modules/class-transformer",
     "^class-validator$": "<rootDir>/../node_modules/class-validator",
     "^reflect-metadata$": "<rootDir>/../node_modules/reflect-metadata"
