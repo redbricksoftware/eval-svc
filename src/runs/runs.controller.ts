@@ -12,9 +12,9 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable, finalize, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/eval/create-cell-on-run.dto';
-import { RunsService } from './runs.service';
-import { RunCellsService } from '../run-cells/run-cells.service';
-import { SseEventBus } from '../sse/sse-event-bus';
+import { RunsService } from './runs.service.js';
+import { RunCellsService } from '../run-cells/run-cells.service.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
 
 @ApiTags('runs')
 @Controller('runs')

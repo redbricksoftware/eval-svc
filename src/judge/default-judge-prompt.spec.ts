@@ -1,7 +1,7 @@
 import {
   DEFAULT_JUDGE_PROMPT,
   renderJudgePrompt,
-} from './default-judge-prompt';
+} from './default-judge-prompt.js';
 
 describe('renderJudgePrompt', () => {
   const vars = {

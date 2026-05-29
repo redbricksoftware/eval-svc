@@ -1,4 +1,4 @@
-import { jsonShapeDiff } from './json-shape-diff';
+import { jsonShapeDiff } from './json-shape-diff.js';
 
 describe('jsonShapeDiff', () => {
   it('identical objects — no diff', () => {

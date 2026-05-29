@@ -7,8 +7,8 @@ import {
   EvalSettingsResolved,
   EVAL_SETTINGS_SINGLETON_ID,
 } from '@kineticflux/shared-dto/eval/eval-settings.dto';
-import { EvalSettingsEntity } from './entities/eval-settings.entity';
-import { encryptKey, decryptKey } from './crypto/eval-key-crypto';
+import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
+import { encryptKey, decryptKey } from './crypto/eval-key-crypto.js';
 
 /** True when the stored value is in the `iv:tag:ct` ciphertext envelope. */
 function looksEncrypted(value: string): boolean {

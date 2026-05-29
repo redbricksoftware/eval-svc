@@ -8,7 +8,7 @@ import {
   EVAL_CELL_QUEUE_OPENAI,
   EVAL_CELL_QUEUE_GEMINI,
   EVAL_CELL_QUEUE_OLLAMA,
-} from './eval-cell-queue.service';
+} from './eval-cell-queue.service.js';
 
 const CELL_JOB_DEFAULTS = {
   attempts: 3,

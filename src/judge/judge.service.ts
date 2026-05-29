@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
-import { DriverRegistry } from '../llmMcpClient/drivers';
-import { DriverError } from '../llmMcpClient/errors';
-import { EvalSettingsService } from '../settings/eval-settings.service';
+import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { DriverError } from '../llmMcpClient/errors.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import {
   DEFAULT_JUDGE_PROMPT,
   VERDICT_TOOL,
   renderJudgePrompt,
-} from './default-judge-prompt';
+} from './default-judge-prompt.js';
 
 export interface JudgeRequest {
   expected: unknown;

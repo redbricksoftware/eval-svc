@@ -1,4 +1,4 @@
-import { jsonDeepEqual } from './json-deep-equal';
+import { jsonDeepEqual } from './json-deep-equal.js';
 
 export interface ShapeDiffResult {
   missingKeys: string[];

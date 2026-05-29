@@ -9,8 +9,8 @@ import {
   EvalValidationRuleDTO,
 } from '@kineticflux/shared-dto/eval/eval-validation-rule.dto';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
-import { evaluatePresence, PresenceOutcome } from './presence';
-import { applyMatcher, MatcherOutcome } from './matchers';
+import { evaluatePresence, PresenceOutcome } from './presence.js';
+import { applyMatcher, MatcherOutcome } from './matchers.js';
 
 export interface JudgeRequest {
   expected: unknown;

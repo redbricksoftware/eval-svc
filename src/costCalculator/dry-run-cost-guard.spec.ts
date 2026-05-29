@@ -1,6 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { DryRunCostGuard, DryRunCostGuardError } from './dry-run-cost-guard';
-import { LocalCostCalculator } from './local-cost-calculator';
+import { DryRunCostGuard, DryRunCostGuardError } from './dry-run-cost-guard.js';
+import { LocalCostCalculator } from './local-cost-calculator.js';
 
 describe('DryRunCostGuard', () => {
   const calc = new LocalCostCalculator();

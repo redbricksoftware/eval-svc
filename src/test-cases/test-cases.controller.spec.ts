@@ -1,8 +1,8 @@
 import { Test } from '@nestjs/testing';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { TestCasesController } from './test-cases.controller';
-import { TestCasesService } from './test-cases.service';
+import { TestCasesController } from './test-cases.controller.js';
+import { TestCasesService } from './test-cases.service.js';
 
 describe('TestCasesController', () => {
   let controller: TestCasesController;

@@ -6,8 +6,8 @@ import {
 import { QueryFailedError } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { RunCellsService } from './run-cells.service';
-import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard';
+import { RunCellsService } from './run-cells.service.js';
+import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard.js';
 
 function makeCell(overrides: Record<string, unknown> = {}) {
   return {

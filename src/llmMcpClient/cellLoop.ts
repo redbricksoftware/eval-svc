@@ -1,11 +1,11 @@
 import { v7 as uuidv7 } from 'uuid';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import type { EvalRunCellDTO } from '@kineticflux/shared-dto/eval/eval-run-cell.dto';
-import { DriverError } from './errors';
-import type { LLMDriver, McpToolDef } from './types';
-import { McpServerService } from './mcpServer/mcp-server.service';
-import { McpSessionRegistry } from './mcpServer/mcp-session.registry';
-import { McpClientWrapper } from './mcpClient';
+import { DriverError } from './errors.js';
+import type { LLMDriver, McpToolDef } from './types.js';
+import { McpServerService } from './mcpServer/mcp-server.service.js';
+import { McpSessionRegistry } from './mcpServer/mcp-session.registry.js';
+import { McpClientWrapper } from './mcpClient.js';
 
 export interface CellInputSnapshot {
   testCaseId: string | null;

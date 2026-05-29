@@ -1,4 +1,4 @@
-import { McpSessionRegistry } from './mcp-session.registry';
+import { McpSessionRegistry } from './mcp-session.registry.js';
 
 describe('McpSessionRegistry', () => {
   it('opens a session and returns a session token', () => {

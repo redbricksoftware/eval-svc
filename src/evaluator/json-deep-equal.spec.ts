@@ -1,4 +1,4 @@
-import { jsonDeepEqual } from './json-deep-equal';
+import { jsonDeepEqual } from './json-deep-equal.js';
 
 describe('jsonDeepEqual', () => {
   it('equal primitives', () => {

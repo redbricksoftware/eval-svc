@@ -8,8 +8,8 @@
  * Run: `npm run seed:dev` from eval-svc/.
  */
 import 'reflect-metadata';
-import { evalDataSource } from '../src/data-source';
-import { TestCaseEntity } from '../src/test-cases/entities/test-case.entity';
+import { evalDataSource } from '../src/data-source.js';
+import { TestCaseEntity } from '../src/test-cases/entities/test-case.entity.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 

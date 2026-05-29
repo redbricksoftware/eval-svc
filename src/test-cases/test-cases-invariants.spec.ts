@@ -1,7 +1,7 @@
 import {
   validateTestCaseInvariants,
   InvariantError,
-} from './test-cases-invariants';
+} from './test-cases-invariants.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 
 const base = {

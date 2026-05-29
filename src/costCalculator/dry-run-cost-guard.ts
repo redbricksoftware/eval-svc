@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { CostCalculator } from './cost-calculator.interface';
+import type { CostCalculator } from './cost-calculator.interface.js';
 
 /**
  * Extends BadRequestException so Nest maps it to HTTP 400 automatically — a run

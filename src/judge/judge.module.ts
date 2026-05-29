@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { DriverRegistry, defaultDriverRegistry } from '../llmMcpClient/drivers';
-import { JudgeService } from './judge.service';
-import { EvalSettingsService } from '../settings/eval-settings.service';
+import { DriverRegistry, defaultDriverRegistry } from '../llmMcpClient/drivers/index.js';
+import { JudgeService } from './judge.service.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 
 export const DRIVER_REGISTRY_TOKEN = Symbol('DRIVER_REGISTRY');
 

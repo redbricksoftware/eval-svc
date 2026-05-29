@@ -1,8 +1,8 @@
 import OpenAI from 'openai';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError, driverErrorCodeForStatus } from '../errors';
-import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import { DriverError, driverErrorCodeForStatus } from '../errors.js';
+import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;

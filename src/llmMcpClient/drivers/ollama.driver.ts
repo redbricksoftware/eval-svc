@@ -1,11 +1,11 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError } from '../errors';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import { DriverError } from '../errors.js';
 import {
   extractOpenAICompatibleToolCalls,
   toOpenAICompatibleTools,
-} from '../toolTranslator';
-import { assertOllamaUrlSafe } from '../ollama-ssrf.guard';
+} from '../toolTranslator.js';
+import { assertOllamaUrlSafe } from '../ollama-ssrf.guard.js';
 
 export class OllamaDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OLLAMA;

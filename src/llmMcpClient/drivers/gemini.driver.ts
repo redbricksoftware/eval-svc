@@ -1,8 +1,8 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types';
-import { DriverError, driverErrorCodeForStatus } from '../errors';
-import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator';
+import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import { DriverError, driverErrorCodeForStatus } from '../errors.js';
+import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
 
 export class GeminiDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.GEMINI;

@@ -1,4 +1,4 @@
-import { SseEventBus } from './sse-event-bus';
+import { SseEventBus } from './sse-event-bus.js';
 
 describe('SseEventBus', () => {
   let bus: SseEventBus;

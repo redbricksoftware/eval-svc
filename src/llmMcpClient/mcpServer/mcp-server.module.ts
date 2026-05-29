@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { McpServerController } from './mcp-server.controller';
-import { McpServerService } from './mcp-server.service';
-import { McpSessionRegistry } from './mcp-session.registry';
+import { McpServerController } from './mcp-server.controller.js';
+import { McpServerService } from './mcp-server.service.js';
+import { McpSessionRegistry } from './mcp-session.registry.js';
 
 @Module({
   controllers: [McpServerController],

@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { OllamaDiscoveryService } from './ollama-discovery.service';
+import { OllamaDiscoveryService } from './ollama-discovery.service.js';
 
 describe('OllamaDiscoveryService', () => {
   beforeAll(() => nock.disableNetConnect());

@@ -6,12 +6,12 @@ import { RunDTO } from '@kineticflux/shared-dto/eval/run.dto';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { RunEntity } from './entities/run.entity';
-import { RunCellEntity } from '../run-cells/entities/run-cell.entity';
-import { TestCasesService } from '../test-cases/test-cases.service';
-import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
-import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard';
-import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost';
+import { RunEntity } from './entities/run.entity.js';
+import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
+import { TestCasesService } from '../test-cases/test-cases.service.js';
+import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
+import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
+import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
 
 export interface PageResult<T> {
   items: T[];

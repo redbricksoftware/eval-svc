@@ -2,7 +2,7 @@ import {
   encryptKey,
   decryptKey,
   assertEvalEncryptionKey,
-} from './eval-key-crypto';
+} from './eval-key-crypto.js';
 
 describe('eval-key-crypto', () => {
   const original = process.env.EVAL_ENCRYPTION_KEY;

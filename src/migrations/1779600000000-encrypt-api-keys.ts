@@ -1,5 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { encryptKey, decryptKey } from '../settings/crypto/eval-key-crypto';
+import { encryptKey, decryptKey } from '../settings/crypto/eval-key-crypto.js';
 
 /** True when the stored value is already in the `iv:tag:ct` envelope. */
 function looksEncrypted(value: string): boolean {

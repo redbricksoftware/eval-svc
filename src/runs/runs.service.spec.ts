@@ -3,13 +3,13 @@ import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { RunsService } from './runs.service';
-import { TestCasesService } from '../test-cases/test-cases.service';
-import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
+import { RunsService } from './runs.service.js';
+import { TestCasesService } from '../test-cases/test-cases.service.js';
+import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import {
   DryRunCostGuard,
   DryRunCostGuardError,
-} from '../costCalculator/dry-run-cost-guard';
+} from '../costCalculator/dry-run-cost-guard.js';
 
 function makeRunEntity(overrides: Record<string, unknown> = {}) {
   return {

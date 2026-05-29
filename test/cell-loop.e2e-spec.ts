@@ -1,12 +1,12 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as http from 'node:http';
-import { AppModule } from '../src/app.module';
-import { CellLoop } from '../src/llmMcpClient/cellLoop';
-import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver';
-import { McpServerService } from '../src/llmMcpClient/mcpServer/mcp-server.service';
-import { McpSessionRegistry } from '../src/llmMcpClient/mcpServer/mcp-session.registry';
-import { DriverError } from '../src/llmMcpClient/errors';
+import { AppModule } from '../src/app.module.js';
+import { CellLoop } from '../src/llmMcpClient/cellLoop.js';
+import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver.js';
+import { McpServerService } from '../src/llmMcpClient/mcpServer/mcp-server.service.js';
+import { McpSessionRegistry } from '../src/llmMcpClient/mcpServer/mcp-session.registry.js';
+import { DriverError } from '../src/llmMcpClient/errors.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 

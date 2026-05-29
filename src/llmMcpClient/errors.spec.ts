@@ -1,4 +1,4 @@
-import { driverErrorCodeForStatus } from './errors';
+import { driverErrorCodeForStatus } from './errors.js';
 
 describe('driverErrorCodeForStatus', () => {
   it('maps 429 → PROVIDER_RATE_LIMIT', () => {

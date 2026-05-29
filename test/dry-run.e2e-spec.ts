@@ -1,12 +1,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { AppModule } from '../src/app.module';
-import { evalDataSource } from '../src/data-source';
-import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service';
+import { AppModule } from '../src/app.module.js';
+import { evalDataSource } from '../src/data-source.js';
+import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
@@ -63,7 +62,7 @@ async function insertRun(
 }
 
 describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication;
   let ds: DataSource;
 
   beforeAll(async () => {

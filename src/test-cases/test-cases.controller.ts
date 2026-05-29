@@ -22,7 +22,7 @@ import {
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
 } from '@kineticflux/shared-dto/eval/test-case.dto';
-import { TestCasesService } from './test-cases.service';
+import { TestCasesService } from './test-cases.service.js';
 
 @ApiTags('test-cases')
 @ApiHeader({

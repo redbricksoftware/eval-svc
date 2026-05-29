@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
-import { HealthController } from './health.controller';
+import { HealthController } from './health.controller.js';
 
 describe('HealthController', () => {
   let controller: HealthController;

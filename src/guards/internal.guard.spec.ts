@@ -1,5 +1,5 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
-import { InternalGuard } from './internal.guard';
+import { InternalGuard } from './internal.guard.js';
 
 function ctxWithHeader(authorization?: string): ExecutionContext {
   return {

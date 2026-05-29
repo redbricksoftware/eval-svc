@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { AnthropicDriver } from './anthropic.driver';
+import { AnthropicDriver } from './anthropic.driver.js';
 
 describe('AnthropicDriver', () => {
   beforeAll(() => nock.disableNetConnect());

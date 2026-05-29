@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { CatalogService } from './catalog.service';
+import { CatalogService } from './catalog.service.js';
 
 @ApiTags('catalog')
 @Controller('catalog')

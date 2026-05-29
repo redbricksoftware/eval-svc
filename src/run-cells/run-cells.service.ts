@@ -12,14 +12,14 @@ import { v7 as uuidv7 } from 'uuid';
 import { RunCellDTO } from '@kineticflux/shared-dto/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { RunCellEntity } from './entities/run-cell.entity';
-import { RunEntity } from '../runs/entities/run.entity';
-import { EvalCellQueueService } from '../workers/eval-cell-queue.service';
-import { RunsService } from '../runs/runs.service';
+import { RunCellEntity } from './entities/run-cell.entity.js';
+import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
+import { RunsService } from '../runs/runs.service.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
-import { TestCasesService } from '../test-cases/test-cases.service';
-import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard';
-import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost';
+import { TestCasesService } from '../test-cases/test-cases.service.js';
+import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
+import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
 
 export interface ListForRunOpts {
   status?: string;

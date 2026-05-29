@@ -3,9 +3,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { UpdateTestCaseDTO } from '@kineticflux/shared-dto/eval/test-case.dto';
-import { TestCasesService } from './test-cases.service';
-import { TestCaseEntity } from './entities/test-case.entity';
-import { evalDataSource } from '../data-source';
+import { TestCasesService } from './test-cases.service.js';
+import { TestCaseEntity } from './entities/test-case.entity.js';
+import { evalDataSource } from '../data-source.js';
 
 describe('TestCasesService', () => {
   let service: TestCasesService;

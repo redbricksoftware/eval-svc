@@ -1,9 +1,8 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { AppModule } from '../src/app.module';
-import { evalDataSource } from '../src/data-source';
+import { AppModule } from '../src/app.module.js';
+import { evalDataSource } from '../src/data-source.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
@@ -25,7 +24,7 @@ interface ErrorBody {
 }
 
 describe('test-cases e2e', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';

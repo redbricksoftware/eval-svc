@@ -3,8 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EVAL_SETTINGS_SINGLETON_ID } from '@kineticflux/shared-dto/eval/eval-settings.dto';
-import { EvalSettingsEntity } from './entities/eval-settings.entity';
-import { encryptKey } from './crypto/eval-key-crypto';
+import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
+import { encryptKey } from './crypto/eval-key-crypto.js';
 
 /** Encrypt a seed key for storage; null/empty pass through unchanged. */
 function encryptForStorage(value: string | null): string | null {

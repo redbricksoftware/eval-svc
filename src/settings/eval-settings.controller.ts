@@ -4,8 +4,8 @@ import {
   EvalSettingsDTO,
   UpdateEvalSettingsDTO,
 } from '@kineticflux/shared-dto/eval/eval-settings.dto';
-import { InternalGuard } from '../guards/internal.guard';
-import { EvalSettingsService } from './eval-settings.service';
+import { InternalGuard } from '../guards/internal.guard.js';
+import { EvalSettingsService } from './eval-settings.service.js';
 
 @ApiTags('Eval Settings')
 @UseGuards(InternalGuard)

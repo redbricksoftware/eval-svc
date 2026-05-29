@@ -1,4 +1,4 @@
-import { ValidationService } from './validation.service';
+import { ValidationService } from './validation.service.js';
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 

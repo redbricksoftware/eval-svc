@@ -1,5 +1,5 @@
-import { McpServerService } from './mcp-server.service';
-import { McpSessionRegistry } from './mcp-session.registry';
+import { McpServerService } from './mcp-server.service.js';
+import { McpSessionRegistry } from './mcp-session.registry.js';
 
 describe('McpServerService', () => {
   it('open() returns a session URL pointing at /internal/mcp/:sessionToken', () => {

@@ -1,4 +1,4 @@
-import { StartupReconciler } from './startup-reconciler.service';
+import { StartupReconciler } from './startup-reconciler.service.js';
 import type { DataSource } from 'typeorm';
 
 describe('StartupReconciler', () => {

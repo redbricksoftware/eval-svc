@@ -1,10 +1,10 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { RunCellEntity } from './entities/run-cell.entity';
-import { RunCellsService } from './run-cells.service';
-import { RunsModule } from '../runs/runs.module';
-import { TestCasesModule } from '../test-cases/test-cases.module';
-import { CostCalculatorModule } from '../costCalculator/cost-calculator.module';
+import { RunCellEntity } from './entities/run-cell.entity.js';
+import { RunCellsService } from './run-cells.service.js';
+import { RunsModule } from '../runs/runs.module.js';
+import { TestCasesModule } from '../test-cases/test-cases.module.js';
+import { CostCalculatorModule } from '../costCalculator/cost-calculator.module.js';
 
 // EvalCellQueueService is intentionally NOT listed as a provider here.
 // It is provided by the @Global EvalQueueModule (src/workers/eval-queue.module.ts)

@@ -1,7 +1,7 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalSettingsResolved } from '@kineticflux/shared-dto/eval/eval-settings.dto';
-import { CatalogService } from './catalog.service';
-import { EvalSettingsService } from '../settings/eval-settings.service';
+import { CatalogService } from './catalog.service.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 
 /**
  * Stub EvalSettingsService.getResolved(). The catalog now reads provider

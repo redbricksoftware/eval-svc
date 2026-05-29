@@ -1,6 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { defaultDriverRegistry, DriverRegistry } from './index';
-import { MockLLMDriver } from './mock.driver';
+import { defaultDriverRegistry, DriverRegistry } from './index.js';
+import { MockLLMDriver } from './mock.driver.js';
 
 describe('DriverRegistry', () => {
   it('returns the right driver per provider', () => {

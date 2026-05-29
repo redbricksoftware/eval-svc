@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
-import { RunsService } from '../runs/runs.service';
-import { SseEventBus } from '../sse/sse-event-bus';
+import { RunsService } from '../runs/runs.service.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
 import {
   EVAL_RUN_FINALIZE_QUEUE,
   RunFinalizePayload,
-} from './eval-cell-queue.service';
+} from './eval-cell-queue.service.js';
 
 // Finalize worker is intentionally single-threaded (spec §10/§15): one
 // finalize job must run at a time to avoid double-COMPLETED races.

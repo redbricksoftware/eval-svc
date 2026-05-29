@@ -4,10 +4,10 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import type { McpToolDef } from '../types';
-import { McpSessionRegistry } from './mcp-session.registry';
+import type { McpToolDef } from '../types.js';
+import { McpSessionRegistry } from './mcp-session.registry.js';
 
-export { MCP_SESSION_HMAC_HEADER } from '../types';
+export { MCP_SESSION_HMAC_HEADER } from '../types.js';
 
 export interface OpenServerResult {
   sessionToken: string;

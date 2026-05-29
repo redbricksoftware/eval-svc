@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { JudgeService, JudgeVerdict } from '../judge/judge.service';
-import { jsonDeepEqual } from './json-deep-equal';
-import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff';
+import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
+import { jsonDeepEqual } from './json-deep-equal.js';
+import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
 
 export interface EvaluatorInput {
   evalType: EvalTypeENUM;

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
-import type { McpToolDef } from '../types';
+import type { McpToolDef } from '../types.js';
 
 interface Capture {
   name: string;
