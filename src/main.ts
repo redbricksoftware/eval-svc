@@ -6,12 +6,58 @@ import 'reflect-metadata';
 import { initTracing } from './tracing.js';
 initTracing('kf-eval-svc');
 
-import { ValidationPipe } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
 import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
+
+/**
+ * Apply security response headers via helmet. eval-svc is JSON-only behind the
+ * svc proxy, so the global policy keeps a strict CSP; Swagger UI at /docs (dev
+ * only) needs inline scripts, so a relaxed CSP is scoped to that path first.
+ * Mirrors svc/src/main.ts. Exported so e2e tests can exercise the same wiring
+ * the bootstrap uses (the test harness builds the app without running main()).
+ */
+export function applySecurityMiddleware(app: INestApplication): void {
+  app.use(
+    '/docs',
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          frameAncestors: ["'none'"],
+          objectSrc: ["'none'"],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          frameAncestors: ["'none'"],
+          objectSrc: ["'none'"],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+}
 
 async function bootstrap() {
   // Fail fast if the at-rest encryption key is missing/malformed, before we
@@ -19,6 +65,7 @@ async function bootstrap() {
   assertEvalEncryptionKey();
 
   const app = await NestFactory.create(AppModule);
+  applySecurityMiddleware(app);
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
