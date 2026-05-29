@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
+import { applySecurityMiddleware } from './../src/main.js';
 import { evalDataSource } from './../src/data-source.js';
 
 describe('AppModule (e2e)', () => {
@@ -32,6 +33,7 @@ describe('AppModule (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    applySecurityMiddleware(app);
     await app.init();
   });
 
@@ -47,6 +49,22 @@ describe('AppModule (e2e)', () => {
         const body = res.body as { service: string };
         if (body.service !== 'eval-svc') {
           throw new Error(`Expected service 'eval-svc', got '${body.service}'`);
+        }
+      });
+  });
+
+  it('sets security headers via helmet (G18)', () => {
+    return request(app.getHttpServer())
+      .get('/health')
+      .expect(200)
+      .expect('x-content-type-options', 'nosniff')
+      .expect((res) => {
+        // helmet removes the framework fingerprint and sets a strict CSP.
+        if (res.headers['x-powered-by']) {
+          throw new Error('x-powered-by should be stripped by helmet');
+        }
+        if (!res.headers['content-security-policy']) {
+          throw new Error('content-security-policy header missing');
         }
       });
   });
