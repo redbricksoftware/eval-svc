@@ -1,4 +1,4 @@
-import { Column, Entity, ManyToOne, PrimaryColumn, Unique } from 'typeorm';
+import { Column, Entity, ManyToOne, PrimaryColumn, Unique, type Relation } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { RunEntity } from '../../runs/entities/run.entity.js';
@@ -12,8 +12,13 @@ export class RunCellEntity {
   @Column('uuid')
   runId!: string;
 
+  // `Relation<T>` wrapper required under ESM: a bare `run!: RunEntity` makes
+  // emitDecoratorMetadata emit an eager `design:type` reference to RunEntity,
+  // which lands in the temporal dead zone during the run<->run-cell circular
+  // import init and throws `Cannot access 'RunEntity' before initialization`.
+  // The wrapper makes TS emit `Object` for design:type, breaking the cycle.
   @ManyToOne(() => RunEntity, (run) => run.cells, { onDelete: 'CASCADE' })
-  run!: RunEntity;
+  run!: Relation<RunEntity>;
 
   @Column({
     type: 'enum',

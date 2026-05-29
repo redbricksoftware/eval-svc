@@ -4,6 +4,7 @@ import { TestCaseEntity } from './test-cases/entities/test-case.entity.js';
 import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
 import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
+import { MIGRATIONS } from './migrations/index.js';
 
 config();
 
@@ -19,7 +20,7 @@ export const evalDataSource = new DataSource({
     process.env.DB_NAME ??
     (isTest ? 'kineticflux_eval_test' : 'kineticflux_eval'),
   entities: [TestCaseEntity, RunEntity, RunCellEntity, EvalSettingsEntity],
-  migrations: [__dirname + '/migrations/*.{ts,js}'],
+  migrations: MIGRATIONS,
   migrationsRun: false,
   synchronize: false,
   logging: process.env.DB_LOGGING === 'true',

@@ -1,4 +1,4 @@
-import { Column, Entity, ManyToOne, OneToMany, PrimaryColumn } from 'typeorm';
+import { Column, Entity, ManyToOne, OneToMany, PrimaryColumn, type Relation } from 'typeorm';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { TestCaseEntity } from '../../test-cases/entities/test-case.entity.js';
@@ -64,5 +64,5 @@ export class RunEntity {
   createdAt!: Date;
 
   @OneToMany(() => RunCellEntity, (cell) => cell.run)
-  cells!: RunCellEntity[];
+  cells!: Relation<RunCellEntity[]>;
 }
