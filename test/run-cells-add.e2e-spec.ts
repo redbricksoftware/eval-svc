@@ -138,7 +138,10 @@ describe('POST /runs/:id/cells (e2e)', () => {
 
     // seed: test case with Anthropic + Ollama models
     await insertTestCase(ds, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+      {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-3-5-haiku-latest',
+      },
       { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
     ]);
 
@@ -187,9 +190,10 @@ describe('POST /runs/:id/cells (e2e)', () => {
         completedCells: string;
         completedAt: Date | null;
       }>
-    >(`SELECT status, "totalCells", "completedCells", "completedAt" FROM runs WHERE id = $1`, [
-      runId,
-    ]);
+    >(
+      `SELECT status, "totalCells", "completedCells", "completedAt" FROM runs WHERE id = $1`,
+      [runId],
+    );
 
     expect(runRow.status).toBe(EvalRunStatusENUM.RUNNING);
     expect(Number(runRow.totalCells)).toBe(2);
@@ -214,7 +218,10 @@ describe('POST /runs/:id/cells (e2e)', () => {
     const runId = uuidv7();
 
     await insertTestCase(ds, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+      {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-3-5-haiku-latest',
+      },
       { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
     ]);
 
@@ -260,7 +267,10 @@ describe('POST /runs/:id/cells (e2e)', () => {
 
     // test case has ONLY Anthropic — no Ollama
     await insertTestCase(ds, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3-5-haiku-latest' },
+      {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-3-5-haiku-latest',
+      },
     ]);
 
     await insertRun(ds, {

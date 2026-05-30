@@ -118,7 +118,7 @@ export class EvalCellWorkerBase extends WorkerHost {
       const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
       const baseUrl =
         cell.provider === EvalProviderENUM.OLLAMA
-          ? resolved.ollamaBaseUrl ?? 'http://localhost:11434'
+          ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
           : undefined;
 
       const startMs = Date.now();
@@ -400,7 +400,6 @@ export class EvalCellWorkerBase extends WorkerHost {
     });
     return terminalCount >= run.totalCells;
   }
-
 }
 
 // Shared concurrency derived from EVAL_CELL_CONCURRENCY env (spec §10/§15).

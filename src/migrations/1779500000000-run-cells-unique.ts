@@ -11,8 +11,6 @@ export class RunCellsUnique1779500000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `DROP INDEX uniq_run_cells_run_provider_model`,
-    );
+    await queryRunner.query(`DROP INDEX uniq_run_cells_run_provider_model`);
   }
 }
