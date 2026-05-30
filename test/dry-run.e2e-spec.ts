@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import * as http from 'node:http';
 import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
@@ -118,7 +119,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     ]);
     await insertRun(ds, runId, testCaseId);
 
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({
         provider: EvalProviderENUM.ANTHROPIC,
@@ -145,7 +146,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     ]);
     await insertRun(ds, runId, testCaseId);
 
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' });
 
@@ -166,7 +167,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     ]);
     await insertRun(ds, runId, testCaseId);
 
-    await request(app.getHttpServer())
+    await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({ provider: 'NOT_A_PROVIDER', modelId: 'm' })
       .expect(400);

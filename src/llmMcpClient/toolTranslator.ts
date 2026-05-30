@@ -113,7 +113,7 @@ export function extractOpenAICompatibleToolCalls(raw: unknown): ToolCall[] {
 function parseJsonOrEmpty(s: string | undefined): Record<string, unknown> {
   if (!s) return {};
   try {
-    const v = JSON.parse(s);
+    const v: unknown = JSON.parse(s);
     return typeof v === 'object' && v !== null
       ? (v as Record<string, unknown>)
       : {};

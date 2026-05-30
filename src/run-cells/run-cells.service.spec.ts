@@ -58,7 +58,7 @@ describe('RunCellsService', () => {
       find: jest.fn(),
       query: jest.fn(),
       save: jest.fn(),
-      create: jest.fn((data) => data),
+      create: jest.fn((data: unknown) => data),
       manager: { transaction: jest.fn() },
     };
     queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
@@ -97,12 +97,16 @@ describe('RunCellsService', () => {
       // app-level pre-check: no existing cell
       cellsRepo.findOne.mockResolvedValueOnce(null);
 
-      const emSave = jest.fn().mockImplementation(async (_, data) => data);
+      const emSave = jest
+        .fn()
+        .mockImplementation((_: unknown, data: unknown) =>
+          Promise.resolve(data),
+        );
       const emQuery = jest.fn().mockResolvedValue(undefined);
       const emUpdate = jest.fn().mockResolvedValue(undefined);
       cellsRepo.manager.transaction = jest
         .fn()
-        .mockImplementation(async (fn) =>
+        .mockImplementation((fn: (em: unknown) => unknown) =>
           fn({ save: emSave, query: emQuery, update: emUpdate }),
         );
 

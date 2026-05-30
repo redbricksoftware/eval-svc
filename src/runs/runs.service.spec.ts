@@ -71,7 +71,7 @@ describe('RunsService', () => {
 
   beforeEach(() => {
     const mockManager = {
-      create: jest.fn((_, data) => data),
+      create: jest.fn((_: unknown, data: unknown) => data),
       save: jest.fn(),
       findOne: jest.fn(),
     };
@@ -80,7 +80,11 @@ describe('RunsService', () => {
       update: jest.fn(),
       createQueryBuilder: jest.fn(),
       manager: {
-        transaction: jest.fn().mockImplementation((fn) => fn(mockManager)),
+        transaction: jest
+          .fn()
+          .mockImplementation((fn: (em: unknown) => unknown) =>
+            fn(mockManager),
+          ),
       },
       query: jest.fn(),
     };

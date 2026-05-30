@@ -26,7 +26,7 @@ export class SseEventBus implements OnModuleDestroy {
       `[SSE] publish runId=${runId} type=${event.type} hasSubject=${hasSubject} closed=${subjectClosed} delivered=${delivered}`,
     );
     if (delivered) {
-      subject!.next(event);
+      subject.next(event);
     }
   }
 

@@ -9,15 +9,15 @@ describe('JudgeService', () => {
     const registry = new DriverRegistry();
     registry.register(EvalProviderENUM.ANTHROPIC, driver);
     const settings = {
-      async getResolved() {
-        return {
+      getResolved() {
+        return Promise.resolve({
           judgeModelProvider: EvalProviderENUM.ANTHROPIC,
           judgeModelId: 'claude-sonnet-4-6',
           ollamaBaseUrl: 'http://localhost:11434',
           anthropicApiKey: 'test-key',
           openaiApiKey: null,
           geminiApiKey: null,
-        };
+        });
       },
     };
     // EvalSettingsService is duck-typed via a structural Pick — tests only

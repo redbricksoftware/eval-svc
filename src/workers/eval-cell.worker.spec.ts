@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
@@ -98,15 +99,15 @@ describe('EvalCellWorkerBase', () => {
       enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
     };
     const settingsService = {
-      async getResolved() {
-        return {
+      getResolved() {
+        return Promise.resolve({
           judgeModelProvider: EvalProviderENUM.ANTHROPIC,
           judgeModelId: 'claude-sonnet-4-6',
           ollamaBaseUrl: 'http://localhost:11434',
           anthropicApiKey: 'test-key',
           openaiApiKey: null,
           geminiApiKey: null,
-        };
+        });
       },
     };
 
@@ -392,10 +393,14 @@ describe('EvalCellWorkerBase', () => {
       });
       // The count query targets terminal statuses only.
       expect(cellsRepo.count).toHaveBeenCalledWith({
-        where: expect.objectContaining({
+        where: {
           runId: 'run-1',
-          status: expect.anything(),
-        }),
+          status: In([
+            EvalRunCellStatusENUM.PASSED,
+            EvalRunCellStatusENUM.FAILED,
+            EvalRunCellStatusENUM.ERRORED,
+          ]),
+        },
       });
     });
   });
