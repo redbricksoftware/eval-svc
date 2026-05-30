@@ -13,7 +13,8 @@
     "start:dev": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} OTEL_ENABLED=true nest start --watch",
     "start:debug": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} nest start --debug --watch",
     "start:prod": "node dist/main.js",
-    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "lint": "eslint \"{src,test}/**/*.ts\"",
+    "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
     "audit:gate": "node scripts/audit-gate.mjs",
     "test": "NODE_ENV=test DB_NAME=kineticflux_eval_test DB_READ_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest",
     "test:watch": "NODE_ENV=test DB_NAME=kineticflux_eval_test DB_READ_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest --watch",
@@ -60,8 +61,7 @@
     "uuid": "^14.0.0"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.5",
-    "@eslint/js": "^10.0.1",
+    "@kineticflux/eslint-config": "github:redbricksoftware/kineticflux-eslint-config",
     "@nestjs/cli": "^11.0.21",
     "@nestjs/schematics": "^11.1.0",
     "@nestjs/testing": "^11.1.24",
@@ -72,9 +72,6 @@
     "@types/supertest": "^7.2.0",
     "@types/uuid": "^11.0.0",
     "eslint": "^10.4.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.6",
-    "globals": "^17.6.0",
     "jest": "^30.4.2",
     "nock": "^14.0.15",
     "prettier": "^3.8.3",
@@ -84,7 +81,6 @@
     "ts-loader": "^9.6.0",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.9.3",
-    "typescript-eslint": "^8.60.0"
+    "typescript": "^5.9.3"
   }
 }
