@@ -67,7 +67,7 @@ describe('SseEventBus', () => {
       type Emitted = { type: string; data: string };
       const emitted: Emitted[] = [];
       const sub = bus.subscribe('run-wire').subscribe({
-        next: (e) => emitted.push(e as unknown as Emitted),
+        next: (e) => emitted.push(e),
         complete: () => {
           expect(emitted).toHaveLength(2);
           const cellEvent = JSON.parse(emitted[0].data) as Record<

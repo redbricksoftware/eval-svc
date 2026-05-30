@@ -35,18 +35,22 @@ export class MockLLMDriver implements LLMDriver {
     this.invocations.length = 0;
   }
 
-  async invoke(opts: DriverInvokeOpts): Promise<DriverResult> {
+  // Not `async` (no await); returns/rejects Promises directly so the mock
+  // mirrors a real LLMDriver, which rejects rather than throwing synchronously.
+  invoke(opts: DriverInvokeOpts): Promise<DriverResult> {
     this.invocations.push(opts);
     const next = this.queue.shift();
-    if (!next) throw new Error('MockLLMDriver: no response queued');
-    if (next.kind === 'error') throw next.err;
+    if (!next) {
+      return Promise.reject(new Error('MockLLMDriver: no response queued'));
+    }
+    if (next.kind === 'error') return Promise.reject(next.err);
     const s = next.spec;
-    return {
+    return Promise.resolve({
       rawResponse: s.rawResponse ?? { mocked: true, toolCalls: s.toolCalls },
       toolCalls: s.toolCalls,
       textContent: s.textContent ?? null,
       tokens: s.tokens ?? { in: 0, out: 0 },
       latencyMs: s.latencyMs ?? 0,
-    };
+    });
   }
 }

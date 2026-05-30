@@ -2,10 +2,11 @@ import { ValidationService } from './validation.service.js';
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 
-const noJudge = async () => ({
-  equivalent: false,
-  reasoning: 'judge not used',
-});
+const noJudge = () =>
+  Promise.resolve({
+    equivalent: false,
+    reasoning: 'judge not used',
+  });
 
 describe('ValidationService', () => {
   it('passes when tool name matches and all field rules pass', async () => {
@@ -91,9 +92,12 @@ describe('ValidationService', () => {
 
   it('LLM_JUDGE field defers to judge function', async () => {
     let called = false;
-    const judge = async () => {
+    const judge = () => {
       called = true;
-      return { equivalent: true, reasoning: 'semantically equivalent' };
+      return Promise.resolve({
+        equivalent: true,
+        reasoning: 'semantically equivalent',
+      });
     };
     const svc = new ValidationService(judge);
     const r = await svc.run({
@@ -120,9 +124,9 @@ describe('ValidationService', () => {
 
   it('payload judge ALWAYS runs even when fields pass', async () => {
     let called = 0;
-    const judge = async () => {
+    const judge = () => {
       called++;
-      return { equivalent: true, reasoning: 'ok' };
+      return Promise.resolve({ equivalent: true, reasoning: 'ok' });
     };
     const svc = new ValidationService(judge);
     const r = await svc.run({
@@ -148,7 +152,8 @@ describe('ValidationService', () => {
   });
 
   it('payload judge ANY_FIELD_FAIL flips a strict-fail to pass when judge says equivalent', async () => {
-    const judge = async () => ({ equivalent: true, reasoning: 'close enough' });
+    const judge = () =>
+      Promise.resolve({ equivalent: true, reasoning: 'close enough' });
     const svc = new ValidationService(judge);
     const r = await svc.run({
       capturedToolName: 't',
@@ -173,9 +178,9 @@ describe('ValidationService', () => {
 
   it('payload judge ANY_FIELD_FAIL does NOT run when all fields pass', async () => {
     let called = 0;
-    const judge = async () => {
+    const judge = () => {
       called++;
-      return { equivalent: true, reasoning: '' };
+      return Promise.resolve({ equivalent: true, reasoning: '' });
     };
     const svc = new ValidationService(judge);
     await svc.run({

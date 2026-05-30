@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import * as http from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { applySecurityMiddleware } from './../src/main.js';
 import { evalDataSource } from './../src/data-source.js';
@@ -42,7 +43,7 @@ describe('AppModule (e2e)', () => {
   });
 
   it('/health (GET) returns service name', () => {
-    return request(app.getHttpServer())
+    return request(app.getHttpServer() as http.Server)
       .get('/health')
       .expect(200)
       .expect((res) => {
@@ -54,7 +55,7 @@ describe('AppModule (e2e)', () => {
   });
 
   it('sets security headers via helmet (G18)', () => {
-    return request(app.getHttpServer())
+    return request(app.getHttpServer() as http.Server)
       .get('/health')
       .expect(200)
       .expect('x-content-type-options', 'nosniff')

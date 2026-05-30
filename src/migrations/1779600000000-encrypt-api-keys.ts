@@ -13,14 +13,14 @@ function looksEncrypted(value: string): boolean {
  */
 export class EncryptApiKeys1779600000000 implements MigrationInterface {
   public async up(qr: QueryRunner): Promise<void> {
-    const rows: Array<{
+    const rows = (await qr.query(
+      `SELECT id, "anthropicApiKey", "openaiApiKey", "geminiApiKey" FROM eval_settings`,
+    )) as Array<{
       id: string;
       anthropicApiKey: string | null;
       openaiApiKey: string | null;
       geminiApiKey: string | null;
-    }> = await qr.query(
-      `SELECT id, "anthropicApiKey", "openaiApiKey", "geminiApiKey" FROM eval_settings`,
-    );
+    }>;
     for (const r of rows) {
       const enc = (v: string | null): string | null =>
         v && !looksEncrypted(v) ? encryptKey(v) : v;
@@ -37,14 +37,14 @@ export class EncryptApiKeys1779600000000 implements MigrationInterface {
   }
 
   public async down(qr: QueryRunner): Promise<void> {
-    const rows: Array<{
+    const rows = (await qr.query(
+      `SELECT id, "anthropicApiKey", "openaiApiKey", "geminiApiKey" FROM eval_settings`,
+    )) as Array<{
       id: string;
       anthropicApiKey: string | null;
       openaiApiKey: string | null;
       geminiApiKey: string | null;
-    }> = await qr.query(
-      `SELECT id, "anthropicApiKey", "openaiApiKey", "geminiApiKey" FROM eval_settings`,
-    );
+    }>;
     for (const r of rows) {
       const dec = (v: string | null): string | null =>
         v && looksEncrypted(v) ? decryptKey(v) : v;

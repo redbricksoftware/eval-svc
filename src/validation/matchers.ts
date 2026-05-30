@@ -107,7 +107,9 @@ export function applyMatcher(input: MatcherInput): MatcherResult {
           reason: 'JSONPATH_EQUALS: missing jsonPathExpression',
         };
       }
-      const r = JSONPath({
+      // JSONPath defaults its result generic to `any`; with wrap:true it
+      // returns a match array, so pin the generic to `unknown[]`.
+      const r = JSONPath<unknown[]>({
         path: input.jsonPathExpression,
         json: input.rootActual,
         wrap: true,

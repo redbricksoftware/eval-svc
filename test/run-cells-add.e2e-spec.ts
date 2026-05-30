@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import * as http from 'node:http';
 import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
@@ -165,7 +166,7 @@ describe('POST /runs/:id/cells (e2e)', () => {
     });
 
     // POST: add the Ollama cell
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
 
@@ -251,7 +252,7 @@ describe('POST /runs/:id/cells (e2e)', () => {
     });
 
     // POST: try to add the Ollama cell again → 409
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
 
@@ -283,7 +284,7 @@ describe('POST /runs/:id/cells (e2e)', () => {
     });
 
     // POST: add an Ollama cell → 400 (not in models config)
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
 
@@ -296,7 +297,7 @@ describe('POST /runs/:id/cells (e2e)', () => {
   it('404 — returns NotFound when the run id does not exist', async () => {
     const nonExistentRunId = uuidv7();
 
-    const res = await request(app.getHttpServer())
+    const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${nonExistentRunId}/cells`)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
 

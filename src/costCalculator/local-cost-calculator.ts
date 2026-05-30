@@ -13,36 +13,39 @@ const DEFAULT_EXPECTED_OUTPUT_TOKENS = 256;
  */
 @Injectable()
 export class LocalCostCalculator implements CostCalculator {
-  async calculateCost(input: CostCalcInput): Promise<number | null> {
-    if (input.provider === EvalProviderENUM.OLLAMA) return 0;
+  // Not `async`: the body is synchronous (Plan 2 shim). The CostCalculator
+  // interface still returns a Promise because Plan 3 swaps in an HTTP client to
+  // token-svc, so callers stay async-agnostic.
+  calculateCost(input: CostCalcInput): Promise<number | null> {
+    if (input.provider === EvalProviderENUM.OLLAMA) return Promise.resolve(0);
     const rate = rateFor(input.provider, input.modelId);
-    if (!rate) return null;
+    if (!rate) return Promise.resolve(null);
     const cached = input.tokens.cached ?? 0;
     const inCost = (input.tokens.in / 1_000_000) * rate.inUsdPer1M;
     const outCost = (input.tokens.out / 1_000_000) * rate.outUsdPer1M;
     const cachedCost = rate.cachedUsdPer1M
       ? (cached / 1_000_000) * rate.cachedUsdPer1M
       : 0;
-    return inCost + outCost + cachedCost;
+    return Promise.resolve(inCost + outCost + cachedCost);
   }
 
-  async estimateCost(input: {
+  estimateCost(input: {
     provider: EvalProviderENUM;
     modelId: string;
     promptChars: number;
     expectedOutputTokens?: number;
   }): Promise<number | null> {
-    if (input.provider === EvalProviderENUM.OLLAMA) return 0;
+    if (input.provider === EvalProviderENUM.OLLAMA) return Promise.resolve(0);
     const rate = rateFor(input.provider, input.modelId);
-    if (!rate) return null;
+    if (!rate) return Promise.resolve(null);
     const inputTokens = Math.ceil(
       input.promptChars / CHARS_PER_TOKEN_HEURISTIC,
     );
     const outputTokens =
       input.expectedOutputTokens ?? DEFAULT_EXPECTED_OUTPUT_TOKENS;
-    return (
+    return Promise.resolve(
       (inputTokens / 1_000_000) * rate.inUsdPer1M +
-      (outputTokens / 1_000_000) * rate.outUsdPer1M
+        (outputTokens / 1_000_000) * rate.outUsdPer1M,
     );
   }
 }

@@ -47,7 +47,7 @@ export class McpServerService {
       { capabilities: { tools: {} } },
     );
 
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: this.registry.tools(sessionToken).map((t) => ({
         name: t.name,
         description: t.description,
@@ -55,7 +55,7 @@ export class McpServerService {
       })),
     }));
 
-    server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    server.setRequestHandler(CallToolRequestSchema, (req) => {
       const name = req.params.name;
       const args = req.params.arguments ?? {};
       this.registry.recordCall(sessionToken, name, args);
@@ -76,23 +76,23 @@ export class McpServerService {
   }
 
   /** Test seam: simulate a `tools/list` invocation without going through the transport. */
-  async simulateListTools(
+  simulateListTools(
     sessionToken: string,
   ): Promise<{ tools: Array<{ name: string }> }> {
     this.serverFor(sessionToken);
-    return {
+    return Promise.resolve({
       tools: this.registry.tools(sessionToken).map((t) => ({ name: t.name })),
-    };
+    });
   }
 
   /** Test seam: simulate a `tools/call` invocation. */
-  async simulateCallTool(
+  simulateCallTool(
     sessionToken: string,
     name: string,
     args: Record<string, unknown>,
   ): Promise<typeof STUB_SUCCESS> {
     this.serverFor(sessionToken);
     this.registry.recordCall(sessionToken, name, args);
-    return STUB_SUCCESS;
+    return Promise.resolve(STUB_SUCCESS);
   }
 }

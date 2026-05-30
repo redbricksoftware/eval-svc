@@ -109,7 +109,9 @@ export class ValidationService {
     captured: Record<string, unknown>,
     capturedToolName: string,
   ): Promise<EvalFieldValidationResultDTO> {
-    const queried = JSONPath({
+    // JSONPath defaults its result generic to `any`; with wrap:true it returns
+    // a match array, so pin the generic to `unknown[]` and narrow per element.
+    const queried = JSONPath<unknown[]>({
       path: rule.path,
       json: captured,
       wrap: true,
