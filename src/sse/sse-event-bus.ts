@@ -50,9 +50,7 @@ export class SseEventBus implements OnModuleDestroy {
 
       const sub = events$.subscribe({
         next: (event) => {
-          this.log.debug(
-            `[SSE] deliver runId=${runId} type=${event.type}`,
-          );
+          this.log.debug(`[SSE] deliver runId=${runId} type=${event.type}`);
           subscriber.next(this.toMessageEvent(event));
           // Auto-complete and cleanup on run.completed
           if (event.type === 'run.completed') {

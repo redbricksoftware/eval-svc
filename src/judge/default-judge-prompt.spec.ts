@@ -34,8 +34,7 @@ describe('renderJudgePrompt', () => {
   });
 
   it('does not double-append when override already includes the placeholders', () => {
-    const override =
-      'Compare:\nEXPECTED:\n{{EXPECTED}}\n\nACTUAL:\n{{ACTUAL}}';
+    const override = 'Compare:\nEXPECTED:\n{{EXPECTED}}\n\nACTUAL:\n{{ACTUAL}}';
     const out = renderJudgePrompt(override, vars);
     // Each block exactly once.
     expect(out.match(/"amount_usd": 2400/g)).toHaveLength(2); // once per block

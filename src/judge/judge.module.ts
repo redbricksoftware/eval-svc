@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
-import { DriverRegistry, defaultDriverRegistry } from '../llmMcpClient/drivers/index.js';
+import {
+  DriverRegistry,
+  defaultDriverRegistry,
+} from '../llmMcpClient/drivers/index.js';
 import { JudgeService } from './judge.service.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 

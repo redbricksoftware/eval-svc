@@ -40,7 +40,7 @@ export class JudgeService {
     const apiKey = apiKeyForProvider(resolved, provider) ?? undefined;
     const baseUrl =
       provider === EvalProviderENUM.OLLAMA
-        ? resolved.ollamaBaseUrl ?? 'http://localhost:11434'
+        ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
         : undefined;
     const userPrompt = renderJudgePrompt(
       req.judgePromptOverride ?? DEFAULT_JUDGE_PROMPT,
