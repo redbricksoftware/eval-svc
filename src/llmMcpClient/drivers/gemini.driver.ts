@@ -24,13 +24,36 @@ export class GeminiDriver implements LLMDriver {
 
     const start = Date.now();
     let raw: unknown;
+    // The @google/generative-ai SDK can hang indefinitely on a slow/unresponsive
+    // Gemini endpoint. opts.timeoutMs MUST be enforced or an unresponsive call
+    // pins a BullMQ worker slot and the run never finalizes. We wrap the SDK call
+    // in a Promise.race against a wall-clock timer. The installed SDK
+    // (@google/generative-ai >= 0.24) also accepts an AbortSignal via
+    // SingleRequestOptions, so we forward opts.abortSignal too — but the race is
+    // the hard guarantee regardless of SDK behavior.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const r = await model.generateContent({
-        contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
+      const sdkCall = model
+        .generateContent(
+          {
+            contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
+          },
+          { signal: opts.abortSignal },
+        )
+        .then((r) => r.response);
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new DriverError('PROVIDER_TIMEOUT', 'Gemini timeout')),
+          opts.timeoutMs,
+        );
       });
-      raw = r.response;
+      raw = await Promise.race([sdkCall, timeout]);
     } catch (e) {
-      throw mapGeminiError(e);
+      // Preserve a DriverError thrown by the timeout race verbatim; only map
+      // raw SDK errors through the status/message classifier.
+      throw e instanceof DriverError ? e : mapGeminiError(e);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
 
     const r = raw as {
