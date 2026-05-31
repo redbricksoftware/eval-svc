@@ -162,6 +162,61 @@ describe('RunsService', () => {
     });
   });
 
+  describe('getLatestForTestCases (batch)', () => {
+    it('returns [] without touching the DB when ids is empty', async () => {
+      const result = await service.getLatestForTestCases([]);
+      expect(result).toEqual([]);
+      expect(runsRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('issues a single DISTINCT ON query and maps rows to DTOs', async () => {
+      const rows = [
+        makeRunEntity({ id: 'run-a', testCaseId: 'tc-a' }),
+        makeRunEntity({ id: 'run-b', testCaseId: 'tc-b' }),
+      ];
+      const qb = {
+        distinctOn: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue(rows),
+      };
+      runsRepo.createQueryBuilder.mockReturnValue(qb);
+
+      const result = await service.getLatestForTestCases(['tc-a', 'tc-b']);
+
+      // Exactly one query — not one per id (the N+1 we are eliminating).
+      expect(runsRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      // DISTINCT ON the test case so we get one (latest) row per test case.
+      expect(qb.distinctOn).toHaveBeenCalledWith(['r.testCaseId']);
+      // Ordered so DISTINCT ON keeps the newest run per test case.
+      expect(qb.orderBy).toHaveBeenCalledWith('r.testCaseId', 'ASC');
+      expect(qb.addOrderBy).toHaveBeenCalledWith('r.createdAt', 'DESC');
+      expect(result).toHaveLength(2);
+      expect(result.map((r) => r.id)).toEqual(['run-a', 'run-b']);
+      expect(result[0].testCaseId).toBe('tc-a');
+    });
+
+    it('de-duplicates ids before querying', async () => {
+      const qb = {
+        distinctOn: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([]),
+      };
+      runsRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await service.getLatestForTestCases(['tc-a', 'tc-a', 'tc-b']);
+
+      const [, params] = qb.where.mock.calls[0] as [
+        string,
+        { testCaseIds: string[] },
+      ];
+      expect(params.testCaseIds).toEqual(['tc-a', 'tc-b']);
+    });
+  });
+
   describe('finalize', () => {
     // Counter-drift fix: finalize now recomputes all counters from run_cells
     // aggregation instead of relying on incremental worker deltas. This makes
