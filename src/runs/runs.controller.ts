@@ -27,6 +27,23 @@ export class RunsController {
     private readonly sseEventBus: SseEventBus,
   ) {}
 
+  // NOTE: declared BEFORE @Get(':id') so the static `/runs/latest` segment wins
+  // route matching over the `:id` param route (Express matches in declaration
+  // order within a controller). Without this ordering, `latest` would be parsed
+  // as a run id and rejected by ParseUUIDPipe.
+  @Get('latest')
+  @ApiOperation({
+    summary:
+      'Batch: latest run per test case (eliminates the per-row N+1 on the list page)',
+  })
+  getLatestForTestCases(@Query('testCaseIds') testCaseIds: string | undefined) {
+    const ids = (testCaseIds ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return this.runsService.getLatestForTestCases(ids);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get a run by id' })
   getById(@Param('id', new ParseUUIDPipe()) id: string) {

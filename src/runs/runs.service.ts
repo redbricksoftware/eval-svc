@@ -160,6 +160,34 @@ export class RunsService {
     return this.toDTO(run);
   }
 
+  /**
+   * Batch variant of getLatestForTestCase: returns the latest run for each of
+   * the supplied test-case ids in a SINGLE query, eliminating the per-row N+1
+   * the test-cases list page would otherwise issue (one GET per row → 20-100
+   * parallel requests per page).
+   *
+   * Uses Postgres DISTINCT ON (testCaseId): ordering by testCaseId then
+   * createdAt DESC, DISTINCT ON keeps the first (newest) row per test case — a
+   * single grouped scan, NOT a loop. Test cases with no runs simply don't
+   * appear in the result; the caller treats a missing id as "no runs yet".
+   */
+  async getLatestForTestCases(testCaseIds: string[]): Promise<RunDTO[]> {
+    // Short-circuit before touching the DB: an empty IN () is both wasteful and
+    // a SQL hazard.
+    const uniqueIds = [...new Set(testCaseIds)];
+    if (uniqueIds.length === 0) return [];
+
+    const runs = await this.runs
+      .createQueryBuilder('r')
+      .distinctOn(['r.testCaseId'])
+      .where('r."testCaseId" IN (:...testCaseIds)', { testCaseIds: uniqueIds })
+      .orderBy('r.testCaseId', 'ASC')
+      .addOrderBy('r.createdAt', 'DESC')
+      .getMany();
+
+    return runs.map((r) => this.toDTO(r));
+  }
+
   async markRunning(id: string): Promise<void> {
     await this.runs.update(id, {
       status: EvalRunStatusENUM.RUNNING,
