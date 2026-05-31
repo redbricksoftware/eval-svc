@@ -16,6 +16,28 @@ const CELL_JOB_DEFAULTS = {
 };
 
 /**
+ * Builds the BullMQ root config. Extracted (and exported) from the inline
+ * useFactory so it is unit-testable without spinning up Nest DI.
+ *
+ * `prefix` namespaces EVERY BullMQ Redis key under `<prefix>:` (e.g.
+ * `eval-svc:bull:eval-cell-anthropic:...`). eval-svc shares one Redis instance
+ * with svc/runner workers in dev (and likely prod); without a prefix, a
+ * queue-name collision — the generic `eval-run-finalize` name is especially
+ * risky — would let one service silently drain another's jobs. Override per
+ * environment with BULL_PREFIX.
+ */
+export function buildBullRootConfig(cfg: ConfigService) {
+  return {
+    prefix: process.env.BULL_PREFIX ?? 'eval-svc',
+    connection: {
+      host: cfg.get<string>('REDIS_HOST') ?? 'localhost',
+      port: Number(cfg.get<string>('REDIS_PORT') ?? 6379),
+      password: cfg.get<string>('REDIS_PASSWORD'),
+    },
+  };
+}
+
+/**
  * Global queue module — single source of truth for EvalCellQueueService and
  * the BullMQ queue registrations. Marked @Global so RunsService and
  * RunCellsService can inject EvalCellQueueService without explicit imports,
@@ -32,13 +54,7 @@ const CELL_JOB_DEFAULTS = {
   imports: [
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (cfg: ConfigService) => ({
-        connection: {
-          host: cfg.get<string>('REDIS_HOST') ?? 'localhost',
-          port: Number(cfg.get<string>('REDIS_PORT') ?? 6379),
-          password: cfg.get<string>('REDIS_PASSWORD'),
-        },
-      }),
+      useFactory: buildBullRootConfig,
     }),
     // Per-provider sub-queues (spec §10). Rate limiters are applied on the
     // worker side (NestWorkerOptions.limiter) via the @Processor decorator —
