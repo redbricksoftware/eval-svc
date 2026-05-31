@@ -75,6 +75,7 @@ function parseProvider(raw: string | undefined): EvalProviderENUM {
       return EvalProviderENUM.GEMINI;
     case 'OLLAMA':
       return EvalProviderENUM.OLLAMA;
+    case undefined:
     default:
       return EvalProviderENUM.ANTHROPIC;
   }
