@@ -92,4 +92,12 @@ async function bootstrap() {
 
   await app.listen(process.env.PORT ? Number(process.env.PORT) : 3002);
 }
-void bootstrap();
+
+// Guard: do NOT auto-bootstrap when imported by the test harness.
+// The e2e test imports `applySecurityMiddleware` from this file; without this
+// guard, `void bootstrap()` would fire as a module side-effect, creating a
+// second NestJS app that races the test's own `beforeAll` DB teardown and
+// causes `relation "eval_settings" does not exist` failures.
+if (process.env.NODE_ENV !== 'test') {
+  void bootstrap();
+}
