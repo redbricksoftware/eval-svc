@@ -273,4 +273,42 @@ describe('EvaluatorService', () => {
       expect(call.judgePromptOverride).toContain('{{EXPECTED}}');
     });
   });
+
+  describe('JUDGE_UNAVAILABLE mapping reads the structured flag (L11)', () => {
+    it('maps errorCode JUDGE_UNAVAILABLE from verdict.unavailable, not the reasoning string', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        unavailable: true,
+        reasoning: 'JUDGE_UNAVAILABLE (PROVIDER_5XX): judge down',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'gold',
+        capturedJson: null,
+        capturedOutput: 'whatever',
+        evalPrompt: null,
+      });
+      expect(result.errorCode).toBe('JUDGE_UNAVAILABLE');
+    });
+
+    it('does NOT map JUDGE_UNAVAILABLE when reasoning merely mentions it but the flag is unset', async () => {
+      // A real fail whose reasoning text coincidentally contains the token must
+      // not be misclassified — the old startsWith() sniff could have tripped.
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        reasoning: 'output did not match; JUDGE_UNAVAILABLE is not the issue',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'gold',
+        capturedJson: null,
+        capturedOutput: 'whatever',
+        evalPrompt: null,
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+      expect(result.errorCode).toBeNull();
+    });
+  });
 });

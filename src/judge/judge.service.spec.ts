@@ -55,6 +55,7 @@ describe('JudgeService', () => {
       capturedToolName: 'noop',
     });
     expect(verdict.equivalent).toBe(false);
+    expect(verdict.unavailable).toBe(true);
     expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
   });
 
@@ -76,6 +77,7 @@ describe('JudgeService', () => {
       capturedToolName: 'noop',
     });
     expect(verdict.equivalent).toBe(false);
+    expect(verdict.unavailable).toBe(true);
     expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
   });
 
@@ -90,6 +92,7 @@ describe('JudgeService', () => {
       capturedToolName: 'noop',
     });
     expect(verdict.equivalent).toBe(false);
+    expect(verdict.unavailable).toBe(true);
     expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
   });
 
