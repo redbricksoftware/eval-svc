@@ -1,107 +1,113 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# @kineticflux/eval-svc
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+LLM **mapping-accuracy evaluation** service for kineticflux. It runs ops-authored
+test cases against multiple LLM providers/models through a real MCP server + MCP
+client loop, scores each model's tool call (or text output) against an expected
+result, and persists per-cell results, token usage, and cost.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+- **NestJS 11**, native ESM (`"type": "module"`, `module: nodenext` — every
+  relative import ends in `.js`).
+- **PLATFORM_ADMIN-only.** Never reached directly from the browser — svc proxies
+  all traffic under `/admin/eval-svc/*`. The `InternalGuard` (bearer
+  `EVAL_INTERNAL_TOKEN`) fails closed on every request except the liveness/
+  readiness probes.
+- **Persistence:** own Postgres database `kineticflux_eval`, own Redis namespace
+  (BullMQ queues prefixed by `BULL_PREFIX`, default `eval-svc`).
+- **Listens on `:3002`** (`PORT`).
 
-## Description
+Design spec: `meta/docs/superpowers/specs/2026-05-10-eval-svc-design.md`.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Architecture at a glance
 
-## Project setup
+- **REST + SSE** (`runs`, `test-cases`, `catalog`, `settings`, `health`). Run
+  progress streams over `GET /runs/:id/events` (the event `type` is carried
+  inside the JSON `data` payload, not only on the SSE `event:` line — see
+  `src/sse/sse-event-bus.ts`).
+- **Providers (drivers):** `@anthropic-ai/sdk` (Anthropic), `openai` Responses
+  API (OpenAI), `@google/genai` (Gemini), and HTTP `fetch` (Ollama). One driver
+  per `EvalProviderENUM`.
+- **MCP loop:** the cell loop spins up an in-process MCP server + client per
+  cell so the model under test actually performs a tool call; the captured call
+  is scored by the `evaluator` + `judge` + `validation` services.
+- **Crypto:** provider API keys are encrypted at rest with AES-256-GCM
+  (`src/settings/crypto/eval-key-crypto.ts`), wire format `iv:tag:ct` (base64
+  segments). They are never returned over the wire — the settings DTO exposes
+  only `hasXKey` booleans.
+
+### Single-instance / single-Postgres posture
+
+eval-svc runs a **single Postgres and a single service instance**. There is no
+read replica (the old `DB_READ_NAME` env was dead config and was removed), and
+the SSE bus (`src/sse/sse-event-bus.ts`) is an in-process `Map<runId, Subject>`
+that only works per-instance **by design**. A Redis-backed SSE bus (the runner's
+pattern) and an actual read replica are revisited only when scale demands
+horizontal eval-svc instances. See the header comment in `src/data-source.ts`.
+
+## Required environment
+
+Copy `.env.example` and fill in:
+
+| Var | Required | Notes |
+|---|---|---|
+| `EVAL_ENCRYPTION_KEY` | **yes** | 64-char (32-byte) hex; `openssl rand -hex 32`. AES-256-GCM key for API keys at rest. Boot **fails fast** if unset or malformed. |
+| `EVAL_INTERNAL_TOKEN` | **yes** | Shared secret for the svc-proxy → eval-svc internal channel. `InternalGuard` fails closed when unset. `npm run start:dev` exports a dev default if blank. |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | yes | Postgres connection. `DB_NAME` defaults to `kineticflux_eval` (or `kineticflux_eval_test` under `NODE_ENV=test`). |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | **yes** | BullMQ/ioredis connection (default `localhost:6379`). Required — the cell + finalize queues will not work without a reachable Redis. |
+| `BULL_PREFIX` | no | Namespaces every BullMQ key so a queue collision can't drain another service's jobs. Default `eval-svc`. |
+| `PORT` | no | HTTP port, default `3002`. |
+| `EVAL_DISABLE_WORKERS` | no | When `true`, the BullMQ worker processors are NOT registered. Set automatically for e2e (`test/e2e-setup.ts`) so suites don't boot real workers against shared Redis. |
+| `JUDGE_MODEL_PROVIDER` / `JUDGE_MODEL_ID` | no | Seed-only defaults for the singleton settings row on first install. |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OLLAMA_BASE_URL` | no | Seeded into `eval_settings` at first boot, then ignored — runtime reads/writes go through the settings page. |
+| `EVAL_HARD_CEILING_MAX_USD` / `EVAL_ESTIMATE_REJECT_USD` / `EVAL_DRY_RUN_MAX_USD` / `EVAL_CELL_CONCURRENCY` / `EVAL_MAX_TOOL_RESULT_BYTES` | no | Cost-guard + cell-loop knobs (see `.env.example`). |
+
+## Database setup (migrations-only)
+
+eval-svc is **migrations-only** — `synchronize: false`, `migrationsRun: false`.
+Run migrations explicitly; a missed `migration:run` surfaces as
+`relation … does not exist` at first request (the boot-time pending-migration
+check logs a loud WARN to catch this early).
 
 ```bash
-$ npm install
+# create the database, then:
+npm run migration:run        # apply all pending migrations
+npm run migration:revert     # roll back the latest
+npm run migration:generate   # author a new migration from entity drift
 ```
 
-## Compile and run the project
+## Run
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+npm install
+npm run start:dev   # watch mode (exports a dev EVAL_INTERNAL_TOKEN + OTEL)
+npm run start:prod  # node dist/main.js (after `npm run build`)
 ```
 
-## Run tests
+## Tests
+
+Both tiers connect to a real Postgres (`kineticflux_eval_test`) and to Redis.
+The npm scripts export `NODE_ENV=test` + `DB_NAME=kineticflux_eval_test` (the
+DB name resolves at import time, so it must be set before the DataSource loads).
+e2e additionally sets `EVAL_DISABLE_WORKERS=true` via `test/e2e-setup.ts`.
 
 ```bash
-# unit tests
-$ npm run test
+# one-time: create the test DB, then migrate it
+createdb kineticflux_eval_test
+npm run migration:run        # against DB_NAME=kineticflux_eval_test
 
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm test            # unit tests
+npm run test:e2e    # e2e (boots AppModule, MCP server+client loop, real DB)
+npm run test:cov    # unit coverage
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+The e2e suites drop + re-create the test DB schema in `beforeAll`. A central
+fail-closed guard in `test/e2e-setup.ts` refuses to run unless
+`DB_NAME=kineticflux_eval_test`, so a stray `.env` `DB_NAME=kineticflux_eval`
+can never wipe the dev DB.
 
 ## Manual smoke test (Ollama)
 
-Spec §12.3 of `meta/docs/superpowers/specs/2026-05-10-eval-svc-design.md` defers
-the manual smoke procedure here. The recipe below exercises MCP server + client
-+ Ollama driver + validation + persistence in one round-trip.
+The recipe below exercises MCP server + client + Ollama driver + validation +
+persistence in one round-trip.
 
 Prereqs: eval-svc running on `:3002`, Postgres + Redis up, a tool-capable
 Ollama model pulled locally.
