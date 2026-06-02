@@ -3,6 +3,26 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
+// H2: per-add job options for cell jobs. attempts/backoff drive retry; the
+// removeOnComplete/removeOnFail keys bound Redis growth (BullMQ keeps completed
+// and failed jobs forever otherwise). These mirror CELL_JOB_DEFAULTS in
+// eval-queue.module.ts (the queue registration's defaultJobOptions); spelling
+// them out here too means retention holds even if a future change enqueues
+// against a queue registered without those defaults.
+export const CELL_ADD_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 1000 },
+  removeOnComplete: { age: 3600, count: 1000 },
+  removeOnFail: { age: 86400 },
+};
+
+// H2: finalize jobs run once (no retry) and should be reaped on the same
+// schedule as cell jobs.
+export const FINALIZE_ADD_OPTIONS = {
+  removeOnComplete: { age: 3600, count: 1000 },
+  removeOnFail: { age: 86400 },
+};
+
 // Main queue names. BullMQ disallows `:` in queue names (it reserves the
 // colon for its own Redis key separator), so we use `-`.
 export const EVAL_CELL_QUEUE = 'eval-cell';
@@ -103,17 +123,14 @@ export class EvalCellQueueService {
     });
     const queue = this.getProviderQueue(provider);
     if (queue) {
-      await queue.add('process', payload, {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 1000 },
-      });
+      await queue.add('process', payload, CELL_ADD_OPTIONS);
     }
   }
 
   async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
     this.log.log('Enqueuing eval-run-finalize job', { runId: payload.runId });
     if (this.finalizeQueue) {
-      await this.finalizeQueue.add('finalize', payload);
+      await this.finalizeQueue.add('finalize', payload, FINALIZE_ADD_OPTIONS);
     }
   }
 
