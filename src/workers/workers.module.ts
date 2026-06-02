@@ -16,6 +16,20 @@ import {
 } from './eval-cell.worker.js';
 import { EvalRunFinalizeWorker } from './eval-run-finalize.worker.js';
 
+// e2e must not boot real BullMQ worker processors: they open Redis connections,
+// can execute dangling jobs against the just-rebuilt test DB, and leak handles.
+// Set EVAL_DISABLE_WORKERS=true (test/e2e-setup.ts does) to register no
+// processors. The DriverRegistry provider stays available for any consumer.
+const WORKERS_DISABLED = process.env.EVAL_DISABLE_WORKERS === 'true';
+
+const WORKER_PROCESSORS = [
+  EvalCellAnthropicWorker,
+  EvalCellOpenAIWorker,
+  EvalCellGeminiWorker,
+  EvalCellOllamaWorker,
+  EvalRunFinalizeWorker,
+];
+
 @Module({
   imports: [
     // EvalQueueModule is @Global — registers BullMQ connection + all queues
@@ -29,11 +43,7 @@ import { EvalRunFinalizeWorker } from './eval-run-finalize.worker.js';
     RunsModule,
   ],
   providers: [
-    EvalCellAnthropicWorker,
-    EvalCellOpenAIWorker,
-    EvalCellGeminiWorker,
-    EvalCellOllamaWorker,
-    EvalRunFinalizeWorker,
+    ...(WORKERS_DISABLED ? [] : WORKER_PROCESSORS),
     {
       provide: DriverRegistry,
       inject: [DRIVER_REGISTRY_TOKEN],

@@ -28,9 +28,9 @@ describe('test-cases e2e', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DB_NAME = 'kineticflux_eval_test';
-
+    // DB safety is owned centrally by test/e2e-setup.ts (fail-closed assert on
+    // DB_NAME), which runs before this file imports data-source.ts. Setting
+    // DB_NAME here would be too late to matter anyway.
     if (!evalDataSource.isInitialized) await evalDataSource.initialize();
     // Build the schema via migrations, NOT synchronize(true). synchronize
     // derives DDL from entities and silently skips migrations, masking
@@ -112,7 +112,9 @@ describe('test-cases e2e', () => {
       .get('/test-cases')
       .expect(200);
     const listedBody = listed.body as ListBody;
-    expect(listedBody.items.length).toBeGreaterThanOrEqual(1);
+    // Assert THIS test's row is present rather than a brittle length floor that
+    // would mask cross-test row leakage.
+    expect(listedBody.items.some((i) => i.id === id)).toBe(true);
 
     const cloned = await request(app.getHttpServer() as http.Server)
       .post(`/test-cases/${id}/clone`)
@@ -122,6 +124,11 @@ describe('test-cases e2e', () => {
     const clonedBody = cloned.body as TestCaseBody;
     expect(clonedBody.id).not.toBe(id);
     expect(clonedBody.name).toBe('e2e-1-clone');
+
+    // Clean up the clone so it doesn't leak into sibling tests' list views.
+    await request(app.getHttpServer() as http.Server)
+      .delete(`/test-cases/${clonedBody.id}`)
+      .expect(204);
 
     await request(app.getHttpServer() as http.Server)
       .delete(`/test-cases/${id}`)

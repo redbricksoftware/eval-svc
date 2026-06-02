@@ -17,6 +17,5 @@
     "^class-transformer$": "<rootDir>/../node_modules/class-transformer",
     "^class-validator$": "<rootDir>/../node_modules/class-validator",
     "^reflect-metadata$": "<rootDir>/../node_modules/reflect-metadata"
-  },
-  "forceExit": true
+  }
 }

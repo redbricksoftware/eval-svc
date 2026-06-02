@@ -1,5 +1,6 @@
 import { DataSource } from 'typeorm';
 import { evalDataSource } from '../src/data-source.js';
+import { MIGRATIONS } from '../src/migrations/index.js';
 
 /**
  * Fresh-DB migration rehearsal. Builds the schema the way prod does — via
@@ -43,8 +44,12 @@ describe('migrations rehearsal (fresh DB)', () => {
     await ds.query('CREATE SCHEMA public');
 
     // UP — surfaces ordering bugs (index before its table, enum before type).
+    // Assert the EXACT migration count (not a `>= 4` floor that silently passes
+    // when a migration is dropped from MIGRATIONS). This DB is shared with the
+    // other e2e suites but jest runs them serially (maxWorkers:1), so the
+    // DROP SCHEMA below cannot collide with a sibling suite.
     const applied = await ds.runMigrations({ transaction: 'all' });
-    expect(applied.length).toBeGreaterThanOrEqual(4);
+    expect(applied.length).toBe(MIGRATIONS.length);
 
     // Core tables exist after up().
     const tables: Array<{ table_name: string }> = await ds.query(
