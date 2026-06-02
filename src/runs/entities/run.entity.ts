@@ -19,8 +19,10 @@ export class RunEntity {
   @Column('uuid')
   testCaseId!: string;
 
+  // N3: wrap in Relation<T> (house rule) — erased at runtime, kills the eager
+  // design:type class reference that can TDZ-crash circular ESM imports.
   @ManyToOne(() => TestCaseEntity, { onDelete: 'CASCADE' })
-  testCase!: TestCaseEntity;
+  testCase!: Relation<TestCaseEntity>;
 
   @Column({ type: 'jsonb' })
   testCaseSnapshot!: unknown;

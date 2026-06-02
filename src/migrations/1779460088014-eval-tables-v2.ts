@@ -106,13 +106,15 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP TABLE "run_cells"`);
-    await queryRunner.query(`DROP TABLE "runs"`);
-    await queryRunner.query(`DROP TABLE "test_cases"`);
-    await queryRunner.query(`DROP TYPE "eval_provider_enum"`);
-    await queryRunner.query(`DROP TYPE "eval_run_cell_status_enum"`);
-    await queryRunner.query(`DROP TYPE "eval_run_status_enum"`);
-    await queryRunner.query(`DROP TYPE "eval_run_kind_enum"`);
-    await queryRunner.query(`DROP TYPE "eval_type_enum"`);
+    // N2: IF EXISTS so a re-run / partial revert doesn't throw (aligns with the
+    // settings migration's DROP TABLE IF EXISTS).
+    await queryRunner.query(`DROP TABLE IF EXISTS "run_cells"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "runs"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "test_cases"`);
+    await queryRunner.query(`DROP TYPE IF EXISTS "eval_provider_enum"`);
+    await queryRunner.query(`DROP TYPE IF EXISTS "eval_run_cell_status_enum"`);
+    await queryRunner.query(`DROP TYPE IF EXISTS "eval_run_status_enum"`);
+    await queryRunner.query(`DROP TYPE IF EXISTS "eval_run_kind_enum"`);
+    await queryRunner.query(`DROP TYPE IF EXISTS "eval_type_enum"`);
   }
 }
