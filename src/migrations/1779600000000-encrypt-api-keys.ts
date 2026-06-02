@@ -1,10 +1,9 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { encryptKey, decryptKey } from '../settings/crypto/eval-key-crypto.js';
-
-/** True when the stored value is already in the `iv:tag:ct` envelope. */
-function looksEncrypted(value: string): boolean {
-  return value.split(':').length === 3;
-}
+import {
+  encryptKey,
+  decryptKey,
+  isEncrypted,
+} from '../settings/crypto/eval-key-crypto.js';
 
 /**
  * Backfills existing plaintext provider API keys in `eval_settings` to the
@@ -23,7 +22,7 @@ export class EncryptApiKeys1779600000000 implements MigrationInterface {
     }>;
     for (const r of rows) {
       const enc = (v: string | null): string | null =>
-        v && !looksEncrypted(v) ? encryptKey(v) : v;
+        v && !isEncrypted(v) ? encryptKey(v) : v;
       await qr.query(
         `UPDATE eval_settings SET "anthropicApiKey"=$1, "openaiApiKey"=$2, "geminiApiKey"=$3 WHERE id=$4`,
         [
@@ -47,7 +46,7 @@ export class EncryptApiKeys1779600000000 implements MigrationInterface {
     }>;
     for (const r of rows) {
       const dec = (v: string | null): string | null =>
-        v && looksEncrypted(v) ? decryptKey(v) : v;
+        v && isEncrypted(v) ? decryptKey(v) : v;
       await qr.query(
         `UPDATE eval_settings SET "anthropicApiKey"=$1, "openaiApiKey"=$2, "geminiApiKey"=$3 WHERE id=$4`,
         [

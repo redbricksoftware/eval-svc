@@ -10,14 +10,51 @@ import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
  * Wire format: `base64(iv[12]) : base64(tag[16]) : base64(ciphertext)`.
  */
 
+// Wire-format segment byte lengths (AES-256-GCM): 96-bit IV, 128-bit auth tag.
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const KEY_BYTES = 32;
+
 function key(): Buffer {
   const hex = process.env.EVAL_ENCRYPTION_KEY;
-  if (!hex || hex.length !== 64) {
+  // M15: validate hex CONTENT, not just length. A 64-char value with non-hex
+  // characters passes a length check but `Buffer.from(badHex, 'hex')` silently
+  // truncates at the first invalid pair, yielding a <32-byte (weakened) key.
+  if (!hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error(
       'EVAL_ENCRYPTION_KEY must be a 64-char (32-byte) hex string',
     );
   }
-  return Buffer.from(hex, 'hex');
+  const buf = Buffer.from(hex, 'hex');
+  if (buf.length !== KEY_BYTES) {
+    throw new Error(
+      `EVAL_ENCRYPTION_KEY must decode to exactly ${KEY_BYTES} bytes`,
+    );
+  }
+  return buf;
+}
+
+/**
+ * H18: strict ciphertext-envelope detection. The previous heuristic only counted
+ * colons, so a plaintext key containing two colons was misclassified as already
+ * encrypted (left in plaintext forever, or crashed decrypt on a GCM tag
+ * mismatch). A value is encrypted iff it is exactly three base64 segments AND
+ * segment-1 decodes to a 12-byte IV AND segment-2 decodes to a 16-byte GCM tag.
+ * Shared across the service decrypt path and the backfill migration so all three
+ * call sites agree on what "encrypted" means.
+ */
+export function isEncrypted(value: string): boolean {
+  const parts = value.split(':');
+  if (parts.length !== 3) return false;
+  const [ivB, tagB] = parts;
+  // node's base64 decoder is lenient (it ignores stray chars), so we re-encode
+  // and compare to confirm each segment is valid, canonical base64.
+  const iv = Buffer.from(ivB, 'base64');
+  const tag = Buffer.from(tagB, 'base64');
+  if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) return false;
+  return (
+    iv.toString('base64') === ivB && tag.toString('base64') === tagB
+  );
 }
 
 export function encryptKey(plain: string): string {
