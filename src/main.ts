@@ -75,6 +75,13 @@ async function bootstrap() {
   );
   app.useGlobalGuards(new InternalGuard());
 
+  // H1: enable Nest lifecycle hooks so SIGTERM/SIGINT trigger onModuleDestroy /
+  // onApplicationShutdown. Without this, @nestjs/bullmq's BullExplorer never
+  // closes its workers, every provider's OnModuleDestroy is skipped, and each
+  // pod roll leaks MCP sessions, SSE subscribers, and BullMQ/Redis connections
+  // (and mid-flight jobs aren't drained). Must be set before listen().
+  app.enableShutdownHooks();
+
   // Swagger exposes the full API surface with no auth at /docs. Only mount it
   // outside production so it can never be reached on the prod service.
   if (process.env.NODE_ENV !== 'production') {

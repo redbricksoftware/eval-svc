@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { RunsService } from '../runs/runs.service.js';
@@ -12,7 +12,10 @@ import {
 // finalize job must run at a time to avoid double-COMPLETED races.
 @Processor(EVAL_RUN_FINALIZE_QUEUE, { concurrency: 1 })
 @Injectable()
-export class EvalRunFinalizeWorker extends WorkerHost {
+export class EvalRunFinalizeWorker
+  extends WorkerHost
+  implements OnModuleDestroy
+{
   private readonly log = new Logger(EvalRunFinalizeWorker.name);
 
   constructor(
@@ -20,6 +23,12 @@ export class EvalRunFinalizeWorker extends WorkerHost {
     private readonly sseEventBus: SseEventBus,
   ) {
     super();
+  }
+
+  // H3: close the BullMQ worker on module destroy (defense-in-depth alongside
+  // BullExplorer's onApplicationShutdown, now active via H1's shutdown hooks).
+  async onModuleDestroy(): Promise<void> {
+    await this.worker.close();
   }
 
   async process(job: Job<RunFinalizePayload>): Promise<void> {
