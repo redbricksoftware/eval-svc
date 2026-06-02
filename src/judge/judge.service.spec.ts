@@ -58,6 +58,41 @@ describe('JudgeService', () => {
     expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
   });
 
+  it('does NOT pass on a stringy "false" equivalent — treats it as unavailable (L10)', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [
+        {
+          name: 'record_verdict',
+          // A model that emits the boolean as a STRING. Boolean("false") was
+          // truthy under the old code; z.boolean() rejects it.
+          args: { equivalent: 'false', reasoning: 'stringy' },
+        },
+      ],
+    });
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'a',
+      actual: 'b',
+      capturedToolName: 'noop',
+    });
+    expect(verdict.equivalent).toBe(false);
+    expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
+  });
+
+  it('rejects a missing reasoning field as unavailable (L10)', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [{ name: 'record_verdict', args: { equivalent: true } }],
+    });
+    const judge = build(driver);
+    const verdict = await judge.judge({
+      expected: 'a',
+      actual: 'a',
+      capturedToolName: 'noop',
+    });
+    expect(verdict.equivalent).toBe(false);
+    expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
+  });
+
   it('returns equivalent=false when no tool call returned', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
       toolCalls: [],
