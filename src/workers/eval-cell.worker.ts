@@ -17,6 +17,7 @@ import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js'
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError } from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
+import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
@@ -145,7 +146,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           [runId],
         );
         this.sseEventBus.publish(runId, {
-          type: 'cell.completed',
+          type: SSE_EVENT.CELL_COMPLETED,
           data: {
             cellId,
             status: EvalRunCellStatusENUM.ERRORED,
@@ -170,7 +171,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       startedAt: new Date(),
     });
     this.sseEventBus.publish(runId, {
-      type: 'cell.status',
+      type: SSE_EVENT.CELL_STATUS,
       data: { cellId, status: EvalRunCellStatusENUM.RUNNING },
     });
 
@@ -289,7 +290,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
         // 7. Emit SSE event
         this.sseEventBus.publish(runId, {
-          type: 'cell.completed',
+          type: SSE_EVENT.CELL_COMPLETED,
           data: {
             cellId,
             status,
@@ -335,7 +336,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         );
 
         this.sseEventBus.publish(runId, {
-          type: 'cell.completed',
+          type: SSE_EVENT.CELL_COMPLETED,
           data: {
             cellId,
             status: EvalRunCellStatusENUM.ERRORED,
@@ -435,7 +436,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       );
 
       this.sseEventBus.publish(runId, {
-        type: 'cell.completed',
+        type: SSE_EVENT.CELL_COMPLETED,
         data: {
           cellId: sibling.id,
           status: EvalRunCellStatusENUM.ERRORED,

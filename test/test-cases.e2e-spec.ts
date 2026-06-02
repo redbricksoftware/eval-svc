@@ -1,9 +1,8 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import * as http from 'node:http';
-import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
+import { bootstrapTestApp } from './bootstrap-test-app.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
@@ -28,28 +27,10 @@ describe('test-cases e2e', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    // DB safety is owned centrally by test/e2e-setup.ts (fail-closed assert on
-    // DB_NAME), which runs before this file imports data-source.ts. Setting
-    // DB_NAME here would be too late to matter anyway.
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    // Build the schema via migrations, NOT synchronize(true). synchronize
-    // derives DDL from entities and silently skips migrations, masking
-    // ordering bugs (memory: "TypeORM synchronize masks migration ordering").
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
-
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-    app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    await app.init();
+    // N11: shared bring-up — mirrors main.ts pipe config, rebuilds the schema via
+    // migrations (NOT synchronize, which masks ordering bugs). DB safety is owned
+    // centrally by test/e2e-setup.ts (fail-closed assert on DB_NAME).
+    app = await bootstrapTestApp();
   });
 
   afterAll(async () => {
