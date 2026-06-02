@@ -77,10 +77,10 @@ describe('TestCasesService', () => {
     expect(created.models).toHaveLength(1);
   });
 
-  it('rejects when invariants violated (AGENT with expectedJson)', async () => {
+  it('rejects when invariants violated (RUBRIC with expectedJson)', async () => {
     const f = {
       ...fixture(),
-      evalType: EvalTypeENUM.AGENT,
+      evalType: EvalTypeENUM.RUBRIC,
       expectedJson: { x: 1 },
       evalPrompt: 'judge',
     };
