@@ -2,6 +2,10 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import { EvalSettingsResolved } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { CatalogService } from './catalog.service.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
+import type {
+  CatalogModelSummary,
+  TokenSvcRatesClient,
+} from '../costCalculator/token-svc-rates.client.js';
 
 /**
  * Stub EvalSettingsService.getResolved(). The catalog now reads provider
@@ -25,10 +29,29 @@ function makeSettings(
   } as unknown as EvalSettingsService;
 }
 
+/**
+ * Stub TokenSvcRatesClient. By default `listModels` returns null (token-svc
+ * unconfigured/unreachable), so the catalog uses its STATIC cloud fallback
+ * lists — which is what the existing assertions expect. Pass a `listModels` to
+ * exercise the token-svc-sourced menu.
+ */
+function makeRatesClient(
+  listModels: (
+    p: EvalProviderENUM,
+  ) => Promise<CatalogModelSummary[] | null> = () => Promise.resolve(null),
+): TokenSvcRatesClient {
+  return {
+    isConfigured: () => false,
+    listModels,
+    getRate: () => Promise.resolve(null),
+  } as unknown as TokenSvcRatesClient;
+}
+
 describe('CatalogService', () => {
   it('returns all 4 providers', async () => {
     const service = new CatalogService(
       makeSettings({ anthropicApiKey: 'sk-test' }),
+      makeRatesClient(),
     );
     const catalog = await service.getCatalog();
     const providers = catalog.providers.map((p) => p.provider);
@@ -41,6 +64,7 @@ describe('CatalogService', () => {
   it('marks Anthropic as configured when the DB has an API key', async () => {
     const service = new CatalogService(
       makeSettings({ anthropicApiKey: 'sk-test' }),
+      makeRatesClient(),
     );
     const catalog = await service.getCatalog();
     const anthropic = catalog.providers.find(
@@ -50,7 +74,7 @@ describe('CatalogService', () => {
   });
 
   it('marks Anthropic as not configured when the DB key is missing', async () => {
-    const service = new CatalogService(makeSettings());
+    const service = new CatalogService(makeSettings(), makeRatesClient());
     const catalog = await service.getCatalog();
     const anthropic = catalog.providers.find(
       (p) => p.provider === EvalProviderENUM.ANTHROPIC,
@@ -58,8 +82,8 @@ describe('CatalogService', () => {
     expect(anthropic.configured).toBe(false);
   });
 
-  it('returns static models for cloud providers', async () => {
-    const service = new CatalogService(makeSettings());
+  it('falls back to static cloud models when token-svc is not configured', async () => {
+    const service = new CatalogService(makeSettings(), makeRatesClient());
     const catalog = await service.getCatalog();
     const anthropic = catalog.providers.find(
       (p) => p.provider === EvalProviderENUM.ANTHROPIC,
@@ -68,8 +92,27 @@ describe('CatalogService', () => {
     expect(anthropic.models[0].modelId).toBeTruthy();
   });
 
+  it('sources cloud models from token-svc when it lists them (source of truth)', async () => {
+    const service = new CatalogService(
+      makeSettings(),
+      makeRatesClient((p) =>
+        Promise.resolve(
+          p === EvalProviderENUM.OPENAI
+            ? [{ modelId: 'gpt-5', label: 'GPT-5' }]
+            : null,
+        ),
+      ),
+    );
+    const catalog = await service.getCatalog();
+    const openai = catalog.providers.find(
+      (p) => p.provider === EvalProviderENUM.OPENAI,
+    )!;
+    // token-svc's list wins — exactly its models, not the static fallback.
+    expect(openai.models).toEqual([{ modelId: 'gpt-5', label: 'GPT-5' }]);
+  });
+
   it('ollama not configured when the DB ollamaBaseUrl is null', async () => {
-    const service = new CatalogService(makeSettings());
+    const service = new CatalogService(makeSettings(), makeRatesClient());
     const catalog = await service.getCatalog();
     const ollama = catalog.providers.find(
       (p) => p.provider === EvalProviderENUM.OLLAMA,
@@ -78,9 +121,42 @@ describe('CatalogService', () => {
     expect(ollama.models).toHaveLength(0);
   });
 
+  it('discovers Ollama models live (NOT from token-svc) even when token-svc lists cloud models', async () => {
+    const dbUrl = 'http://ollama.internal:11434';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      // token-svc lists cloud models, but Ollama must still come from the live
+      // server probe — token-svc can't reach the local Ollama box.
+      const service = new CatalogService(
+        makeSettings({ ollamaBaseUrl: dbUrl }),
+        makeRatesClient(() =>
+          Promise.resolve([{ modelId: 'gpt-5', label: 'GPT-5' }]),
+        ),
+      );
+      const catalog = await service.getCatalog();
+      const ollama = catalog.providers.find(
+        (p) => p.provider === EvalProviderENUM.OLLAMA,
+      )!;
+      expect(ollama.models.map((m) => m.modelId)).toContain('qwen3:latest');
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${dbUrl}/api/tags`,
+        expect.anything(),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('keeps the prior cached models when a forced refresh throws (M9)', async () => {
     const dbUrl = 'http://ollama.internal:11434';
-    const service = new CatalogService(makeSettings({ ollamaBaseUrl: dbUrl }));
+    const service = new CatalogService(
+      makeSettings({ ollamaBaseUrl: dbUrl }),
+      makeRatesClient(),
+    );
 
     // 1. First probe succeeds and populates the cache.
     const okSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -128,6 +204,7 @@ describe('CatalogService', () => {
     try {
       const service = new CatalogService(
         makeSettings({ ollamaBaseUrl: dbUrl }),
+        makeRatesClient(),
       );
       const catalog = await service.getCatalog();
       const ollama = catalog.providers.find(

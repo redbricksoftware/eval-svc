@@ -7,6 +7,7 @@ import {
 } from '@kineticflux/shared-dto/eval/catalog.dto';
 import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
+import { TokenSvcRatesClient } from '../costCalculator/token-svc-rates.client.js';
 
 interface CachedOllamaModels {
   models: CatalogModelDTO[];
@@ -50,7 +51,10 @@ export class CatalogService {
   private readonly log = new Logger(CatalogService.name);
   private ollamaCache: CachedOllamaModels | null = null;
 
-  constructor(private readonly settings: EvalSettingsService) {}
+  constructor(
+    private readonly settings: EvalSettingsService,
+    private readonly ratesClient: TokenSvcRatesClient,
+  ) {}
 
   async getCatalog(): Promise<CatalogResponseDTO> {
     // Source of truth is the eval_settings DB row (seeded once from env at
@@ -60,25 +64,39 @@ export class CatalogService {
     const resolved = await this.settings.getResolved();
     const providers: CatalogProviderDTO[] = [];
 
+    // Cloud-provider model menus come from token-svc's catalog (the platform
+    // source of truth) when it's configured/reachable, else the static fallback
+    // lists. Ollama is NOT sourced here — it's discovered live from the Ollama
+    // server below (token-svc can't reach a user's local Ollama box).
+
     // Anthropic
     providers.push({
       provider: EvalProviderENUM.ANTHROPIC,
       configured: Boolean(resolved.anthropicApiKey),
-      models: STATIC_ANTHROPIC_MODELS,
+      models: await this.cloudModels(
+        EvalProviderENUM.ANTHROPIC,
+        STATIC_ANTHROPIC_MODELS,
+      ),
     });
 
     // OpenAI
     providers.push({
       provider: EvalProviderENUM.OPENAI,
       configured: Boolean(resolved.openaiApiKey),
-      models: STATIC_OPENAI_MODELS,
+      models: await this.cloudModels(
+        EvalProviderENUM.OPENAI,
+        STATIC_OPENAI_MODELS,
+      ),
     });
 
     // Gemini
     providers.push({
       provider: EvalProviderENUM.GEMINI,
       configured: Boolean(resolved.geminiApiKey),
-      models: STATIC_GEMINI_MODELS,
+      models: await this.cloudModels(
+        EvalProviderENUM.GEMINI,
+        STATIC_GEMINI_MODELS,
+      ),
     });
 
     // Ollama
@@ -95,6 +113,22 @@ export class CatalogService {
     const dto = new CatalogResponseDTO();
     dto.providers = providers;
     return dto;
+  }
+
+  /**
+   * Cloud-provider model menu from token-svc's catalog, or the static fallback
+   * when token-svc is unconfigured/unreachable (`listModels` → null). When
+   * token-svc IS reachable its list wins even if shorter — it's the source of
+   * truth, so a model retired in token-svc disappears from the picker. (Not for
+   * Ollama: that menu is discovered live from the Ollama server.)
+   */
+  private async cloudModels(
+    provider: EvalProviderENUM,
+    fallback: CatalogModelDTO[],
+  ): Promise<CatalogModelDTO[]> {
+    const live = await this.ratesClient.listModels(provider);
+    if (live === null) return fallback;
+    return live.map((m) => ({ modelId: m.modelId, label: m.label }));
   }
 
   async refreshOllamaCache(): Promise<void> {

@@ -9,6 +9,8 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 function catalogResponse(
   items: Array<{
     slug: string;
+    displayName?: string;
+    isActive?: boolean;
     currentPrice: {
       inputMicroCentsPerToken: string;
       outputMicroCentsPerToken: string;
@@ -176,14 +178,111 @@ describe('TokenSvcRatesClient', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('never fetches for OLLAMA (local/free, unmapped)', async () => {
+  it('prices OLLAMA via token-svc (mapped to the ollama llm slug)', async () => {
     configure();
-    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      catalogResponse([
+        {
+          slug: 'llama3.1:70b',
+          currentPrice: {
+            inputMicroCentsPerToken: '50',
+            outputMicroCentsPerToken: '50',
+          },
+        },
+      ]),
+    );
 
     const client = new TokenSvcRatesClient();
-    expect(
-      await client.getRate(EvalProviderENUM.OLLAMA, 'qwen3:latest'),
-    ).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    const rate = await client.getRate(EvalProviderENUM.OLLAMA, 'llama3.1:70b');
+
+    expect(rate).toEqual({
+      inUsdPer1M: 0.5,
+      outUsdPer1M: 0.5,
+      cachedUsdPer1M: undefined,
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('llm=ollama'),
+      expect.anything(),
+    );
+  });
+
+  describe('listModels', () => {
+    it('returns null when token-svc is not configured', async () => {
+      delete process.env.TOKEN_SVC_BASE_URL;
+      delete process.env.TOKEN_SVC_ADMIN_KEY;
+      const client = new TokenSvcRatesClient();
+      expect(await client.listModels(EvalProviderENUM.OPENAI)).toBeNull();
+    });
+
+    it('returns active models with their display labels', async () => {
+      configure();
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        catalogResponse([
+          {
+            slug: 'gpt-5',
+            displayName: 'GPT-5',
+            currentPrice: {
+              inputMicroCentsPerToken: '250',
+              outputMicroCentsPerToken: '1000',
+            },
+          },
+        ]),
+      );
+
+      const client = new TokenSvcRatesClient();
+      expect(await client.listModels(EvalProviderENUM.OPENAI)).toEqual([
+        { modelId: 'gpt-5', label: 'GPT-5' },
+      ]);
+    });
+
+    it('filters out inactive (retired) models', async () => {
+      configure();
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        catalogResponse([
+          {
+            slug: 'gpt-5',
+            displayName: 'GPT-5',
+            isActive: true,
+            currentPrice: {
+              inputMicroCentsPerToken: '250',
+              outputMicroCentsPerToken: '1000',
+            },
+          },
+          {
+            slug: 'gpt-legacy',
+            displayName: 'GPT Legacy',
+            isActive: false,
+            currentPrice: {
+              inputMicroCentsPerToken: '100',
+              outputMicroCentsPerToken: '200',
+            },
+          },
+        ]),
+      );
+
+      const client = new TokenSvcRatesClient();
+      const models = await client.listModels(EvalProviderENUM.OPENAI);
+      expect(models).toEqual([{ modelId: 'gpt-5', label: 'GPT-5' }]);
+    });
+
+    it('falls back to the slug as label when displayName is absent', async () => {
+      configure();
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        catalogResponse([
+          {
+            slug: 'gpt-5',
+            currentPrice: {
+              inputMicroCentsPerToken: '250',
+              outputMicroCentsPerToken: '1000',
+            },
+          },
+        ]),
+      );
+
+      const client = new TokenSvcRatesClient();
+      expect(await client.listModels(EvalProviderENUM.OPENAI)).toEqual([
+        { modelId: 'gpt-5', label: 'gpt-5' },
+      ]);
+    });
   });
 });

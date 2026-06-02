@@ -14,6 +14,12 @@ import { MAX_OUTPUT_TOKENS } from '../llmMcpClient/drivers/output-budget.js';
  * identical to `LocalCostCalculator`; only rate resolution differs, so both
  * share `rate-math.ts`.
  *
+ * Ollama is NOT short-circuited to free here: token-svc prices Ollama too (so
+ * ops can charge local compute), so resolveRate consults the live catalog like
+ * any other provider. `rateFor` returns an explicit $0 OLLAMA floor, so an
+ * un-priced Ollama model still resolves to free (never null/fail-closed) — but
+ * a token-svc-priced Ollama model flows its cost through.
+ *
  * Bound to `COST_CALCULATOR_TOKEN` only when token-svc is configured (see
  * CostCalculatorModule); otherwise the module uses LocalCostCalculator, so this
  * class is never exercised without a token-svc target.
@@ -22,7 +28,11 @@ import { MAX_OUTPUT_TOKENS } from '../llmMcpClient/drivers/output-budget.js';
 export class TokenSvcCostCalculator implements CostCalculator {
   constructor(private readonly ratesClient: TokenSvcRatesClient) {}
 
-  /** Live rate, then static table, then null. */
+  /**
+   * Live rate, then static table, then null. For Ollama the static table always
+   * yields a $0 floor (never null), so Ollama is priced-or-free, never
+   * fail-closed.
+   */
   private async resolveRate(
     provider: EvalProviderENUM,
     modelId: string,
@@ -32,7 +42,6 @@ export class TokenSvcCostCalculator implements CostCalculator {
   }
 
   async calculateCost(input: CostCalcInput): Promise<number | null> {
-    if (input.provider === EvalProviderENUM.OLLAMA) return 0;
     const rate = await this.resolveRate(input.provider, input.modelId);
     if (!rate) return null;
     return costFromRate(rate, input.tokens);
@@ -44,7 +53,6 @@ export class TokenSvcCostCalculator implements CostCalculator {
     promptChars: number;
     expectedOutputTokens?: number;
   }): Promise<number | null> {
-    if (input.provider === EvalProviderENUM.OLLAMA) return 0;
     const rate = await this.resolveRate(input.provider, input.modelId);
     if (!rate) return null;
     return estimateFromRate(
