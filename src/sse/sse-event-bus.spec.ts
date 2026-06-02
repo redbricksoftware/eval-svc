@@ -57,6 +57,80 @@ describe('SseEventBus', () => {
     ).not.toThrow();
   });
 
+  describe('M4 — snapshot on subscribe', () => {
+    it('emits a non-terminal snapshot first, then live events', (done) => {
+      const events: Array<{ type: string }> = [];
+      const sub = bus
+        .subscribe('run-snap', {
+          type: 'run.snapshot',
+          data: { runId: 'run-snap', status: 'RUNNING', completedCells: 1 },
+        })
+        .subscribe({
+          next: (e) => events.push(e as { type: string }),
+          complete: () => {
+            expect(events[0].type).toBe('run.snapshot');
+            expect(events[1].type).toBe('cell.completed');
+            expect(events[2].type).toBe('run.completed');
+            sub.unsubscribe();
+            done();
+          },
+        });
+
+      bus.publish('run-snap', {
+        type: 'cell.completed',
+        data: { cellId: 'c1' },
+      });
+      bus.publish('run-snap', {
+        type: 'run.completed',
+        data: { runId: 'run-snap', status: 'COMPLETED' },
+      });
+    });
+
+    it('a terminal snapshot delivers once and auto-completes (late connect after finalize)', (done) => {
+      const events: Array<{ type: string; data: string }> = [];
+      // The terminal snapshot completes synchronously during subscribe(), so we
+      // can't reference the returned subscription inside complete() — assert and
+      // finish there directly.
+      bus
+        .subscribe('run-done', {
+          type: 'run.completed',
+          data: { runId: 'run-done', status: 'COMPLETED', passedCells: 3 },
+        })
+        .subscribe({
+          next: (e) => events.push(e as { type: string; data: string }),
+          complete: () => {
+            // Only the terminal snapshot was delivered, then the stream closed.
+            expect(events).toHaveLength(1);
+            expect(events[0].type).toBe('run.completed');
+            const payload = JSON.parse(events[0].data) as Record<
+              string,
+              unknown
+            >;
+            expect(payload.status).toBe('COMPLETED');
+            expect(payload.passedCells).toBe(3);
+            done();
+          },
+        });
+    });
+
+    it('omitting the snapshot preserves the original live-only behavior', (done) => {
+      const events: Array<{ type: string }> = [];
+      const sub = bus.subscribe('run-nosnap').subscribe({
+        next: (e) => events.push(e as { type: string }),
+        complete: () => {
+          expect(events).toHaveLength(1);
+          expect(events[0].type).toBe('run.completed');
+          sub.unsubscribe();
+          done();
+        },
+      });
+      bus.publish('run-nosnap', {
+        type: 'run.completed',
+        data: { runId: 'run-nosnap', status: 'COMPLETED' },
+      });
+    });
+  });
+
   describe('toMessageEvent wire format', () => {
     // Regression: clients using fetch-event-source read the event type from
     // `JSON.parse(ev.data).type`, NOT from the SSE `event:` line. If `type` is

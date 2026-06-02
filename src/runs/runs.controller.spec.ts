@@ -1,0 +1,100 @@
+import { firstValueFrom, toArray } from 'rxjs';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { RunsController } from './runs.controller.js';
+import type { RunsService } from './runs.service.js';
+import type { RunCellsService } from '../run-cells/run-cells.service.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
+
+function makeRunDto(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'run-1',
+    status: EvalRunStatusENUM.RUNNING,
+    totalCells: 3,
+    completedCells: 1,
+    passedCells: 1,
+    failedCells: 0,
+    erroredCells: 0,
+    totalCostUsd: 0.42,
+    ...overrides,
+  };
+}
+
+describe('RunsController M4 — SSE snapshot on subscribe', () => {
+  let bus: SseEventBus;
+
+  afterEach(() => bus?.onModuleDestroy());
+
+  function build(getById: jest.Mock): RunsController {
+    bus = new SseEventBus();
+    return new RunsController(
+      { getById } as unknown as RunsService,
+      {} as unknown as RunCellsService,
+      bus,
+    );
+  }
+
+  it('emits a terminal run as a run.completed snapshot and auto-completes', async () => {
+    const getById = jest.fn().mockResolvedValue(
+      makeRunDto({
+        status: EvalRunStatusENUM.COMPLETED,
+        completedCells: 3,
+        passedCells: 2,
+        failedCells: 1,
+      }),
+    );
+    const controller = build(getById);
+
+    // toArray() resolves only because the terminal snapshot auto-completes.
+    const frames = await firstValueFrom(
+      controller.events('run-1').pipe(toArray()),
+    );
+
+    expect(frames).toHaveLength(1);
+    const payload = JSON.parse((frames[0] as { data: string }).data) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.type).toBe('run.completed');
+    expect(payload.status).toBe(EvalRunStatusENUM.COMPLETED);
+    expect(payload.passedCells).toBe(2);
+    expect(payload.failedCells).toBe(1);
+    expect(payload.totalCostUsd).toBe(0.42);
+  });
+
+  it('emits an in-progress run as a run.snapshot frame (does not auto-complete)', async () => {
+    const getById = jest
+      .fn()
+      .mockResolvedValue(makeRunDto({ status: EvalRunStatusENUM.RUNNING }));
+    const controller = build(getById);
+
+    const first = await firstValueFrom(controller.events('run-1'));
+    const payload = JSON.parse((first as { data: string }).data) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.type).toBe('run.snapshot');
+    expect(payload.status).toBe(EvalRunStatusENUM.RUNNING);
+    expect(payload.completedCells).toBe(1);
+  });
+
+  it('opens the stream without a snapshot when the run id is unknown', async () => {
+    const getById = jest.fn().mockRejectedValue(new Error('run not found'));
+    const controller = build(getById);
+
+    // No snapshot frame; the next live event is the first thing delivered.
+    const firstPromise = firstValueFrom(controller.events('missing'));
+    // Give the async snapshot fetch a tick to resolve to undefined + wire up.
+    await new Promise((r) => setTimeout(r, 5));
+    bus.publish('missing', {
+      type: 'run.completed',
+      data: { runId: 'missing', status: 'COMPLETED' },
+    });
+
+    const first = await firstPromise;
+    const payload = JSON.parse((first as { data: string }).data) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.type).toBe('run.completed');
+  });
+});

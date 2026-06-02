@@ -10,11 +10,18 @@ import {
   Sse,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Observable, finalize, tap } from 'rxjs';
+import { Observable, finalize, from, switchMap, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/eval/create-cell-on-run.dto';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { RunsService } from './runs.service.js';
 import { RunCellsService } from '../run-cells/run-cells.service.js';
-import { SseEventBus } from '../sse/sse-event-bus.js';
+import { SseEventBus, type SseEvent } from '../sse/sse-event-bus.js';
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<EvalRunStatusENUM> = new Set([
+  EvalRunStatusENUM.COMPLETED,
+  EvalRunStatusENUM.FAILED,
+  EvalRunStatusENUM.ABORTED,
+]);
 
 @ApiTags('runs')
 @Controller('runs')
@@ -96,13 +103,55 @@ export class RunsController {
   @ApiOperation({ summary: 'SSE stream for run events' })
   events(@Param('id') id: string): Observable<MessageEvent> {
     this.log.debug(`[SSE] @Sse endpoint hit runId=${id}`);
-    return this.sseEventBus.subscribe(id).pipe(
-      tap({
-        subscribe: () => this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
-        next: (ev) =>
-          this.log.debug(`[SSE] @Sse wire-frame runId=${id} type=${ev.type}`),
-      }),
-      finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
+    // M4: read the current run row and emit it as the first SSE frame, so a
+    // client connecting AFTER the run finished (the in-process Subject is gone
+    // by then) still learns the terminal status + final counters. The fetch is
+    // async, so flatMap it into the subscribe stream.
+    return from(this.buildSnapshot(id)).pipe(
+      switchMap((snapshot) =>
+        this.sseEventBus.subscribe(id, snapshot).pipe(
+          tap({
+            subscribe: () =>
+              this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
+            next: (ev) =>
+              this.log.debug(
+                `[SSE] @Sse wire-frame runId=${id} type=${ev.type}`,
+              ),
+          }),
+          finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
+        ),
+      ),
     );
+  }
+
+  /**
+   * M4: build the initial SSE snapshot frame from the current run row. A
+   * terminal run is framed as `run.completed` (identical shape to the finalize
+   * worker's live terminal event, so the client's terminal handler fires and
+   * the stream auto-completes); an in-progress run is framed as `run.snapshot`
+   * so the client can prime its counters without waiting for the next delta.
+   */
+  private async buildSnapshot(runId: string): Promise<SseEvent | undefined> {
+    try {
+      const run = await this.runsService.getById(runId);
+      const terminal = TERMINAL_RUN_STATUSES.has(run.status);
+      return {
+        type: terminal ? 'run.completed' : 'run.snapshot',
+        data: {
+          runId,
+          status: run.status,
+          totalCells: run.totalCells,
+          completedCells: run.completedCells,
+          passedCells: run.passedCells,
+          failedCells: run.failedCells,
+          erroredCells: run.erroredCells,
+          totalCostUsd: run.totalCostUsd,
+        },
+      };
+    } catch {
+      // Unknown run id (or a transient read error): subscribe without a
+      // snapshot so the stream still opens. The @Sse contract doesn't 404.
+      return undefined;
+    }
   }
 }

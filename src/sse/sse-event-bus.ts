@@ -30,14 +30,27 @@ export class SseEventBus implements OnModuleDestroy {
     }
   }
 
-  subscribe(runId: string): Observable<MessageEvent> {
+  /**
+   * Subscribe to a run's event stream.
+   *
+   * M4: `snapshot` is the current run row's state (status + counters), emitted
+   * to the new subscriber FIRST, before any live event. This closes a race:
+   * the in-process Subject only delivers events published AFTER a subscriber
+   * connects, and `run.completed` deletes the Subject entirely. A client that
+   * connects after the run finished would otherwise get a fresh empty Subject
+   * and a heartbeat forever, never learning the terminal status. With the
+   * snapshot it always learns the current state immediately; if the run is
+   * already terminal, the snapshot's `run.completed` type also auto-completes
+   * the stream (same handling as a live terminal event).
+   */
+  subscribe(runId: string, snapshot?: SseEvent): Observable<MessageEvent> {
     const isNew = !this.subjects.has(runId);
     if (isNew) {
       this.subjects.set(runId, new Subject<SseEvent>());
     }
     const subject = this.subjects.get(runId)!;
     this.log.debug(
-      `[SSE] subscribe runId=${runId} newSubject=${isNew} totalSubjects=${this.subjects.size}`,
+      `[SSE] subscribe runId=${runId} newSubject=${isNew} totalSubjects=${this.subjects.size} hasSnapshot=${snapshot !== undefined}`,
     );
 
     // Heartbeat every 30 seconds
@@ -46,6 +59,22 @@ export class SseEventBus implements OnModuleDestroy {
     );
 
     return new Observable<MessageEvent>((subscriber) => {
+      // M4: deliver the current-state snapshot before wiring the live stream.
+      // If the run is already terminal (run.completed), complete immediately —
+      // there will be no further live events.
+      if (snapshot) {
+        this.log.debug(
+          `[SSE] snapshot runId=${runId} type=${snapshot.type}`,
+        );
+        subscriber.next(this.toMessageEvent(snapshot));
+        if (snapshot.type === 'run.completed') {
+          subscriber.complete();
+          return () => {
+            this.log.debug(`[SSE] teardown (snapshot-terminal) runId=${runId}`);
+          };
+        }
+      }
+
       const events$ = subject.asObservable();
 
       const sub = events$.subscribe({
