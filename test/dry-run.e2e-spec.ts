@@ -136,11 +136,11 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     expect(cells).toHaveLength(0);
   });
 
-  it('200/201 when the model has no known rate (OLLAMA is free, guard skips)', async () => {
+  it('201 for OLLAMA (explicitly free — cost 0, guard passes) even under a tiny ceiling', async () => {
     const testCaseId = uuidv7();
     const runId = uuidv7();
-    // OLLAMA has no rate row -> estimateCost returns null -> guard skips, cell
-    // is created normally even under a tiny ceiling.
+    // OLLAMA is explicitly free: rateFor returns a zero rate -> estimate is 0,
+    // the guard passes (NOT fail-closed). Cell is created normally.
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
       { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
     ]);
@@ -157,6 +157,32 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
       [runId],
     );
     expect(cells).toHaveLength(1);
+  });
+
+  it('400 fail-closed for an UNKNOWN non-Ollama model rate (H12)', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    // A non-free provider model with no rate row -> estimate is null -> the
+    // guard fails closed (cannot enforce the ceiling) -> 400, no cell written.
+    await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-future-99' },
+    ]);
+    await insertRun(ds, runId, testCaseId);
+
+    const res = await request(app.getHttpServer() as http.Server)
+      .post(`/runs/${runId}/cells`)
+      .send({
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-future-99',
+      });
+
+    expect(res.status).toBe(400);
+
+    const cells = await ds.query<Array<{ id: string }>>(
+      `SELECT id FROM run_cells WHERE "runId" = $1`,
+      [runId],
+    );
+    expect(cells).toHaveLength(0);
   });
 
   it('400 from class-validator on invalid provider payload', async () => {

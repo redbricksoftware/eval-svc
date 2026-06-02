@@ -1,5 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { DryRunCostGuard } from './dry-run-cost-guard.js';
+import { MAX_OUTPUT_TOKENS } from './local-cost-calculator.js';
 
 /**
  * Minimal shape of a test case needed to estimate run cost. Kept structural so
@@ -32,8 +33,9 @@ export function promptCharsFor(tc: EstimableTestCase): number {
 /**
  * Assert that no single model in the run would exceed the configured hard
  * ceiling. Runs the DryRunCostGuard per model so one expensive model in an
- * otherwise-cheap set still trips the guard. Unknown rates are skipped by the
- * guard (it logs and returns), matching the per-cell COST_CALC_UNAVAILABLE path.
+ * otherwise-cheap set still trips the guard. A non-free model with an unknown
+ * rate makes the guard fail closed (H12). Each estimate includes a worst-case
+ * output-token budget so the estimate never under-counts (H13).
  */
 export async function assertRunWithinCeiling(
   guard: DryRunCostGuard,
@@ -46,6 +48,7 @@ export async function assertRunWithinCeiling(
       provider: model.provider,
       modelId: model.modelId,
       promptChars,
+      expectedOutputTokens: MAX_OUTPUT_TOKENS,
     });
   }
 }

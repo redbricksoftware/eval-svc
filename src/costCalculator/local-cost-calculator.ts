@@ -4,7 +4,14 @@ import { CostCalcInput, CostCalculator } from './cost-calculator.interface.js';
 import { rateFor } from './cost-rates.js';
 
 const CHARS_PER_TOKEN_HEURISTIC = 4;
-const DEFAULT_EXPECTED_OUTPUT_TOKENS = 256;
+
+/**
+ * Worst-case output token budget for a cost ESTIMATE (H13). The previous fixed
+ * 256 under-counted real tool-calling output and broke the "never
+ * under-estimate" invariant. 1024 matches the Anthropic driver's `max_tokens`
+ * cap and is the conservative upper bound a single cell can emit.
+ */
+export const MAX_OUTPUT_TOKENS = 1024;
 
 /**
  * Plan 2 shim. Plan 3 will replace this with an HTTP client to token-svc
@@ -41,8 +48,7 @@ export class LocalCostCalculator implements CostCalculator {
     const inputTokens = Math.ceil(
       input.promptChars / CHARS_PER_TOKEN_HEURISTIC,
     );
-    const outputTokens =
-      input.expectedOutputTokens ?? DEFAULT_EXPECTED_OUTPUT_TOKENS;
+    const outputTokens = input.expectedOutputTokens ?? MAX_OUTPUT_TOKENS;
     return Promise.resolve(
       (inputTokens / 1_000_000) * rate.inUsdPer1M +
         (outputTokens / 1_000_000) * rate.outUsdPer1M,
