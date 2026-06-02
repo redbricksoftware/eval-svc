@@ -2,9 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { CostCalcInput, CostCalculator } from './cost-calculator.interface.js';
 import { rateFor } from './cost-rates.js';
+import { costFromRate, estimateFromRate } from './rate-math.js';
 import { MAX_OUTPUT_TOKENS } from '../llmMcpClient/drivers/output-budget.js';
-
-const CHARS_PER_TOKEN_HEURISTIC = 4;
 
 /**
  * Worst-case output token budget for a cost ESTIMATE (H13). The previous fixed
@@ -16,26 +15,23 @@ const CHARS_PER_TOKEN_HEURISTIC = 4;
 export { MAX_OUTPUT_TOKENS };
 
 /**
- * Plan 2 shim. Plan 3 will replace this with an HTTP client to token-svc
- * /catalog/models behind the same `CostCalculator` interface (DI token
- * `COST_CALCULATOR_TOKEN`), so callers do not change.
+ * Static-table cost calculator (the "Plan 2 shim"). Rates come from the
+ * hand-maintained `cost-rates.ts` table. This stays the implementation bound to
+ * `COST_CALCULATOR_TOKEN` when token-svc is NOT configured, and also backs
+ * `TokenSvcCostCalculator`'s fallback path (`rateFor`) when token-svc doesn't
+ * price a given model. Cost math lives in `rate-math.ts`, shared with the live
+ * calculator so both compute identical numbers.
  */
 @Injectable()
 export class LocalCostCalculator implements CostCalculator {
-  // Not `async`: the body is synchronous (Plan 2 shim). The CostCalculator
-  // interface still returns a Promise because Plan 3 swaps in an HTTP client to
-  // token-svc, so callers stay async-agnostic.
+  // Not `async`: the body is synchronous (static table). The CostCalculator
+  // interface returns a Promise so the live token-svc calculator (which does
+  // async HTTP) is a drop-in behind the same DI token.
   calculateCost(input: CostCalcInput): Promise<number | null> {
     if (input.provider === EvalProviderENUM.OLLAMA) return Promise.resolve(0);
     const rate = rateFor(input.provider, input.modelId);
     if (!rate) return Promise.resolve(null);
-    const cached = input.tokens.cached ?? 0;
-    const inCost = (input.tokens.in / 1_000_000) * rate.inUsdPer1M;
-    const outCost = (input.tokens.out / 1_000_000) * rate.outUsdPer1M;
-    const cachedCost = rate.cachedUsdPer1M
-      ? (cached / 1_000_000) * rate.cachedUsdPer1M
-      : 0;
-    return Promise.resolve(inCost + outCost + cachedCost);
+    return Promise.resolve(costFromRate(rate, input.tokens));
   }
 
   estimateCost(input: {
@@ -47,13 +43,12 @@ export class LocalCostCalculator implements CostCalculator {
     if (input.provider === EvalProviderENUM.OLLAMA) return Promise.resolve(0);
     const rate = rateFor(input.provider, input.modelId);
     if (!rate) return Promise.resolve(null);
-    const inputTokens = Math.ceil(
-      input.promptChars / CHARS_PER_TOKEN_HEURISTIC,
-    );
-    const outputTokens = input.expectedOutputTokens ?? MAX_OUTPUT_TOKENS;
     return Promise.resolve(
-      (inputTokens / 1_000_000) * rate.inUsdPer1M +
-        (outputTokens / 1_000_000) * rate.outUsdPer1M,
+      estimateFromRate(
+        rate,
+        input.promptChars,
+        input.expectedOutputTokens ?? MAX_OUTPUT_TOKENS,
+      ),
     );
   }
 }
