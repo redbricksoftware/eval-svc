@@ -7,6 +7,7 @@ import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialE
 import { z } from 'zod';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
@@ -165,7 +166,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // Mark cell as RUNNING and run as RUNNING
     await this.cells.update(cellId, { status: EvalRunCellStatusENUM.RUNNING });
     await this.runs.update(runId, {
-      status: 'RUNNING' as never,
+      status: EvalRunStatusENUM.RUNNING,
       startedAt: new Date(),
     });
     this.sseEventBus.publish(runId, {

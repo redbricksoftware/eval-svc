@@ -2,16 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { CostCalcInput, CostCalculator } from './cost-calculator.interface.js';
 import { rateFor } from './cost-rates.js';
+import { MAX_OUTPUT_TOKENS } from '../llmMcpClient/drivers/output-budget.js';
 
 const CHARS_PER_TOKEN_HEURISTIC = 4;
 
 /**
  * Worst-case output token budget for a cost ESTIMATE (H13). The previous fixed
  * 256 under-counted real tool-calling output and broke the "never
- * under-estimate" invariant. 1024 matches the Anthropic driver's `max_tokens`
- * cap and is the conservative upper bound a single cell can emit.
+ * under-estimate" invariant. This is the SAME named const the Anthropic driver
+ * applies as its `max_tokens` cap (L5) — re-exported here so callers and the
+ * spec that already import it from this module keep working.
  */
-export const MAX_OUTPUT_TOKENS = 1024;
+export { MAX_OUTPUT_TOKENS };
 
 /**
  * Plan 2 shim. Plan 3 will replace this with an HTTP client to token-svc

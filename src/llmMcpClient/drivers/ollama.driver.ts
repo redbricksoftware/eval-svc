@@ -85,8 +85,22 @@ export class OllamaDriver implements LLMDriver {
     if (resp.status === 401 || resp.status === 403) {
       throw new DriverError('PROVIDER_AUTH_FAIL', `Ollama ${resp.status}`);
     }
-    if (resp.status >= 500)
-      throw new DriverError('PROVIDER_5XX', `Ollama ${resp.status}`);
+    if (resp.status >= 500) {
+      // L7: include the provider body so a 5xx isn't an opaque status code.
+      const body = await readBodySafely(resp);
+      throw new DriverError('PROVIDER_5XX', `Ollama ${resp.status}: ${body}`);
+    }
+    // L7: any OTHER non-OK 4xx (e.g. 400 bad request, 404 model-not-found) is a
+    // client error — bucket it as PROVIDER_BAD_REQUEST with the provider body,
+    // distinct from MODEL_TOOL_UNSUPPORTED (which is a tool-support inference
+    // from a 200 response). A missing model surfaces here, not as a 200.
+    if (!resp.ok) {
+      const body = await readBodySafely(resp);
+      throw new DriverError(
+        'PROVIDER_BAD_REQUEST',
+        `Ollama ${resp.status}: ${body}`,
+      );
+    }
 
     const raw: unknown = await resp.json();
     // M11: validate the fields we read against a minimal Zod schema.
@@ -119,5 +133,22 @@ export class OllamaDriver implements LLMDriver {
       },
       latencyMs: Date.now() - start,
     };
+  }
+}
+
+/**
+ * L7: read an error response body for inclusion in the DriverError message,
+ * bounded and crash-proof. Never throws (a body that's already consumed or a
+ * read error just yields '<no body>'); truncated so a large HTML error page
+ * can't bloat the persisted errorMessage.
+ */
+async function readBodySafely(resp: Response): Promise<string> {
+  const MAX = 500;
+  try {
+    const text = await resp.text();
+    if (!text) return '<no body>';
+    return text.length > MAX ? `${text.slice(0, MAX)}…` : text;
+  } catch {
+    return '<no body>';
   }
 }

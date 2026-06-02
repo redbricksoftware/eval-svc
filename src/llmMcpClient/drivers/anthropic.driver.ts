@@ -8,6 +8,7 @@ import {
 } from '../toolTranslator.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 import { AnthropicResponseSchema, safeParseResponse } from './response-schemas.js';
+import { MAX_OUTPUT_TOKENS } from './output-budget.js';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;
@@ -31,7 +32,8 @@ export class AnthropicDriver implements LLMDriver {
       raw = await client.messages.create(
         {
           model: opts.modelId,
-          max_tokens: 1024,
+          // L5: shared cap (also the cost estimator's worst-case output budget).
+          max_tokens: MAX_OUTPUT_TOKENS,
           system: opts.systemPrompt,
           messages: [{ role: 'user', content: opts.userPrompt }],
           tools: toAnthropicTools(opts.tools),
@@ -81,10 +83,15 @@ function mapAnthropicError(e: unknown): DriverError {
   const msg = (e as { message?: string })?.message ?? 'unknown anthropic error';
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
+  // L6: classify timeout/abort via SDK error CLASS, not message text. The
+  // composed effectiveSignal aborts on either the wall-clock timeout
+  // (APIConnectionTimeoutError) or a caller abort (APIUserAbortError); both are
+  // the timeout bucket here. isTimeoutAbort() still covers a raw TimeoutError
+  // DOMException surfaced without the SDK wrapper.
   if (
-    isTimeoutAbort(e) ||
-    msg.toLowerCase().includes('timeout') ||
-    (e as { name?: string })?.name === 'AbortError'
+    e instanceof Anthropic.APIConnectionTimeoutError ||
+    e instanceof Anthropic.APIUserAbortError ||
+    isTimeoutAbort(e)
   ) {
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
   }
