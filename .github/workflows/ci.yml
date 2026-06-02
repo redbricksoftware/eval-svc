@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # manual trigger for the DB-backed test + e2e tiers
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HUSKY: '0'
+  npm_config_fetch_retries: '5'
+  npm_config_fetch_retry_mintimeout: '20000'
+  npm_config_fetch_retry_maxtimeout: '120000'
+  npm_config_fetch_timeout: '600000'
+
+# Per-push: typecheck + build (infra-free). eval-svc's test + e2e tiers both connect to
+# an external Postgres (own DB kineticflux_eval_test; data-source migrationsRun:false)
+# and use Redis/BullMQ, so they run ONLY on manual dispatch with Postgres + Redis
+# service containers + a migration step. LINT not gated (no-unsafe-* burndown pending).
+# NOTE: the manual db-test/e2e jobs are authored from inspection (Postgres 18 + Redis 7
+# + REDIS_URL), not yet validated in CI — verify env on the first `Run workflow`.
+jobs:
+  check:
+    name: typecheck · build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '25'
+          cache: npm
+      - name: Authenticate git for private @kineticflux deps
+        run: |
+          for u in "https://github.com/" "git@github.com:" "ssh://git@github.com/"; do
+            git config --global --add url."https://x-access-token:${{ secrets.KINETICFLUX_DEPS_TOKEN }}@github.com/".insteadOf "$u"
+          done
+      - name: Install deps (retry — git-dep prepares are network-heavy, hit ECONNRESET)
+        run: |
+          for i in 1 2 3; do
+            npm ci && exit 0
+            echo "::warning::npm ci attempt $i failed; retrying in 20s"
+            sleep 20
+          done
+          echo "::error::npm ci failed after 3 attempts"; exit 1
+      - run: npm run typecheck
+      - run: npm run build
+
+  db-tests:
+    name: test + e2e (manual — postgres + redis)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: kineticflux_eval_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: kineticflux_eval_test
+      DB_READ_NAME: kineticflux_eval_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '25'
+          cache: npm
+      - name: Authenticate git for private @kineticflux deps
+        run: |
+          for u in "https://github.com/" "git@github.com:" "ssh://git@github.com/"; do
+            git config --global --add url."https://x-access-token:${{ secrets.KINETICFLUX_DEPS_TOKEN }}@github.com/".insteadOf "$u"
+          done
+      - name: Install deps (retry — git-dep prepares are network-heavy, hit ECONNRESET)
+        run: |
+          for i in 1 2 3; do
+            npm ci && exit 0
+            echo "::warning::npm ci attempt $i failed; retrying in 20s"
+            sleep 20
+          done
+          echo "::error::npm ci failed after 3 attempts"; exit 1
+      - name: Migrate the test DB
+        run: npm run migration:run
+      - name: Unit tests (DB-backed)
+        run: npm test
+      - name: E2E tests (DB-backed; MCP server+client loop)
+        run: npm run test:e2e
