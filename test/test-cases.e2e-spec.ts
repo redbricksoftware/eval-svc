@@ -147,13 +147,66 @@ describe('test-cases e2e', () => {
     expect(body.message).toBeDefined();
   });
 
-  it('rejects when invariants violated (AGENT must have null expectedJson)', async () => {
+  it('rejects when invariants violated (RUBRIC must have null expectedJson)', async () => {
     const bad = {
       ...sample,
-      name: 'agent-mismatch',
-      evalType: EvalTypeENUM.AGENT,
+      name: 'rubric-mismatch',
+      evalType: EvalTypeENUM.RUBRIC,
       expectedJson: { x: 1 },
       evalPrompt: 'judge it',
+    };
+    await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-User-Id', 'e2e-user')
+      .send(bad)
+      .expect(400);
+  });
+
+  it('creates a TEXT_CLOSE test case with a gold expectedText (H15)', async () => {
+    const textClose = {
+      name: 'text-close-happy',
+      description: 'extract a name and judge against a gold reference',
+      systemPrompt: 'Output only the name as "Last, First".',
+      userPrompt: 'Extract the name.',
+      inputData: 'Contact Jane Smith.',
+      evalType: EvalTypeENUM.TEXT_CLOSE,
+      expectedText: 'Smith, Jane',
+      models: [
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      ],
+      tags: ['text-close'],
+      enabled: true,
+    };
+    const created = await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-User-Id', 'e2e-user')
+      .send(textClose)
+      .expect(201);
+    const body = created.body as TestCaseBody & {
+      evalType: string;
+      expectedText: string | null;
+      expectedJson: unknown;
+    };
+    expect(body.evalType).toBe(EvalTypeENUM.TEXT_CLOSE);
+    expect(body.expectedText).toBe('Smith, Jane');
+    expect(body.expectedJson).toBeNull();
+
+    // Clean up so it doesn't leak into sibling list assertions.
+    await request(app.getHttpServer() as http.Server)
+      .delete(`/test-cases/${body.id}`)
+      .expect(204);
+  });
+
+  it('rejects a TEXT_CLOSE test case missing expectedText (H15)', async () => {
+    const bad = {
+      name: 'text-close-missing-gold',
+      systemPrompt: 'Output a name.',
+      userPrompt: 'Extract the name.',
+      inputData: 'Contact Jane Smith.',
+      evalType: EvalTypeENUM.TEXT_CLOSE,
+      models: [
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      ],
     };
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')

@@ -14,6 +14,7 @@ import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
 const CANONICAL_TEST_CASE_ID = '019e507e-bc3b-7057-bfe7-3e5384d0a96a';
+const TEXT_CLOSE_TEST_CASE_ID = '019e507e-bc3b-7057-bfe7-3e5384d0a96b';
 
 const canonicalTestCase: Partial<TestCaseEntity> = {
   id: CANONICAL_TEST_CASE_ID,
@@ -44,28 +45,52 @@ const canonicalTestCase: Partial<TestCaseEntity> = {
   enabled: true,
 };
 
+// H15 — TEXT_CLOSE demo: judge a text output against a gold reference held in
+// `expectedText` (not expectedJson). evalPrompt is optional extra criteria.
+const textCloseTestCase: Partial<TestCaseEntity> = {
+  id: TEXT_CLOSE_TEST_CASE_ID,
+  name: 'smoke-test-text-close',
+  description:
+    'Canonical eval-svc dev TEXT_CLOSE fixture — extract a full name as "Last, First" and judge it against a gold reference. Re-seedable via `npm run seed:dev`.',
+  systemPrompt: 'You extract names. Output only the name as "Last, First".',
+  userPrompt: 'Extract the full name from the message.',
+  inputData: 'Please contact Jane Smith about the renewal.',
+  evalType: EvalTypeENUM.TEXT_CLOSE,
+  expectedJson: null,
+  expectedText: 'Smith, Jane',
+  evalPrompt: null,
+  models: [{ provider: EvalProviderENUM.OLLAMA, modelId: 'llama3.1:8b' }],
+  fieldOverrides: null,
+  tags: ['smoke', 'text-close'],
+  enabled: true,
+};
+
+async function upsert(
+  repo: ReturnType<typeof evalDataSource.getRepository<TestCaseEntity>>,
+  fixture: Partial<TestCaseEntity>,
+): Promise<void> {
+  const existing = await repo.findOne({ where: { id: fixture.id } });
+  const existed = existing !== null;
+  const now = new Date();
+  const entity = repo.create({
+    ...fixture,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  });
+  await repo.save(entity);
+  console.log(
+    `[seed] ${existed ? 'Updated' : 'Inserted'} test case ${fixture.id} (${fixture.name})`,
+  );
+}
+
 async function main(): Promise<void> {
   if (!evalDataSource.isInitialized) {
     await evalDataSource.initialize();
   }
   const repo = evalDataSource.getRepository(TestCaseEntity);
 
-  const existing = await repo.findOne({
-    where: { id: CANONICAL_TEST_CASE_ID },
-  });
-  const existed = existing !== null;
-  const now = new Date();
-
-  const entity = repo.create({
-    ...canonicalTestCase,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  });
-  await repo.save(entity);
-
-  console.log(
-    `[seed] ${existed ? 'Updated' : 'Inserted'} test case ${CANONICAL_TEST_CASE_ID} (${canonicalTestCase.name})`,
-  );
+  await upsert(repo, canonicalTestCase);
+  await upsert(repo, textCloseTestCase);
 
   const total = await repo.count();
   console.log(`[seed] test_cases row count: ${total}`);

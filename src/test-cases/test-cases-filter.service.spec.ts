@@ -107,6 +107,7 @@ describe('TestCasesService.findAll — filter wiring (unit)', () => {
       updatedBy: null,
       description: null,
       expectedJson: null,
+      expectedText: null,
       evalPrompt: null,
       fieldOverrides: null,
     })) as TestCaseEntity[];
