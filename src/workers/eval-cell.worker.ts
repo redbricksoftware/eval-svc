@@ -10,6 +10,7 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
+import { isTextEval } from '../evaluator/eval-type.util.js';
 import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError } from '../llmMcpClient/errors.js';
@@ -41,6 +42,9 @@ const RETRIABLE_CODES = new Set([
 const TestCaseSnapshotSchema = z.object({
   evalType: z.nativeEnum(EvalTypeENUM),
   expectedJson: z.unknown(),
+  // H15: gold text reference for TEXT_CLOSE. Older snapshots predate the column,
+  // so accept missing/null and default to null.
+  expectedText: z.string().nullable().optional().default(null),
   evalPrompt: z.string().nullable(),
   systemPrompt: z.string(),
   userPrompt: z.string(),
@@ -180,10 +184,11 @@ export class EvalCellWorkerBase extends WorkerHost {
 
       const capturedOutput = result.textContent ?? null;
 
-      // 3. Parse output as JSON if evalType != AGENT
+      // 3. Parse output as JSON for JSON eval types. Text evals (RUBRIC,
+      // TEXT_CLOSE) grade the raw output, so skip JSON parsing for them.
       let capturedJson: unknown = null;
       let parseError: string | null = null;
-      if (snapshot.evalType !== EvalTypeENUM.AGENT) {
+      if (!isTextEval(snapshot.evalType)) {
         try {
           capturedJson = JSON.parse(capturedOutput ?? '');
         } catch {
@@ -203,6 +208,7 @@ export class EvalCellWorkerBase extends WorkerHost {
         const evalResult = await this.evaluator.evaluate({
           evalType: snapshot.evalType,
           expectedJson: snapshot.expectedJson,
+          expectedText: snapshot.expectedText,
           evalPrompt: snapshot.evalPrompt,
           capturedJson,
           capturedOutput,

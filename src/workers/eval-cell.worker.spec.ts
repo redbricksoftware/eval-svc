@@ -205,6 +205,48 @@ describe('EvalCellWorkerBase', () => {
     expect(evaluator.evaluate).not.toHaveBeenCalled();
   });
 
+  it('does not parse output as JSON for a text eval (RUBRIC) and threads expectedText (H15)', async () => {
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    runsRepo.findOne
+      .mockResolvedValueOnce(
+        makeRun({
+          testCaseSnapshot: {
+            evalType: EvalTypeENUM.TEXT_CLOSE,
+            expectedJson: null,
+            expectedText: 'Smith, Jane',
+            evalPrompt: null,
+            systemPrompt: 'Extract the name as Last, First.',
+            userPrompt: 'Name?',
+            inputData: 'Jane Smith',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+    cellsRepo.count.mockResolvedValueOnce(1);
+
+    // Non-JSON prose — must NOT be flagged MODEL_OUTPUT_INVALID_JSON for a text eval.
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: 'Smith, Jane',
+      tokens: { in: 10, out: 5 },
+    });
+
+    await worker.process({
+      data: { cellId: 'cell-1', runId: 'run-1' },
+    } as never);
+
+    // The evaluator is invoked with the raw text output + expectedText,
+    // and no JSON parse error is produced.
+    expect(evaluator.evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedText: 'Smith, Jane',
+        capturedOutput: 'Smith, Jane',
+        capturedJson: null,
+      }),
+    );
+  });
+
   it('skips gracefully when cell not found', async () => {
     cellsRepo.findOne.mockResolvedValue(null);
     const job = { data: { cellId: 'missing', runId: 'run-1' } };

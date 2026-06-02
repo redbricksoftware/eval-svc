@@ -25,7 +25,7 @@ describe('OllamaDriver', () => {
     baseUrl: 'http://localhost:11434',
   };
 
-  // Opts for non-AGENT prose/JSON eval calls (tools: [], forceToolUse: AUTO).
+  // Opts for JSON-eval prose calls (tools: [], forceToolUse: AUTO).
   const proseOpts = {
     ...baseOpts,
     tools: [] as typeof baseOpts.tools,
@@ -148,7 +148,7 @@ describe('OllamaDriver', () => {
     expect(result.textContent).toBe('{"result":42}');
   });
 
-  it('does NOT send response_format when tools are present (tool-use/AGENT path)', async () => {
+  it('does NOT send response_format when tools are present (tool-use/judge path)', async () => {
     let capturedBody: Record<string, unknown> = {};
     nock('http://localhost:11434')
       .post('/v1/chat/completions', (body: Record<string, unknown>) => {
