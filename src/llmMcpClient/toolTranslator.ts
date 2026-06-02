@@ -1,12 +1,17 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import type OpenAI from 'openai';
 import type { McpToolDef, ToolCall } from './types.js';
 
 /* ----- Anthropic ----- */
 
-export function toAnthropicTools(tools: McpToolDef[]): unknown[] {
+// Typed to the SDK's Tool param so the driver call site no longer needs
+// `as never` (M11). input_schema is JSON-schema; the MCP tool def carries an
+// object schema, asserted once here to the SDK's InputSchema type.
+export function toAnthropicTools(tools: McpToolDef[]): Anthropic.Messages.Tool[] {
   return tools.map((t) => ({
     name: t.name,
     description: t.description,
-    input_schema: t.inputSchema,
+    input_schema: t.inputSchema as Anthropic.Messages.Tool.InputSchema,
   }));
 }
 
@@ -25,12 +30,16 @@ export function extractAnthropicToolCalls(raw: unknown): ToolCall[] {
 
 /* ----- OpenAI (Responses API) ----- */
 
-export function toOpenAITools(tools: McpToolDef[]): unknown[] {
+// Typed to the SDK's Responses function-tool param so the driver call site no
+// longer needs `as never` (M11). `strict: null` opts out of strict-schema
+// enforcement (the MCP schemas aren't authored for it).
+export function toOpenAITools(tools: McpToolDef[]): OpenAI.Responses.FunctionTool[] {
   return tools.map((t) => ({
     type: 'function',
     name: t.name,
     description: t.description,
     parameters: t.inputSchema,
+    strict: null,
   }));
 }
 

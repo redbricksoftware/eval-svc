@@ -90,6 +90,7 @@ describe('toolTranslator', () => {
           name: 'create_invoice',
           description: 'Creates an invoice',
           parameters: tools[0].inputSchema,
+          strict: null,
         },
       ]);
     });

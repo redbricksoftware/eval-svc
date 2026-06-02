@@ -4,6 +4,7 @@ import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError, driverErrorCodeForStatus } from '../errors.js';
 import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
+import { OpenAIResponseSchema, safeParseResponse } from './response-schemas.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;
@@ -24,7 +25,7 @@ export class OpenAIDriver implements LLMDriver {
           model: opts.modelId,
           instructions: opts.systemPrompt,
           input: opts.userPrompt,
-          tools: toOpenAITools(opts.tools) as never,
+          tools: toOpenAITools(opts.tools),
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
           // Responses API supports temperature (H10). It has NO top-level
           // `seed` parameter (unlike the legacy Chat Completions API), so seed
@@ -46,26 +47,19 @@ export class OpenAIDriver implements LLMDriver {
       throw mapOpenAIError(e);
     }
 
-    // Responses API usage shape: input_tokens / output_tokens /
+    // M11: validate the fields we read against a minimal Zod schema. Responses
+    // API usage shape is input_tokens / output_tokens /
     // input_tokens_details.cached_tokens (NOT the Chat-Completions
     // prompt_tokens/completion_tokens names — using those zeroed all cost, C1).
-    const r = raw as {
-      output?: Array<{ type: string; content?: Array<{ text?: string }> }>;
-      output_text?: string;
-      usage?: {
-        input_tokens?: number;
-        output_tokens?: number;
-        input_tokens_details?: { cached_tokens?: number };
-      };
-    };
+    const { value: r } = safeParseResponse(OpenAIResponseSchema, raw);
     return {
       rawResponse: raw,
       toolCalls: extractOpenAIToolCalls(raw),
-      textContent: r.output_text ?? null,
+      textContent: r?.output_text ?? null,
       tokens: {
-        in: r.usage?.input_tokens ?? 0,
-        out: r.usage?.output_tokens ?? 0,
-        cached: r.usage?.input_tokens_details?.cached_tokens,
+        in: r?.usage?.input_tokens ?? 0,
+        out: r?.usage?.output_tokens ?? 0,
+        cached: r?.usage?.input_tokens_details?.cached_tokens,
       },
       latencyMs: Date.now() - start,
     };

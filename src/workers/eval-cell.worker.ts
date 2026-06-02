@@ -3,6 +3,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { z } from 'zod';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
@@ -34,14 +35,18 @@ const RETRIABLE_CODES = new Set([
   'MCP_SESSION_LOST',
 ]);
 
-interface TestCaseSnapshot {
-  evalType: EvalTypeENUM;
-  expectedJson: unknown;
-  evalPrompt: string | null;
-  systemPrompt: string;
-  userPrompt: string;
-  inputData: string;
-}
+// M7: Zod schema for the run's testCaseSnapshot jsonb. Validated at the worker
+// boundary (was an unchecked `as TestCaseSnapshot`) so shape drift surfaces as
+// a loud error code instead of the worker sending garbage to the model.
+const TestCaseSnapshotSchema = z.object({
+  evalType: z.nativeEnum(EvalTypeENUM),
+  expectedJson: z.unknown(),
+  evalPrompt: z.string().nullable(),
+  systemPrompt: z.string(),
+  userPrompt: z.string(),
+  inputData: z.string(),
+});
+type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 
 /**
  * Core worker logic shared by all four provider-specific workers.
@@ -98,7 +103,45 @@ export class EvalCellWorkerBase extends WorkerHost {
       return;
     }
 
-    const snapshot = run.testCaseSnapshot as TestCaseSnapshot;
+    // M7: validate the snapshot shape rather than blindly casting. A drifted
+    // snapshot fails fast (cell ERRORED) instead of sending garbage to the model.
+    const snapshotParse = TestCaseSnapshotSchema.safeParse(run.testCaseSnapshot);
+    if (!snapshotParse.success) {
+      this.log.error('Invalid testCaseSnapshot, erroring cell', {
+        cellId,
+        runId,
+        issues: snapshotParse.error.issues,
+      });
+      await this.cells.update(cellId, {
+        status: EvalRunCellStatusENUM.ERRORED,
+        errorCode: 'INVALID_SNAPSHOT',
+        errorMessage: 'run.testCaseSnapshot failed schema validation',
+        completedAt: new Date(),
+      });
+      await this.runs.query(
+        `UPDATE runs SET
+          "completedCells" = "completedCells" + 1,
+          "erroredCells" = "erroredCells" + 1
+        WHERE id = $1`,
+        [runId],
+      );
+      this.sseEventBus.publish(runId, {
+        type: 'cell.completed',
+        data: {
+          cellId,
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+          costDelta: 0,
+        },
+      });
+      if (await this.isRunTerminal(runId)) {
+        await this.queueService.enqueueRunFinalize({ runId });
+      }
+      return;
+    }
+    const snapshot: TestCaseSnapshot = snapshotParse.data;
 
     // Mark cell as RUNNING and run as RUNNING
     await this.cells.update(cellId, { status: EvalRunCellStatusENUM.RUNNING });
