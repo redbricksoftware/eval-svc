@@ -274,4 +274,39 @@ describe('RunCellsService', () => {
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
   });
+
+  describe('runId-scoped lookup (L2)', () => {
+    it('getById scopes the lookup to the supplied runId', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      await service.getById('cell-1', 'run-1');
+      expect(cellsRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'cell-1', runId: 'run-1' },
+      });
+    });
+
+    it('getById 404s when the cell belongs to a different run', async () => {
+      // Repo returns null because the (id, runId) pair doesn't match.
+      cellsRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.getById('cell-1', 'other-run'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(cellsRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'cell-1', runId: 'other-run' },
+      });
+    });
+
+    it('rerun scopes the lookup to the supplied runId and 404s on mismatch', async () => {
+      cellsRepo.findOne.mockResolvedValue(null);
+      await expect(
+        service.rerun('cell-1', 'other-run'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(cellsRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'cell-1', runId: 'other-run' },
+      });
+      // No state mutated when the scoped lookup misses.
+      expect(cellsRepo.query).not.toHaveBeenCalled();
+      expect(runsService.resetForRerun).not.toHaveBeenCalled();
+      expect(queueService.enqueueCell).not.toHaveBeenCalled();
+    });
+  });
 });

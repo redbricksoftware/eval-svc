@@ -71,19 +71,23 @@ export class RunsController {
   @Get(':id/cells/:cellId')
   @ApiOperation({ summary: 'Get a specific run cell' })
   getCell(
-    @Param('id', new ParseUUIDPipe()) _runId: string,
+    @Param('id', new ParseUUIDPipe()) runId: string,
     @Param('cellId', new ParseUUIDPipe()) cellId: string,
   ) {
-    return this.runCellsService.getById(cellId);
+    // L2: scope by the :id (runId) path param — previously ignored, which let a
+    // cell from another run be fetched through this run's URL.
+    return this.runCellsService.getById(cellId, runId);
   }
 
   @Post(':id/cells/:cellId/rerun')
   @ApiOperation({ summary: 'Re-run a specific cell' })
   rerunCell(
-    @Param('id', new ParseUUIDPipe()) _runId: string,
+    @Param('id', new ParseUUIDPipe()) runId: string,
     @Param('cellId', new ParseUUIDPipe()) cellId: string,
   ) {
-    return this.runCellsService.rerun(cellId);
+    // L2: scope by the :id (runId) path param so a mismatched run can't re-run
+    // another run's cell.
+    return this.runCellsService.rerun(cellId, runId);
   }
 
   @Post(':id/cells')

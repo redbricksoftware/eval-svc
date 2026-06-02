@@ -39,8 +39,15 @@ export class RunCellsService {
     private readonly costGuard: DryRunCostGuard,
   ) {}
 
-  async getById(id: string): Promise<RunCellDTO> {
-    const cell = await this.cells.findOne({ where: { id } });
+  /**
+   * L2: when `runId` is supplied, scope the lookup to that run so a cellId from
+   * a DIFFERENT run isn't fetched through `GET /runs/:id/cells/:cellId`. A
+   * mismatched runId yields 404 (the cell exists but not under that run).
+   */
+  async getById(id: string, runId?: string): Promise<RunCellDTO> {
+    const cell = await this.cells.findOne({
+      where: runId ? { id, runId } : { id },
+    });
     if (!cell) throw new NotFoundException(`run cell ${id} not found`);
     return this.toDTO(cell);
   }
@@ -58,8 +65,12 @@ export class RunCellsService {
     return { items: cells.map((c) => this.toDTO(c)) };
   }
 
-  async rerun(cellId: string): Promise<RunCellDTO> {
-    const cell = await this.cells.findOne({ where: { id: cellId } });
+  async rerun(cellId: string, runId?: string): Promise<RunCellDTO> {
+    // L2: scope by runId when supplied so a cell can't be re-run via a
+    // mismatched run's path (POST /runs/:id/cells/:cellId/rerun).
+    const cell = await this.cells.findOne({
+      where: runId ? { id: cellId, runId } : { id: cellId },
+    });
     if (!cell) throw new NotFoundException(`run cell ${cellId} not found`);
 
     // Reset cell back to RUNNING state, clearing prior result fields.
