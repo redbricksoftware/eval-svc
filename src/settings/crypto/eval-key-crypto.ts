@@ -52,9 +52,7 @@ export function isEncrypted(value: string): boolean {
   const iv = Buffer.from(ivB, 'base64');
   const tag = Buffer.from(tagB, 'base64');
   if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) return false;
-  return (
-    iv.toString('base64') === ivB && tag.toString('base64') === tagB
-  );
+  return iv.toString('base64') === ivB && tag.toString('base64') === tagB;
 }
 
 export function encryptKey(plain: string): string {

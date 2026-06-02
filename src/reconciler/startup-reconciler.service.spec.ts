@@ -35,8 +35,16 @@ describe('StartupReconciler (M3)', () => {
       .fn()
       // SELECT pending cells
       .mockResolvedValueOnce([
-        { id: 'cell-pending-1', runId: 'run-1', provider: EvalProviderENUM.ANTHROPIC },
-        { id: 'cell-pending-2', runId: 'run-1', provider: EvalProviderENUM.OPENAI },
+        {
+          id: 'cell-pending-1',
+          runId: 'run-1',
+          provider: EvalProviderENUM.ANTHROPIC,
+        },
+        {
+          id: 'cell-pending-2',
+          runId: 'run-1',
+          provider: EvalProviderENUM.OPENAI,
+        },
       ])
       // UPDATE run_cells RUNNING → ERRORED
       .mockResolvedValueOnce([{ id: 'cell-running-1' }])
@@ -48,7 +56,7 @@ describe('StartupReconciler (M3)', () => {
     await reconciler.onApplicationBootstrap();
 
     // The cell UPDATE must target RUNNING ONLY (not PENDING).
-    const cellUpdateSql = managerQuery.mock.calls[1][0] as string;
+    const cellUpdateSql = (managerQuery.mock.calls[1] as [string])[0];
     expect(cellUpdateSql).toMatch(/UPDATE run_cells/);
     expect(cellUpdateSql).toMatch(/WHERE status = 'RUNNING'/);
     expect(cellUpdateSql).not.toMatch(/status IN \('PENDING','RUNNING'\)/);
@@ -77,7 +85,7 @@ describe('StartupReconciler (M3)', () => {
 
     await reconciler.onApplicationBootstrap();
 
-    const runSql = managerQuery.mock.calls[2][0] as string;
+    const runSql = (managerQuery.mock.calls[2] as [string])[0];
     expect(runSql).toMatch(/UPDATE runs/);
     expect(runSql).toMatch(/'FAILED'/);
     expect(runSql).toMatch(/NOT EXISTS/);

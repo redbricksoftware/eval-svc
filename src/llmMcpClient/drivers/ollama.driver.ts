@@ -63,7 +63,10 @@ export class OllamaDriver implements LLMDriver {
       });
     } catch (e) {
       const msg = (e as { message?: string })?.message ?? 'fetch failed';
-      if (isTimeoutAbort(e) || (e as { name?: string })?.name === 'AbortError') {
+      if (
+        isTimeoutAbort(e) ||
+        (e as { name?: string })?.name === 'AbortError'
+      ) {
         throw new DriverError('PROVIDER_TIMEOUT', msg, e);
       }
       // Node fetch errors for ECONNREFUSED surface as a TypeError whose cause

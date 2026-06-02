@@ -64,9 +64,7 @@ export class SseEventBus implements OnModuleDestroy {
       // If the run is already terminal (run.completed), complete immediately —
       // there will be no further live events.
       if (snapshot) {
-        this.log.debug(
-          `[SSE] snapshot runId=${runId} type=${snapshot.type}`,
-        );
+        this.log.debug(`[SSE] snapshot runId=${runId} type=${snapshot.type}`);
         subscriber.next(this.toMessageEvent(snapshot));
         if (snapshot.type === SSE_EVENT.RUN_COMPLETED) {
           subscriber.complete();

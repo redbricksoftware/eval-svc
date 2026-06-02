@@ -35,8 +35,8 @@ describe('UpdateEvalSettingsDTO ollamaBaseUrl validation (M10)', () => {
   });
 
   it('accepts null (clears the configured URL)', async () => {
-    await expect(
-      transform({ ollamaBaseUrl: null }),
-    ).resolves.toMatchObject({ ollamaBaseUrl: null });
+    await expect(transform({ ollamaBaseUrl: null })).resolves.toMatchObject({
+      ollamaBaseUrl: null,
+    });
   });
 });

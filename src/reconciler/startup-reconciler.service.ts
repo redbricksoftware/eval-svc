@@ -96,11 +96,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
       );
     }
 
-    if (
-      erroredCells === 0 &&
-      requeuedCells.length === 0 &&
-      failedRuns === 0
-    ) {
+    if (erroredCells === 0 && requeuedCells.length === 0 && failedRuns === 0) {
       this.logger.log('Startup reconciler: no orphan rows');
       return;
     }

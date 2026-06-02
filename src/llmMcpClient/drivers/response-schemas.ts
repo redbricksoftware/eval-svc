@@ -39,9 +39,7 @@ export const OpenAIResponseSchema = z.object({
     .object({
       input_tokens: tokenNumber,
       output_tokens: tokenNumber,
-      input_tokens_details: z
-        .object({ cached_tokens: tokenNumber })
-        .optional(),
+      input_tokens_details: z.object({ cached_tokens: tokenNumber }).optional(),
     })
     .optional(),
 });

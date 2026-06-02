@@ -18,13 +18,13 @@ env:
   npm_config_fetch_timeout: '600000'
 
 # Per-push / per-PR `check`: typecheck + build + prod-dependency audit gate
-# (all infra-free) plus a NON-BLOCKING lint pass. The `db-tests` tier connects to
+# (all infra-free) plus a BLOCKING lint pass. The `db-tests` tier connects to
 # an external Postgres (own DB kineticflux_eval_test; data-source migrationsRun:false)
 # and uses Redis/BullMQ, so it runs on pull_request (and manual dispatch) with
 # Postgres + Redis service containers + a migration step.
-# LINT is `continue-on-error` because there is a pre-existing no-unsafe-* /
-# prettier burndown (~44 errors as of 2026-06-02); we surface it without turning
-# the build red. Flip `continue-on-error` to false once that debt is cleared.
+# LINT is now blocking: the pre-existing no-unsafe-* / prettier burndown was
+# cleared 2026-06-02 (eslint reports 0 problems). Keep it red-on-failure so the
+# debt does not silently re-accumulate.
 jobs:
   check:
     name: typecheck · build · audit
@@ -54,9 +54,8 @@ jobs:
       - run: npm run build
       - name: Prod-dependency audit gate (no DB needed)
         run: npm run audit:gate
-      - name: Lint (non-blocking — pre-existing no-unsafe-*/prettier burndown)
+      - name: Lint (blocking — burndown cleared 2026-06-02)
         run: npm run lint
-        continue-on-error: true
 
   db-tests:
     name: test + e2e (postgres + redis)
