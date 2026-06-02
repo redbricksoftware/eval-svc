@@ -41,11 +41,28 @@ describe('HealthController', () => {
     await expect(controller.readiness()).rejects.toMatchObject({
       constructor: ServiceUnavailableException,
     });
-    await expect(
-      (async () => {
-        queryMock.mockRejectedValueOnce(new Error('boom'));
-        await controller.readiness();
-      })(),
-    ).rejects.toThrow(/Database not ready: boom/);
+  });
+
+  it('readiness() error message leaks NO DB detail (H17)', async () => {
+    // The raw error carries a host/IP that must never reach the unauthenticated
+    // caller; the response message is the generic 'Database not ready'.
+    queryMock.mockRejectedValueOnce(
+      new Error('connect ECONNREFUSED 10.0.4.55:5432'),
+    );
+    await expect(controller.readiness()).rejects.toThrow('Database not ready');
+
+    queryMock.mockRejectedValueOnce(
+      new Error('connect ECONNREFUSED 10.0.4.55:5432'),
+    );
+    try {
+      await controller.readiness();
+      throw new Error('expected readiness() to throw');
+    } catch (e) {
+      const message = (e as Error).message;
+      expect(message).toBe('Database not ready');
+      expect(message).not.toMatch(/10\.0\.4\.55/);
+      expect(message).not.toMatch(/5432/);
+      expect(message).not.toMatch(/ECONNREFUSED/);
+    }
   });
 });
