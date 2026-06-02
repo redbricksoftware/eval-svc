@@ -3,6 +3,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity.js';
 import { z } from 'zod';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
@@ -127,30 +128,33 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         runId,
         issues: snapshotParse.error.issues,
       });
-      await this.cells.update(cellId, {
+      // M2: status-gated terminal write + counter increment (see markCellTerminal).
+      const transitioned = await this.markCellTerminal(cellId, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode: 'INVALID_SNAPSHOT',
         errorMessage: 'run.testCaseSnapshot failed schema validation',
         completedAt: new Date(),
       });
-      await this.runs.query(
-        `UPDATE runs SET
-          "completedCells" = "completedCells" + 1,
-          "erroredCells" = "erroredCells" + 1
-        WHERE id = $1`,
-        [runId],
-      );
-      this.sseEventBus.publish(runId, {
-        type: 'cell.completed',
-        data: {
-          cellId,
-          status: EvalRunCellStatusENUM.ERRORED,
-          passedDelta: 0,
-          failedDelta: 0,
-          erroredDelta: 1,
-          costDelta: 0,
-        },
-      });
+      if (transitioned) {
+        await this.runs.query(
+          `UPDATE runs SET
+            "completedCells" = "completedCells" + 1,
+            "erroredCells" = "erroredCells" + 1
+          WHERE id = $1`,
+          [runId],
+        );
+        this.sseEventBus.publish(runId, {
+          type: 'cell.completed',
+          data: {
+            cellId,
+            status: EvalRunCellStatusENUM.ERRORED,
+            passedDelta: 0,
+            failedDelta: 0,
+            erroredDelta: 1,
+            costDelta: 0,
+          },
+        });
+      }
       if (await this.isRunTerminal(runId)) {
         await this.queueService.enqueueRunFinalize({ runId });
       }
@@ -245,8 +249,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
       }
 
-      // 6. Persist cell
-      await this.cells.update(cellId, {
+      // 6. Persist cell.
+      // M2: gate on the actual non-terminal→terminal transition. The cell
+      // update only fires WHERE status IN (PENDING, RUNNING); `affected` tells us
+      // whether THIS process() call is the one that transitioned the cell. The
+      // run-counter increment + SSE then run only when affected, so a BullMQ
+      // retry or a post-increment failure on a re-run can't double-count.
+      const transitioned = await this.markCellTerminal(cellId, {
         status,
         capturedOutput,
         capturedJson: capturedJson as never,
@@ -260,33 +269,35 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         completedAt: new Date(),
       });
 
-      // Atomically increment run counters
       const passedDelta = status === EvalRunCellStatusENUM.PASSED ? 1 : 0;
       const failedDelta = status === EvalRunCellStatusENUM.FAILED ? 1 : 0;
       const costDelta = costUsd ?? 0;
 
-      await this.runs.query(
-        `UPDATE runs SET
-          "completedCells" = "completedCells" + 1,
-          "passedCells" = "passedCells" + $1,
-          "failedCells" = "failedCells" + $2,
-          "totalCostUsd" = "totalCostUsd" + $3
-        WHERE id = $4`,
-        [passedDelta, failedDelta, costDelta, runId],
-      );
+      if (transitioned) {
+        // Atomically increment run counters
+        await this.runs.query(
+          `UPDATE runs SET
+            "completedCells" = "completedCells" + 1,
+            "passedCells" = "passedCells" + $1,
+            "failedCells" = "failedCells" + $2,
+            "totalCostUsd" = "totalCostUsd" + $3
+          WHERE id = $4`,
+          [passedDelta, failedDelta, costDelta, runId],
+        );
 
-      // 7. Emit SSE event
-      this.sseEventBus.publish(runId, {
-        type: 'cell.completed',
-        data: {
-          cellId,
-          status,
-          passedDelta,
-          failedDelta,
-          erroredDelta: 0,
-          costDelta,
-        },
-      });
+        // 7. Emit SSE event
+        this.sseEventBus.publish(runId, {
+          type: 'cell.completed',
+          data: {
+            cellId,
+            status,
+            passedDelta,
+            failedDelta,
+            erroredDelta: 0,
+            costDelta,
+          },
+        });
+      }
 
       // 8. Check if run is complete.
       // Query run_cells directly rather than trusting `runs.completedCells`.
@@ -301,32 +312,38 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
       const errorMessage = (e as Error).message;
 
-      await this.cells.update(cellId, {
+      // M2: same status-transition gate as the success path. If the success
+      // path already marked this cell terminal and then threw (e.g. SSE publish
+      // failed), the cell is no longer PENDING/RUNNING, `affected` is 0, and we
+      // skip the second counter increment — closing the double-count window.
+      const transitioned = await this.markCellTerminal(cellId, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode,
         errorMessage,
         completedAt: new Date(),
       });
 
-      await this.runs.query(
-        `UPDATE runs SET
-          "completedCells" = "completedCells" + 1,
-          "erroredCells" = "erroredCells" + 1
-        WHERE id = $1`,
-        [runId],
-      );
+      if (transitioned) {
+        await this.runs.query(
+          `UPDATE runs SET
+            "completedCells" = "completedCells" + 1,
+            "erroredCells" = "erroredCells" + 1
+          WHERE id = $1`,
+          [runId],
+        );
 
-      this.sseEventBus.publish(runId, {
-        type: 'cell.completed',
-        data: {
-          cellId,
-          status: EvalRunCellStatusENUM.ERRORED,
-          passedDelta: 0,
-          failedDelta: 0,
-          erroredDelta: 1,
-          costDelta: 0,
-        },
-      });
+        this.sseEventBus.publish(runId, {
+          type: 'cell.completed',
+          data: {
+            cellId,
+            status: EvalRunCellStatusENUM.ERRORED,
+            passedDelta: 0,
+            failedDelta: 0,
+            erroredDelta: 1,
+            costDelta: 0,
+          },
+        });
+      }
 
       // Issue 8: PROVIDER_AUTH_FAIL short-circuits entire (provider, modelId) slice.
       // Mark all sibling PENDING/RUNNING cells with the same provider+model as ERRORED
@@ -459,6 +476,31 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       },
     });
     return terminalCount >= run.totalCells;
+  }
+
+  /**
+   * M2: write the cell's terminal status + result fields ONLY if the cell is
+   * still PENDING or RUNNING (i.e. this process() call is the one performing the
+   * non-terminal→terminal transition). Returns true iff a row was actually
+   * updated. Callers gate the run-counter increment and the cell.completed SSE
+   * on the return value, so neither a BullMQ retry nor a post-increment failure
+   * (success path increments, then throws, catch path re-marks) can double-count.
+   */
+  private async markCellTerminal(
+    cellId: string,
+    fields: QueryDeepPartialEntity<RunCellEntity>,
+  ): Promise<boolean> {
+    const res = await this.cells.update(
+      {
+        id: cellId,
+        status: In([
+          EvalRunCellStatusENUM.PENDING,
+          EvalRunCellStatusENUM.RUNNING,
+        ]),
+      },
+      fields,
+    );
+    return (res.affected ?? 0) > 0;
   }
 }
 
