@@ -7,10 +7,12 @@ import { EvalTablesV21779460088014 } from './1779460088014-eval-tables-v2.js';
 import { EvalSettings1779484800000 } from './1779484800000-eval-settings.js';
 import { RunCellsUnique1779500000000 } from './1779500000000-run-cells-unique.js';
 import { EncryptApiKeys1779600000000 } from './1779600000000-encrypt-api-keys.js';
+import { TextEvalTypes1779700000000 } from './1779700000000-text-eval-types.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
   EvalSettings1779484800000,
   RunCellsUnique1779500000000,
   EncryptApiKeys1779600000000,
+  TextEvalTypes1779700000000,
 ];
