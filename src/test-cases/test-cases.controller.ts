@@ -21,6 +21,7 @@ import {
   TestCaseDTO,
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
+  CloneTestCaseDTO,
 } from '@kineticflux/shared-dto/eval/test-case.dto';
 import { TestCasesService } from './test-cases.service.js';
 
@@ -92,7 +93,7 @@ export class TestCasesController {
   @ApiOkResponse({ type: TestCaseDTO })
   clone(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: { name: string },
+    @Body() dto: CloneTestCaseDTO,
     @Headers('x-user-id') userId: string | undefined,
   ) {
     return this.service.clone(id, dto.name, userId ?? null);

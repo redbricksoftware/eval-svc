@@ -147,6 +147,43 @@ describe('test-cases e2e', () => {
     expect(body.message).toBeDefined();
   });
 
+  it('rejects empty / whitespace / non-string clone name (H16)', async () => {
+    // Seed a source case to clone from.
+    const created = await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-User-Id', 'e2e-user')
+      .send({ ...sample, name: 'clone-source-h16' })
+      .expect(201);
+    const id = (created.body as TestCaseBody).id;
+
+    try {
+      // Empty name → 400 (was silently persisted before CloneTestCaseDTO).
+      await request(app.getHttpServer() as http.Server)
+        .post(`/test-cases/${id}/clone`)
+        .send({ name: '' })
+        .expect(400);
+      // Whitespace-only name → 400 (@IsNotEmpty trims).
+      await request(app.getHttpServer() as http.Server)
+        .post(`/test-cases/${id}/clone`)
+        .send({ name: '   ' })
+        .expect(400);
+      // Non-string name → 400 (was a 500 from the inline `{name: string}`).
+      await request(app.getHttpServer() as http.Server)
+        .post(`/test-cases/${id}/clone`)
+        .send({ name: 123 })
+        .expect(400);
+      // Missing body → 400.
+      await request(app.getHttpServer() as http.Server)
+        .post(`/test-cases/${id}/clone`)
+        .send({})
+        .expect(400);
+    } finally {
+      await request(app.getHttpServer() as http.Server)
+        .delete(`/test-cases/${id}`)
+        .expect(204);
+    }
+  });
+
   it('rejects when invariants violated (RUBRIC must have null expectedJson)', async () => {
     const bad = {
       ...sample,
