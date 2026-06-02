@@ -1,14 +1,17 @@
 import { jest } from '@jest/globals';
 
-// Mock the @google/generative-ai SDK so we control exactly when (and whether)
-// generateContent resolves. This lets us assert that the driver enforces
-// opts.timeoutMs via a Promise.race even when the SDK hangs forever.
+// Mock the @google/genai SDK so we control generateContent. H8: the new SDK
+// natively honors config.abortSignal (it forwards it to fetch), so the driver
+// dropped its bespoke Promise.race and relies on the composed
+// AbortSignal.timeout(timeoutMs). The mock therefore models a real SDK call:
+// it rejects with an AbortError when the (timeout) signal fires.
 const generateContent =
-  jest.fn<(req: unknown, reqOpts?: unknown) => Promise<unknown>>();
-const getGenerativeModel = jest.fn(() => ({ generateContent }));
+  jest.fn<
+    (params: { config?: { abortSignal?: AbortSignal } }) => Promise<unknown>
+  >();
 
-jest.unstable_mockModule('@google/generative-ai', () => ({
-  GoogleGenerativeAI: jest.fn(() => ({ getGenerativeModel })),
+jest.unstable_mockModule('@google/genai', () => ({
+  GoogleGenAI: jest.fn(() => ({ models: { generateContent } })),
 }));
 
 const { GeminiDriver } = await import('./gemini.driver.js');
@@ -18,7 +21,7 @@ describe('GeminiDriver timeout enforcement', () => {
     systemPrompt: 'sys',
     userPrompt: 'user',
     tools: [] as never[],
-    modelId: 'gemini-2-pro',
+    modelId: 'gemini-2.5-pro',
     timeoutMs: 5000,
     forceToolUse: 'AUTO' as const,
     abortSignal: new AbortController().signal,
@@ -33,68 +36,61 @@ describe('GeminiDriver timeout enforcement', () => {
     jest.useRealTimers();
   });
 
-  it('rejects with PROVIDER_TIMEOUT when generateContent never resolves', async () => {
-    jest.useFakeTimers();
+  it('rejects with PROVIDER_TIMEOUT when the request is aborted by the wall-clock', async () => {
+    // NB: real timers — AbortSignal.timeout() is NOT intercepted by jest fake
+    // timers, so we use a genuinely short timeoutMs and let the composed signal
+    // fire for real.
     const driver = new GeminiDriver();
-    // SDK call that hangs forever.
-    generateContent.mockReturnValue(new Promise(() => {}));
-
-    const promise = driver.invoke(baseOpts);
-    // Attach a catch synchronously so the rejection isn't unhandled.
-    const settled = promise.then(
-      () => ({ ok: true as const }),
-      (e: unknown) => ({ ok: false as const, e }),
+    // Model a real SDK call: hang until the supplied abortSignal fires, then
+    // reject like fetch does (an AbortError).
+    generateContent.mockImplementation(
+      (params) =>
+        new Promise((_resolve, reject) => {
+          const signal = params.config?.abortSignal;
+          signal?.addEventListener('abort', () => {
+            const err = new Error('The operation was aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
     );
 
-    await jest.advanceTimersByTimeAsync(baseOpts.timeoutMs);
-
-    const outcome = await settled;
-    expect(outcome.ok).toBe(false);
-    if (!outcome.ok) {
-      expect(outcome.e).toMatchObject({
-        name: 'DriverError',
-        code: 'PROVIDER_TIMEOUT',
-      });
-    }
+    await expect(
+      driver.invoke({ ...baseOpts, timeoutMs: 20 }),
+    ).rejects.toMatchObject({
+      name: 'DriverError',
+      code: 'PROVIDER_TIMEOUT',
+    });
   });
 
-  it('resolves normally and clears the timer when generateContent is fast', async () => {
-    jest.useFakeTimers();
-    const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
-    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
+  it('resolves normally when generateContent is fast', async () => {
     const driver = new GeminiDriver();
     generateContent.mockResolvedValue({
-      response: {
-        candidates: [{ content: { parts: [{ text: 'hello' }] } }],
-        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1 },
-      },
+      candidates: [{ content: { parts: [{ text: 'hello' }] } }],
+      usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1 },
     });
 
     const result = await driver.invoke(baseOpts);
     expect(result.textContent).toBe('hello');
-    // The race timer must be cleared on the success path (no leaked timer).
-    expect(clearTimeoutSpy).toHaveBeenCalled();
-    expect(jest.getTimerCount()).toBe(0);
-    setTimeoutSpy.mockRestore();
-    clearTimeoutSpy.mockRestore();
+    expect(result.tokens).toMatchObject({ in: 3, out: 1 });
   });
 
-  it('passes a composed abort signal through to generateContent requestOptions', async () => {
+  it('forwards a composed (caller + wall-clock) AbortSignal via config.abortSignal', async () => {
     const driver = new GeminiDriver();
     generateContent.mockResolvedValue({
-      response: {
-        candidates: [{ content: { parts: [{ text: 'hi' }] } }],
-        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
-      },
+      candidates: [{ content: { parts: [{ text: 'hi' }] } }],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
     });
 
     await driver.invoke(baseOpts);
-    // H6: the driver now forwards a composed (caller + wall-clock) AbortSignal
-    // via effectiveSignal, so it's no longer the caller signal by identity — it
-    // must still be an AbortSignal instance.
+    // H6: the driver forwards a composed AbortSignal (not the caller signal by
+    // identity) under config.abortSignal.
     expect(generateContent).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({
+        config: expect.objectContaining({
+          abortSignal: expect.any(AbortSignal),
+        }),
+      }),
     );
   });
 });

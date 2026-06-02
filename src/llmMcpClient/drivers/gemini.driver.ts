@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError, driverErrorCodeForStatus } from '../errors.js';
@@ -13,65 +13,46 @@ export class GeminiDriver implements LLMDriver {
     if (!opts.apiKey)
       throw new DriverError('PROVIDER_AUTH_FAIL', 'GEMINI_API_KEY is not set');
 
-    const genai = new GoogleGenerativeAI(opts.apiKey);
-    // Gemini supports both temperature and seed via generationConfig (H10).
-    const generationConfig: Record<string, number> = {};
-    if (opts.temperature !== undefined)
-      generationConfig.temperature = opts.temperature;
-    if (opts.seed !== undefined) generationConfig.seed = opts.seed;
-    const model = genai.getGenerativeModel({
-      model: opts.modelId,
+    // H8: migrated from the deprecated @google/generative-ai to @google/genai
+    // (the current Google SDK, per house rule). The new client is constructed
+    // with an options object and the call surface is `ai.models.generateContent`
+    // — config (systemInstruction / tools / toolConfig / temperature / seed /
+    // abortSignal) lives under a single `config` key. The response shape
+    // (candidates[].content.parts[].{text,functionCall} + usageMetadata) is
+    // unchanged, so the toolTranslator + GeminiResponseSchema port as-is.
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+
+    const config: Record<string, unknown> = {
       systemInstruction: opts.systemPrompt,
-      tools: toGeminiTools(opts.tools) as never,
-      toolConfig:
-        opts.forceToolUse === 'ANY'
-          ? { functionCallingConfig: { mode: 'ANY' } as never }
-          : { functionCallingConfig: { mode: 'AUTO' } as never },
-      ...(Object.keys(generationConfig).length > 0
-        ? { generationConfig: generationConfig as never }
-        : {}),
-    });
+      tools: toGeminiTools(opts.tools),
+      toolConfig: {
+        functionCallingConfig: {
+          mode: opts.forceToolUse === 'ANY' ? 'ANY' : 'AUTO',
+        },
+      },
+      // H6: the new SDK natively honors `abortSignal` (it forwards it to the
+      // underlying fetch). effectiveSignal composes the caller's signal with a
+      // wall-clock AbortSignal.timeout(timeoutMs), so a hung Gemini call aborts
+      // on its own — the bespoke Promise.race the old driver needed is gone.
+      abortSignal: effectiveSignal({
+        abortSignal: opts.abortSignal,
+        timeoutMs: opts.timeoutMs,
+      }),
+    };
+    // Gemini supports both temperature and seed (H10).
+    if (opts.temperature !== undefined) config.temperature = opts.temperature;
+    if (opts.seed !== undefined) config.seed = opts.seed;
 
     const start = Date.now();
     let raw: unknown;
-    // The @google/generative-ai SDK can hang indefinitely on a slow/unresponsive
-    // Gemini endpoint. opts.timeoutMs MUST be enforced or an unresponsive call
-    // pins a BullMQ worker slot and the run never finalizes. We wrap the SDK call
-    // in a Promise.race against a wall-clock timer. The installed SDK
-    // (@google/generative-ai >= 0.24) also accepts an AbortSignal via
-    // SingleRequestOptions, so we forward opts.abortSignal too — but the race is
-    // the hard guarantee regardless of SDK behavior.
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const sdkCall = model
-        .generateContent(
-          {
-            contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
-          },
-          // H6: forward the composed (caller + timeout) signal so a
-          // signal-aware SDK aborts the in-flight request. The Promise.race
-          // below remains the hard wall-clock guarantee regardless.
-          {
-            signal: effectiveSignal({
-              abortSignal: opts.abortSignal,
-              timeoutMs: opts.timeoutMs,
-            }),
-          },
-        )
-        .then((r) => r.response);
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new DriverError('PROVIDER_TIMEOUT', 'Gemini timeout')),
-          opts.timeoutMs,
-        );
+      raw = await ai.models.generateContent({
+        model: opts.modelId,
+        contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
+        config,
       });
-      raw = await Promise.race([sdkCall, timeout]);
     } catch (e) {
-      // Preserve a DriverError thrown by the timeout race verbatim; only map
-      // raw SDK errors through the status/message classifier.
       throw e instanceof DriverError ? e : mapGeminiError(e);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
 
     // M11: validate the fields we read against a minimal Zod schema.
@@ -94,14 +75,22 @@ export class GeminiDriver implements LLMDriver {
 }
 
 function mapGeminiError(e: unknown): DriverError {
+  const name = (e as { name?: string })?.name;
   const msg = (e as { message?: string })?.message ?? 'unknown gemini error';
-  // GoogleGenerativeAIFetchError exposes .status (number) directly. Prefer
-  // that — message-text matching is unreliable because the SDK's error string
-  // embeds "GenerativeAI", which a naive `/rate/i` regex matches against.
+
+  // H6: an aborted fetch (the composed caller/timeout signal fired) surfaces as
+  // an AbortError / TimeoutError. The only abort source in this driver is the
+  // wall-clock/caller signal, so map it to PROVIDER_TIMEOUT.
+  if (name === 'AbortError' || name === 'TimeoutError')
+    return new DriverError('PROVIDER_TIMEOUT', msg, e);
+
+  // @google/genai ApiError exposes a numeric `status`. Prefer that over
+  // message-text matching, which is unreliable because the SDK's error string
+  // embeds product names a naive regex can false-match.
   const status = (e as { status?: number })?.status;
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
-  // Status-undefined fallback — older SDK versions encoded status into msg only.
+  // Status-undefined fallback — some errors encode the status into msg only.
   if (/\b429\b|rate[ -]?limit/i.test(msg))
     return new DriverError('PROVIDER_RATE_LIMIT', msg, e);
   if (/\b401\b|\b403\b|API key|permission/i.test(msg))
