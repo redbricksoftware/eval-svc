@@ -24,9 +24,11 @@ export class OllamaDriver implements LLMDriver {
       throw new DriverError('SSRF_BLOCKED', (e as Error).message, e);
     }
 
-    // Non-AGENT calls (tools array is empty) expect JSON prose output. Pass
+    // JSON-eval prose calls (no tools requested) expect JSON output. Pass
     // response_format to constrain Ollama to valid JSON; omit it on tool-use
-    // calls because structured tool-call format and json_object mode conflict.
+    // calls (e.g. the judge) because structured tool-call format and json_object
+    // mode conflict. Text evals (RUBRIC / TEXT_CLOSE) judge the raw prose and
+    // never hit this path with response_format expectations.
     const isProseJsonCall = opts.tools.length === 0;
 
     let resp: Response;
