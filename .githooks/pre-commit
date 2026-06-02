@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+# Auto-bump the patch version on every commit so each build/run maps to a
+# distinct, traceable package.json version. If the version was already changed
+# manually in this commit (the staged value differs from HEAD), that intentional
+# bump is respected and this hook does nothing. Bypass once with:
+#   git commit --no-verify
+#
+# Activate after a fresh clone:  npm run hooks:install
+set -e
+PKG="package.json"
+[ -f "$PKG" ] || exit 0
+
+read_ver() { grep -m1 '"version"' | sed 's/.*"version": *"\([^"]*\)".*/\1/'; }
+staged_ver=$(git show ":$PKG" 2>/dev/null | read_ver || true)
+head_ver=$(git show "HEAD:$PKG" 2>/dev/null | read_ver || true)
+
+# A version change is already staged (manual major/minor/patch bump) -> respect it.
+if [ -n "$head_ver" ] && [ -n "$staged_ver" ] && [ "$staged_ver" != "$head_ver" ]; then
+  exit 0
+fi
+
+cur="$staged_ver"
+[ -n "$cur" ] || cur="$head_ver"
+# Only auto-bump clean x.y.z numeric versions; leave prereleases/anything else alone.
+echo "$cur" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || exit 0
+maj=$(echo "$cur" | cut -d. -f1)
+min=$(echo "$cur" | cut -d. -f2)
+pat=$(echo "$cur" | cut -d. -f3)
+new="$maj.$min.$((pat + 1))"
+
+# Replace ONLY the first "version" line so all other formatting/key order is preserved.
+awk -v old="\"$cur\"" -v new="\"$new\"" '!done && index($0, "\"version\"") && index($0, old) { sub(old, new); done = 1 } 1' "$PKG" > "$PKG.tmp" && mv "$PKG.tmp" "$PKG"
+git add "$PKG"
+echo "pre-commit: bumped version $cur -> $new" >&2
+exit 0
