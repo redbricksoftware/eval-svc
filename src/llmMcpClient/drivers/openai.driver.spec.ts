@@ -37,9 +37,9 @@ describe('OpenAIDriver', () => {
           },
         ],
         usage: {
-          prompt_tokens: 80,
-          completion_tokens: 20,
-          prompt_tokens_details: { cached_tokens: 60 },
+          input_tokens: 80,
+          output_tokens: 20,
+          input_tokens_details: { cached_tokens: 60 },
         },
       });
 
