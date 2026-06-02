@@ -1,5 +1,9 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { DryRunCostGuard, DryRunCostGuardError } from './dry-run-cost-guard.js';
+import {
+  DryRunCostGuard,
+  DryRunCostGuardError,
+  UnknownModelRateError,
+} from './dry-run-cost-guard.js';
 import { LocalCostCalculator } from './local-cost-calculator.js';
 
 describe('DryRunCostGuard', () => {
@@ -27,7 +31,7 @@ describe('DryRunCostGuard', () => {
     ).rejects.toBeInstanceOf(DryRunCostGuardError);
   });
 
-  it('skips check (does not throw) when calculator returns null (unknown model)', async () => {
+  it('fails closed (rejects) for an unknown non-Ollama model rate (H12)', async () => {
     const guard = new DryRunCostGuard(calc, 0.0001);
     await expect(
       guard.assertEstimateUnderCeiling({
@@ -35,10 +39,10 @@ describe('DryRunCostGuard', () => {
         modelId: 'claude-future-99',
         promptChars: 1,
       }),
-    ).resolves.toBeUndefined();
+    ).rejects.toBeInstanceOf(UnknownModelRateError);
   });
 
-  it('Ollama always passes (cost is 0)', async () => {
+  it('Ollama always passes (explicitly free, cost is 0)', async () => {
     const guard = new DryRunCostGuard(calc, 0);
     await expect(
       guard.assertEstimateUnderCeiling({

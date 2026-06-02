@@ -1,5 +1,8 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { LocalCostCalculator } from './local-cost-calculator.js';
+import {
+  LocalCostCalculator,
+  MAX_OUTPUT_TOKENS,
+} from './local-cost-calculator.js';
 
 describe('LocalCostCalculator', () => {
   const calc = new LocalCostCalculator();
@@ -49,6 +52,20 @@ describe('LocalCostCalculator', () => {
     });
     // 4000/4 = 1000 input tokens × $3/1M = $0.003; 200 out × $15/1M = $0.003
     expect(cost).toBeCloseTo(0.003 + 0.003, 6);
+  });
+
+  it('estimateCost defaults output budget to MAX_OUTPUT_TOKENS (H13 — includes output)', async () => {
+    // No expectedOutputTokens passed → uses MAX_OUTPUT_TOKENS (1024), not 256.
+    const cost = await calc.estimateCost({
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-sonnet-4-6',
+      promptChars: 4000,
+    });
+    // 4000/4 = 1000 in × $3/1M = $0.003; 1024 out × $15/1M = $0.01536
+    const expected =
+      (1000 / 1_000_000) * 3 + (MAX_OUTPUT_TOKENS / 1_000_000) * 15;
+    expect(cost).toBeCloseTo(expected, 6);
+    expect(MAX_OUTPUT_TOKENS).toBe(1024);
   });
 
   it('estimateCost returns 0 for Ollama', async () => {
