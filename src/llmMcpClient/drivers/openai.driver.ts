@@ -32,13 +32,16 @@ export class OpenAIDriver implements LLMDriver {
       throw mapOpenAIError(e);
     }
 
+    // Responses API usage shape: input_tokens / output_tokens /
+    // input_tokens_details.cached_tokens (NOT the Chat-Completions
+    // prompt_tokens/completion_tokens names — using those zeroed all cost, C1).
     const r = raw as {
       output?: Array<{ type: string; content?: Array<{ text?: string }> }>;
       output_text?: string;
       usage?: {
-        prompt_tokens?: number;
-        completion_tokens?: number;
-        prompt_tokens_details?: { cached_tokens?: number };
+        input_tokens?: number;
+        output_tokens?: number;
+        input_tokens_details?: { cached_tokens?: number };
       };
     };
     return {
@@ -46,9 +49,9 @@ export class OpenAIDriver implements LLMDriver {
       toolCalls: extractOpenAIToolCalls(raw),
       textContent: r.output_text ?? null,
       tokens: {
-        in: r.usage?.prompt_tokens ?? 0,
-        out: r.usage?.completion_tokens ?? 0,
-        cached: r.usage?.prompt_tokens_details?.cached_tokens,
+        in: r.usage?.input_tokens ?? 0,
+        out: r.usage?.output_tokens ?? 0,
+        cached: r.usage?.input_tokens_details?.cached_tokens,
       },
       latencyMs: Date.now() - start,
     };
