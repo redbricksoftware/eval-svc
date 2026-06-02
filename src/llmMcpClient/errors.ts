@@ -6,6 +6,9 @@ export type DriverErrorCode =
   | 'PROVIDER_RATE_LIMIT'
   | 'PROVIDER_TIMEOUT'
   | 'PROVIDER_5XX'
+  // L7: a non-429 4xx (e.g. 400 bad request, 404 model-not-found) — a client
+  // error distinct from MODEL_TOOL_UNSUPPORTED and NOT retriable.
+  | 'PROVIDER_BAD_REQUEST'
   | 'PROVIDER_AUTH_FAIL'
   | 'MODEL_TOOL_UNSUPPORTED'
   | 'NO_TOOL_CALL'

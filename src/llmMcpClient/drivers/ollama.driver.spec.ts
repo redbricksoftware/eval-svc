@@ -119,12 +119,33 @@ describe('OllamaDriver', () => {
     }
   });
 
-  it('throws PROVIDER_5XX on 500', async () => {
+  it('throws PROVIDER_5XX on 500 and includes the response body (L7)', async () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')
       .reply(500, { error: 'down' });
     await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
       code: 'PROVIDER_5XX',
+      message: expect.stringContaining('down') as unknown as string,
+    });
+  });
+
+  it('buckets a 404 model-not-found as PROVIDER_BAD_REQUEST with the body (L7)', async () => {
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions')
+      .reply(404, { error: 'model "ghost:latest" not found' });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      // Distinct from MODEL_TOOL_UNSUPPORTED (which is inferred from a 200).
+      code: 'PROVIDER_BAD_REQUEST',
+      message: expect.stringContaining('not found') as unknown as string,
+    });
+  });
+
+  it('buckets a 400 bad request as PROVIDER_BAD_REQUEST (L7)', async () => {
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions')
+      .reply(400, 'invalid request');
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_BAD_REQUEST',
     });
   });
 

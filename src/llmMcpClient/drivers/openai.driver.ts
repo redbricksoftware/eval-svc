@@ -71,7 +71,15 @@ function mapOpenAIError(e: unknown): DriverError {
   const msg = (e as { message?: string })?.message ?? 'unknown openai error';
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
-  if (isTimeoutAbort(e) || (e as { name?: string })?.name === 'AbortError')
+  // L6: classify timeout/abort via SDK error CLASS, not message/name text.
+  // effectiveSignal aborts on the wall-clock timeout (APIConnectionTimeoutError)
+  // or a caller abort (APIUserAbortError); both map to PROVIDER_TIMEOUT.
+  // isTimeoutAbort() covers a raw TimeoutError DOMException without the wrapper.
+  if (
+    e instanceof OpenAI.APIConnectionTimeoutError ||
+    e instanceof OpenAI.APIUserAbortError ||
+    isTimeoutAbort(e)
+  )
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
   return new DriverError('PROVIDER_5XX', msg, e);
 }
