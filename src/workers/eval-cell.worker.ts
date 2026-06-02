@@ -1,4 +1,9 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,7 +18,8 @@ import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { isTextEval } from '../evaluator/eval-type.util.js';
-import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js';
+import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
+import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError } from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
@@ -68,7 +74,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     protected readonly cells: Repository<RunCellEntity>,
     protected readonly runs: Repository<RunEntity>,
     protected readonly evaluator: EvaluatorService,
-    protected readonly costCalc: LocalCostCalculator,
+    protected readonly costCalc: CostCalculator,
     protected readonly driverRegistry: DriverRegistry,
     protected readonly sseEventBus: SseEventBus,
     protected readonly queueService: EvalCellQueueService,
@@ -535,7 +541,7 @@ export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
     @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
     @InjectRepository(RunEntity) runs: Repository<RunEntity>,
     evaluator: EvaluatorService,
-    costCalc: LocalCostCalculator,
+    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
@@ -564,7 +570,7 @@ export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
     @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
     @InjectRepository(RunEntity) runs: Repository<RunEntity>,
     evaluator: EvaluatorService,
-    costCalc: LocalCostCalculator,
+    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
@@ -593,7 +599,7 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {
     @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
     @InjectRepository(RunEntity) runs: Repository<RunEntity>,
     evaluator: EvaluatorService,
-    costCalc: LocalCostCalculator,
+    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
@@ -622,7 +628,7 @@ export class EvalCellOllamaWorker extends EvalCellWorkerBase {
     @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
     @InjectRepository(RunEntity) runs: Repository<RunEntity>,
     evaluator: EvaluatorService,
-    costCalc: LocalCostCalculator,
+    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
     driverRegistry: DriverRegistry,
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,

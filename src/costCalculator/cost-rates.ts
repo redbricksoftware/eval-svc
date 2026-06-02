@@ -29,7 +29,11 @@ export const COST_RATES: Record<EvalProviderENUM, Record<string, RateRow>> = {
       outUsdPer1M: 15,
       cachedUsdPer1M: 0.3,
     },
-    'claude-haiku-4-5-20251001': {
+    // Bare `claude-haiku-4-5` — matches both eval-svc's runtime catalog
+    // (CatalogService STATIC_ANTHROPIC_MODELS) and token-svc's catalog slug.
+    // (Previously keyed `claude-haiku-4-5-20251001`, which never matched the
+    // runtime model id, so the rate was dead — found while wiring H12 Plan 3.)
+    'claude-haiku-4-5': {
       inUsdPer1M: 1,
       outUsdPer1M: 5,
       cachedUsdPer1M: 0.1,
