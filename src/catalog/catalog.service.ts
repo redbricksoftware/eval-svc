@@ -100,13 +100,19 @@ export class CatalogService {
   async refreshOllamaCache(): Promise<void> {
     const { ollamaBaseUrl } = await this.settings.getResolved();
     if (!ollamaBaseUrl) return;
-    this.ollamaCache = null;
-    await this.getOllamaModels(ollamaBaseUrl);
+    // M9: force a refetch WITHOUT nulling the cache first. The old code zeroed
+    // this.ollamaCache before refetching, so a transient failure during the
+    // refetch left the cache empty and discarded the previously-good models.
+    await this.getOllamaModels(ollamaBaseUrl, { forceRefresh: true });
   }
 
-  private async getOllamaModels(baseUrl: string): Promise<CatalogModelDTO[]> {
+  private async getOllamaModels(
+    baseUrl: string,
+    opts: { forceRefresh?: boolean } = {},
+  ): Promise<CatalogModelDTO[]> {
     const now = Date.now();
     if (
+      !opts.forceRefresh &&
       this.ollamaCache &&
       now - this.ollamaCache.fetchedAt < OLLAMA_CACHE_TTL_MS
     ) {
@@ -120,11 +126,15 @@ export class CatalogService {
       });
       if (!response.ok) {
         this.log.warn(`Ollama /api/tags returned ${response.status}`);
+        // Keep the prior good cache on a non-OK response.
         return this.ollamaCache?.models ?? [];
       }
       const body = (await response.json()) as {
         models?: Array<{ name: string; details?: { family?: string } }>;
       };
+      // M9: build the fresh list into a LOCAL var and only overwrite the cache
+      // once we have a complete, successful result. Any throw above (DNS guard,
+      // fetch, json) skips the assignment and the catch returns the prior cache.
       const models: CatalogModelDTO[] = (body.models ?? []).map((m) => ({
         modelId: m.name,
         label: m.name,
@@ -134,6 +144,8 @@ export class CatalogService {
       return models;
     } catch (e) {
       this.log.warn(`Ollama discovery failed: ${(e as Error).message}`);
+      // Transient failure: return (and keep) the last good cache rather than
+      // dropping it.
       return this.ollamaCache?.models ?? [];
     }
   }
