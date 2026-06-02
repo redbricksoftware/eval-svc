@@ -128,13 +128,22 @@ describe('test-cases e2e', () => {
     expect(body.message).toBeDefined();
   });
 
-  // NOTE: the whitespace-only create-name rejection (CreateTestCaseDTO.name
-  // @Transform trim → 400, for parity with CloneTestCaseDTO) is exercised in
-  // shared-dto where the source change is live. It cannot be asserted here until
-  // the shared-dto dist is PUSHED and `npm update @kineticflux/shared-dto` runs —
-  // eval-svc's jest resolves the DTO from the installed node_modules dist, not
-  // the path-mapped source. Adding it now would red the suite for a push that is
-  // intentionally out of this wave's scope.
+  it('rejects empty / whitespace-only create name (trim → @IsNotEmpty → 400)', async () => {
+    // CreateTestCaseDTO.name @Transform trims first, so a whitespace-only name
+    // collapses to '' and @IsNotEmpty rejects it — parity with CloneTestCaseDTO
+    // (H16). Now assertable here because the shared-dto dist carrying the trim is
+    // installed (`npm update @kineticflux/shared-dto`).
+    await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-User-Id', 'e2e-user')
+      .send({ ...sample, name: '' })
+      .expect(400);
+    await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-User-Id', 'e2e-user')
+      .send({ ...sample, name: '   ' })
+      .expect(400);
+  });
 
   it('rejects empty / whitespace / non-string clone name (H16)', async () => {
     // Seed a source case to clone from.
