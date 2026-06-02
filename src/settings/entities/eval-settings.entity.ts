@@ -25,9 +25,12 @@ export class EvalSettingsEntity {
   @Column({ type: 'varchar', length: 500, nullable: true })
   ollamaBaseUrl!: string | null;
 
-  // API keys stored as plaintext text — gated by PLATFORM_ADMIN via the
-  // svc proxy; never returned over the wire (controller serializes to
-  // EvalSettingsDTO which carries only hasXKey booleans).
+  // N4: API keys are stored ENCRYPTED, not plaintext. The column is `text`, but
+  // the value is an AES-256-GCM ciphertext envelope in the form `iv:tag:ct`
+  // (three base64 segments) produced by encryptKey() — see
+  // src/settings/crypto/eval-key-crypto.ts. They are gated by PLATFORM_ADMIN via
+  // the svc proxy and never returned over the wire (the controller serializes to
+  // EvalSettingsDTO, which carries only hasXKey booleans).
   @Column({ type: 'text', nullable: true })
   anthropicApiKey!: string | null;
 

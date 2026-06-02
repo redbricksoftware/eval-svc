@@ -69,6 +69,17 @@ export function encryptKey(plain: string): string {
   ].join(':');
 }
 
+/**
+ * N5: encrypt a key for storage, tolerating null/empty (which pass through
+ * unchanged so an unset key stays unset rather than becoming ciphertext of "").
+ * Shared by EvalSettingsService.update and StartupSettingsSeeder so both encrypt
+ * identically (the two used to carry private copies that could drift).
+ */
+export function encryptKeyForStorage(value: string | null): string | null {
+  if (value === null || value === '') return value;
+  return encryptKey(value);
+}
+
 export function decryptKey(stored: string): string {
   const parts = stored.split(':');
   if (parts.length !== 3) {

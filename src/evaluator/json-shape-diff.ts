@@ -1,21 +1,9 @@
-import { hasDangerousKey, jsonDeepEqual } from './json-deep-equal.js';
+import { isPlainObject, jsonDeepEqual } from './json-deep-equal.js';
 
 export interface ShapeDiffResult {
   missingKeys: string[];
   extraKeys: string[];
   diffPaths: string[];
-}
-
-// H14: reject objects carrying prototype-pollution own-keys
-// (__proto__/constructor/prototype) so the diff never recurses into them or
-// emits an attacker-controlled key as a path string.
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return (
-    v !== null &&
-    typeof v === 'object' &&
-    !Array.isArray(v) &&
-    !hasDangerousKey(Object.keys(v))
-  );
 }
 
 function diff(

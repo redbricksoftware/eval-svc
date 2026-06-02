@@ -12,6 +12,20 @@ export function hasDangerousKey(keys: readonly string[]): boolean {
 }
 
 /**
+ * True for a non-null, non-array object that carries NO prototype-pollution
+ * own-key (H14). The single canonical definition — N6 deduped the identical
+ * copies that lived in evaluator.service.ts and json-shape-diff.ts.
+ */
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    !hasDangerousKey(Object.keys(v))
+  );
+}
+
+/**
  * Recursive deep equality for JSON values.
  * - Object key order is irrelevant.
  * - Array order is significant.

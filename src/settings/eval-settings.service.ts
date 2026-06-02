@@ -9,7 +9,7 @@ import {
 } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
 import {
-  encryptKey,
+  encryptKeyForStorage,
   decryptKey,
   isEncrypted,
 } from './crypto/eval-key-crypto.js';
@@ -20,12 +20,6 @@ function decryptStored(value: string | null): string | null {
   // H18: strict envelope detection (see isEncrypted) so a plaintext key that
   // happens to contain colons isn't mistaken for ciphertext and fed to decrypt.
   return isEncrypted(value) ? decryptKey(value) : value;
-}
-
-/** Encrypt a key for storage; null/empty pass through unchanged. */
-function encryptForStorage(value: string | null): string | null {
-  if (value === null || value === '') return value;
-  return encryptKey(value);
 }
 
 @Injectable()
@@ -97,11 +91,11 @@ export class EvalSettingsService {
     if (patch.ollamaBaseUrl !== undefined)
       row.ollamaBaseUrl = patch.ollamaBaseUrl;
     if (patch.anthropicApiKey !== undefined)
-      row.anthropicApiKey = encryptForStorage(patch.anthropicApiKey);
+      row.anthropicApiKey = encryptKeyForStorage(patch.anthropicApiKey);
     if (patch.openaiApiKey !== undefined)
-      row.openaiApiKey = encryptForStorage(patch.openaiApiKey);
+      row.openaiApiKey = encryptKeyForStorage(patch.openaiApiKey);
     if (patch.geminiApiKey !== undefined)
-      row.geminiApiKey = encryptForStorage(patch.geminiApiKey);
+      row.geminiApiKey = encryptKeyForStorage(patch.geminiApiKey);
     row.updatedAt = new Date();
     await this.repo.save(row);
     return this.getDTO();

@@ -11,14 +11,9 @@ import {
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
 import { evaluatePresence, PresenceOutcome } from './presence.js';
 import { applyMatcher, MatcherOutcome } from './matchers.js';
-
-export interface JudgeRequest {
-  expected: unknown;
-  actual: unknown;
-  capturedToolName: string;
-  judgePromptOverride?: string;
-  judgeModelOverride?: string;
-}
+// N6: JudgeRequest has a single canonical definition in judge.service.ts; import
+// it rather than maintaining a structurally-identical copy that can drift.
+import type { JudgeRequest } from '../judge/judge.service.js';
 
 export type JudgeFn = (
   req: JudgeRequest,
