@@ -28,6 +28,11 @@ export class TestCaseEntity {
   @Column({ type: 'jsonb', nullable: true })
   expectedJson!: unknown;
 
+  // Text gold reference for TEXT_CLOSE evals (H15). Null for all other types
+  // (a multi-line body reads wrong in jsonb and gets quoted by JSON.stringify).
+  @Column({ type: 'text', nullable: true })
+  expectedText!: string | null;
+
   @Column({ type: 'text', nullable: true })
   evalPrompt!: string | null;
 
