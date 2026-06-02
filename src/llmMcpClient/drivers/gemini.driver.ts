@@ -13,6 +13,11 @@ export class GeminiDriver implements LLMDriver {
       throw new DriverError('PROVIDER_AUTH_FAIL', 'GEMINI_API_KEY is not set');
 
     const genai = new GoogleGenerativeAI(opts.apiKey);
+    // Gemini supports both temperature and seed via generationConfig (H10).
+    const generationConfig: Record<string, number> = {};
+    if (opts.temperature !== undefined)
+      generationConfig.temperature = opts.temperature;
+    if (opts.seed !== undefined) generationConfig.seed = opts.seed;
     const model = genai.getGenerativeModel({
       model: opts.modelId,
       systemInstruction: opts.systemPrompt,
@@ -21,6 +26,9 @@ export class GeminiDriver implements LLMDriver {
         opts.forceToolUse === 'ANY'
           ? { functionCallingConfig: { mode: 'ANY' } as never }
           : { functionCallingConfig: { mode: 'AUTO' } as never },
+      ...(Object.keys(generationConfig).length > 0
+        ? { generationConfig: generationConfig as never }
+        : {}),
     });
 
     const start = Date.now();

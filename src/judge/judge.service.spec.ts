@@ -71,6 +71,20 @@ describe('JudgeService', () => {
     expect(verdict.equivalent).toBe(false);
   });
 
+  it('invokes the judge driver with temperature 0 for determinism (H10)', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
+      toolCalls: [
+        {
+          name: 'record_verdict',
+          args: { equivalent: true, reasoning: 'ok' },
+        },
+      ],
+    });
+    const judge = build(driver);
+    await judge.judge({ expected: 'a', actual: 'a', capturedToolName: 'noop' });
+    expect(driver.invocations[0].temperature).toBe(0);
+  });
+
   it('honors per-call prompt + model overrides', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
       toolCalls: [

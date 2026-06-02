@@ -45,6 +45,11 @@ export class OllamaDriver implements LLMDriver {
                 tools: toOpenAICompatibleTools(opts.tools),
                 tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
               }),
+          // OpenAI-compatible chat endpoint accepts temperature + seed (H10).
+          ...(opts.temperature !== undefined
+            ? { temperature: opts.temperature }
+            : {}),
+          ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
         }),
         // H6: compose the caller abort with a wall-clock timeout — Ollama had
         // NO timeout before, so a hung local server pinned a worker forever.
