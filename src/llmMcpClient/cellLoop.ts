@@ -22,6 +22,15 @@ export interface CellExecuteOpts {
   apiKey?: string;
   baseUrl?: string;
   timeoutMs?: number;
+  /**
+   * N7: how hard to push the model toward a tool call. 'ANY' forces a tool call
+   * (the default — most eval cases assert a specific mapping); 'AUTO' lets the
+   * model decline, which is the right mode for an eval that checks "the model
+   * correctly does NOT call a tool". Threaded through to the driver so the
+   * 'AUTO' branch in DriverInvokeOpts is reachable from the cell loop, not just
+   * hardcoded to 'ANY'.
+   */
+  forceToolUse?: 'ANY' | 'AUTO';
   /** Override how the cell talks to the MCP server. Default: real HTTP loopback at localhost:3002. */
   mcpBaseUrl?: string;
   /** Optional override for the McpClientWrapper used (test seam). */
@@ -36,6 +45,13 @@ const DEFAULT_TIMEOUT_MS = 60_000;
  * payload would otherwise be captured and persisted verbatim, blowing up the
  * row size and (for any future multi-turn loop) the context + cost. Env-
  * overridable; default 256 KiB.
+ *
+ * N8 — naming caveat: the env var is `EVAL_MAX_TOOL_RESULT_BYTES` ("result"),
+ * but it actually caps the tool-call *args* the model produces, not a tool's
+ * return value. The name is kept for back-compat (an existing deploy may set
+ * it); read this comment, not the var name, for what it controls. If a separate
+ * result cap is ever needed, add a distinct `EVAL_MAX_TOOL_RESULT_BYTES_RESULT`
+ * rather than overloading this one.
  */
 export function maxToolArgsBytes(): number {
   const raw = process.env.EVAL_MAX_TOOL_RESULT_BYTES;
@@ -84,7 +100,7 @@ export class CellLoop {
           tools: snap.tools,
           modelId: opts.modelId,
           timeoutMs,
-          forceToolUse: 'ANY',
+          forceToolUse: opts.forceToolUse ?? 'ANY',
           abortSignal: abort.signal,
           apiKey: opts.apiKey,
           baseUrl: opts.baseUrl,

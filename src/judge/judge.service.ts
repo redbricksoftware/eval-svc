@@ -84,7 +84,9 @@ export class JudgeService {
         modelId,
         timeoutMs: JUDGE_TIMEOUT_MS,
         forceToolUse: 'ANY',
-        abortSignal: new AbortController().signal,
+        // N9: no external abort to wire — JUDGE_TIMEOUT_MS (via effectiveSignal
+        // in the driver) is the cancellation mechanism. Omit abortSignal rather
+        // than passing a decorative controller that never fires.
         apiKey,
         baseUrl,
         temperature: JUDGE_TEMPERATURE,

@@ -192,7 +192,8 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         modelId: cell.modelId,
         timeoutMs: 60_000,
         forceToolUse: 'AUTO',
-        abortSignal: new AbortController().signal,
+        // N9: the 60s wall-clock (via effectiveSignal in the driver) is the
+        // cancellation source here; omit the decorative abortSignal.
         apiKey,
         baseUrl,
       });
