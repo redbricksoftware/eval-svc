@@ -63,6 +63,7 @@ function selectCostCalculator(
     COST_CALCULATOR_TOKEN,
     LocalCostCalculator,
     TokenSvcCostCalculator,
+    TokenSvcRatesClient,
     DryRunCostGuard,
   ],
 })

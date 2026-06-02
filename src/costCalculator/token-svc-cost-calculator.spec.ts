@@ -53,15 +53,35 @@ describe('TokenSvcCostCalculator', () => {
     expect(cost).toBeNull();
   });
 
-  it('returns 0 for OLLAMA without consulting token-svc', async () => {
+  it('OLLAMA is free ($0) when token-svc does not price it (static floor, never fail-closed)', async () => {
+    getRate.mockResolvedValue(null); // token-svc has no price for this model
+
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.OLLAMA,
       modelId: 'qwen3:latest',
       tokens: { in: 5000, out: 5000 },
     });
 
+    // rateFor(OLLAMA) returns an explicit $0 floor → free, NOT null.
     expect(cost).toBe(0);
-    expect(getRate).not.toHaveBeenCalled();
+    // token-svc IS consulted now (Ollama is priceable), unlike the old hardcoded
+    // short-circuit.
+    expect(getRate).toHaveBeenCalledWith(
+      EvalProviderENUM.OLLAMA,
+      'qwen3:latest',
+    );
+  });
+
+  it('OLLAMA cost flows through when token-svc prices it (ops charging local compute)', async () => {
+    getRate.mockResolvedValue({ inUsdPer1M: 2, outUsdPer1M: 2 });
+
+    const cost = await calc.calculateCost({
+      provider: EvalProviderENUM.OLLAMA,
+      modelId: 'llama3.1:70b',
+      tokens: { in: 1_000_000, out: 1_000_000 },
+    });
+
+    expect(cost).toBe(4); // 2 (in) + 2 (out), not free
   });
 
   it('estimateCost uses the live rate', async () => {
