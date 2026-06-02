@@ -78,6 +78,46 @@ describe('CatalogService', () => {
     expect(ollama.models).toHaveLength(0);
   });
 
+  it('keeps the prior cached models when a forced refresh throws (M9)', async () => {
+    const dbUrl = 'http://ollama.internal:11434';
+    const service = new CatalogService(makeSettings({ ollamaBaseUrl: dbUrl }));
+
+    // 1. First probe succeeds and populates the cache.
+    const okSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      const first = await service.getCatalog();
+      const ollamaFirst = first.providers.find(
+        (p) => p.provider === EvalProviderENUM.OLLAMA,
+      )!;
+      expect(ollamaFirst.models.map((m) => m.modelId)).toContain(
+        'qwen3:latest',
+      );
+    } finally {
+      okSpy.mockRestore();
+    }
+
+    // 2. A forced refresh whose fetch rejects must NOT clobber the good cache.
+    const failSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('ECONNRESET'));
+    try {
+      await service.refreshOllamaCache(); // throws internally, caught + logged
+    } finally {
+      failSpy.mockRestore();
+    }
+
+    // 3. The catalog still serves the previously-cached model (cache survived).
+    const afterFail = await service.getCatalog();
+    const ollamaAfter = afterFail.providers.find(
+      (p) => p.provider === EvalProviderENUM.OLLAMA,
+    )!;
+    expect(ollamaAfter.models.map((m) => m.modelId)).toContain('qwen3:latest');
+  });
+
   it('uses the DB-sourced ollamaBaseUrl when probing Ollama models', async () => {
     const dbUrl = 'http://ollama.internal:11434';
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
