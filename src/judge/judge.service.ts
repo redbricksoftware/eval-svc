@@ -25,6 +25,12 @@ export interface JudgeVerdict {
 
 const JUDGE_TIMEOUT_MS = 30_000;
 
+// H10: the judge must be reproducible. temperature 0 + a fixed seed (honored
+// by the providers that support it — OpenAI Responses has no seed, Anthropic
+// ignores it) make verdicts deterministic for a given model.
+const JUDGE_TEMPERATURE = 0;
+const JUDGE_SEED = 1;
+
 @Injectable()
 export class JudgeService {
   constructor(
@@ -63,6 +69,8 @@ export class JudgeService {
         abortSignal: new AbortController().signal,
         apiKey,
         baseUrl,
+        temperature: JUDGE_TEMPERATURE,
+        seed: JUDGE_SEED,
       });
       const call = result.toolCalls[0];
       if (!call || call.name !== 'record_verdict') {

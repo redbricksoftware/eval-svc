@@ -26,6 +26,12 @@ export class OpenAIDriver implements LLMDriver {
           input: opts.userPrompt,
           tools: toOpenAITools(opts.tools) as never,
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
+          // Responses API supports temperature (H10). It has NO top-level
+          // `seed` parameter (unlike the legacy Chat Completions API), so seed
+          // is intentionally not forwarded here.
+          ...(opts.temperature !== undefined
+            ? { temperature: opts.temperature }
+            : {}),
         },
         // H6: route timeout through a composed AbortSignal so behavior is
         // uniform across drivers and not dependent on the SDK's own timeout arg.

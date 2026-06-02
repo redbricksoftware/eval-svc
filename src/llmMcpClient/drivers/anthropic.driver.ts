@@ -36,6 +36,10 @@ export class AnthropicDriver implements LLMDriver {
           tools: toAnthropicTools(opts.tools) as never,
           tool_choice:
             opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
+          // Anthropic supports temperature; it has no seed parameter (H10).
+          ...(opts.temperature !== undefined
+            ? { temperature: opts.temperature }
+            : {}),
         },
         // H6: route timeout through a composed AbortSignal so behavior is
         // uniform across drivers and not dependent on the SDK's own timeout arg.

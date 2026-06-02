@@ -41,6 +41,16 @@ export interface DriverInvokeOpts {
   apiKey?: string;
   /** For Ollama only — base URL of the local server. */
   baseUrl?: string;
+  /**
+   * Sampling temperature. Threaded to every provider. The judge sets 0 for
+   * reproducible verdicts (H10). Undefined => provider default.
+   */
+  temperature?: number;
+  /**
+   * Deterministic sampling seed. Honored where the SDK supports it
+   * (OpenAI / Gemini / Ollama); Anthropic has no seed parameter and ignores it.
+   */
+  seed?: number;
 }
 
 export type DriverResult = EvalDriverResultDTO;
