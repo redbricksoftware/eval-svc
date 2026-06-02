@@ -77,7 +77,11 @@ describe('EvalCellWorkerBase', () => {
     cellsRepo = {
       findOne: jest.fn(),
       find: jest.fn(),
-      update: jest.fn(),
+      // M2: terminal writes go through markCellTerminal, which reads
+      // UpdateResult.affected to gate the counter increment. Default to a
+      // successful transition (affected: 1); tests for the
+      // already-terminal/no-transition path override with affected: 0.
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
       // Default to 0 terminal cells — tests that expect finalize to fire override
       // this to >= totalCells. The new gate logic queries run_cells directly
       // (not the cached `runs.completedCells` counter), so each finalize-firing
@@ -142,7 +146,7 @@ describe('EvalCellWorkerBase', () => {
     await worker.process(job as never);
 
     expect(cellsRepo.update).toHaveBeenCalledWith(
-      'cell-1',
+      expect.objectContaining({ id: 'cell-1' }),
       expect.objectContaining({
         status: EvalRunCellStatusENUM.PASSED,
       }),
@@ -170,7 +174,7 @@ describe('EvalCellWorkerBase', () => {
     await worker.process(job as never);
 
     expect(cellsRepo.update).toHaveBeenCalledWith(
-      'cell-1',
+      expect.objectContaining({ id: 'cell-1' }),
       expect.objectContaining({
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode: 'INVALID_SNAPSHOT',
@@ -196,7 +200,7 @@ describe('EvalCellWorkerBase', () => {
     await worker.process(job as never);
 
     expect(cellsRepo.update).toHaveBeenCalledWith(
-      'cell-1',
+      expect.objectContaining({ id: 'cell-1' }),
       expect.objectContaining({
         status: EvalRunCellStatusENUM.FAILED,
         errorCode: 'MODEL_OUTPUT_INVALID_JSON',
@@ -276,8 +280,11 @@ describe('EvalCellWorkerBase', () => {
       cellsRepo.count.mockResolvedValueOnce(1);
 
       // Record the terminal-status persist relative to the SSE publish.
+      // M2: terminal writes go through markCellTerminal (criteria is an object,
+      // returns UpdateResult with affected); the RUNNING write still passes a
+      // string id. We key off the patch.status either way.
       cellsRepo.update.mockImplementation(
-        (_id: string, patch: { status?: string }) => {
+        (_criteria: unknown, patch: { status?: string }) => {
           if (
             patch.status === EvalRunCellStatusENUM.PASSED ||
             patch.status === EvalRunCellStatusENUM.FAILED ||
@@ -285,7 +292,7 @@ describe('EvalCellWorkerBase', () => {
           ) {
             order.push('persist-terminal');
           }
-          return Promise.resolve(undefined);
+          return Promise.resolve({ affected: 1 });
         },
       );
       (sseEventBus.publish as jest.Mock).mockImplementation(
@@ -523,9 +530,9 @@ describe('EvalCellWorkerBase', () => {
         worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
       ).resolves.not.toThrow(); // PROVIDER_AUTH_FAIL is NOT re-thrown
 
-      // cell-1 marked ERRORED
+      // cell-1 marked ERRORED (catch path goes through markCellTerminal — object criteria)
       expect(cellsRepo.update).toHaveBeenCalledWith(
-        'cell-1',
+        expect.objectContaining({ id: 'cell-1' }),
         expect.objectContaining({
           status: EvalRunCellStatusENUM.ERRORED,
           errorCode: 'PROVIDER_AUTH_FAIL',
@@ -593,7 +600,7 @@ describe('EvalCellWorkerBase', () => {
       // Cell must be persisted as ERRORED BEFORE the re-throw so the UI shows
       // the error state even while BullMQ is mid-retry.
       expect(cellsRepo.update).toHaveBeenCalledWith(
-        'cell-1',
+        expect.objectContaining({ id: 'cell-1' }),
         expect.objectContaining({
           status: EvalRunCellStatusENUM.ERRORED,
           errorCode: 'PROVIDER_5XX',
@@ -623,7 +630,7 @@ describe('EvalCellWorkerBase', () => {
       ).rejects.toThrow('Rate limit exceeded');
 
       expect(cellsRepo.update).toHaveBeenCalledWith(
-        'cell-1',
+        expect.objectContaining({ id: 'cell-1' }),
         expect.objectContaining({
           status: EvalRunCellStatusENUM.ERRORED,
           errorCode: 'PROVIDER_RATE_LIMIT',
@@ -653,6 +660,71 @@ describe('EvalCellWorkerBase', () => {
       await expect(
         worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
       ).resolves.not.toThrow();
+    });
+  });
+
+  // M2: the run-counter increment + cell.completed SSE must be gated on the
+  // ACTUAL non-terminal→terminal transition. markCellTerminal updates the cell
+  // WHERE status IN (PENDING, RUNNING) and reports `affected`; if a concurrent
+  // process / BullMQ retry / post-increment failure already moved the cell to
+  // terminal, `affected` is 0 and we must NOT increment the counters again.
+  describe('M2 — run-counter status-gate', () => {
+    it('does NOT increment counters when the terminal write affects no row (already terminal)', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValueOnce(makeRun());
+      // The RUNNING-transition write and the terminal write both go through
+      // cells.update. Simulate the terminal write losing the race: the row is
+      // no longer PENDING/RUNNING, so affected is 0.
+      cellsRepo.update.mockImplementation(
+        (_criteria: unknown, patch: { status?: string }) => {
+          const terminal =
+            patch.status === EvalRunCellStatusENUM.PASSED ||
+            patch.status === EvalRunCellStatusENUM.FAILED ||
+            patch.status === EvalRunCellStatusENUM.ERRORED;
+          return Promise.resolve({ affected: terminal ? 0 : 1 });
+        },
+      );
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // No counter UPDATE and no cell.completed SSE because no transition happened.
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      const completedEvents = (
+        sseEventBus.publish as jest.Mock
+      ).mock.calls.filter(
+        ([, ev]: [string, { type: string }]) => ev.type === 'cell.completed',
+      );
+      expect(completedEvents).toHaveLength(0);
+    });
+
+    it('increments counters exactly once when the cell genuinely transitions', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValueOnce(makeRun());
+      // Default mock: terminal write affects 1 row.
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // Exactly one counter UPDATE on `runs` (the increment query).
+      const incrementCalls = runsRepo.query.mock.calls.filter(
+        ([sql]: [string]) =>
+          typeof sql === 'string' && sql.includes('"completedCells"'),
+      );
+      expect(incrementCalls).toHaveLength(1);
     });
   });
 

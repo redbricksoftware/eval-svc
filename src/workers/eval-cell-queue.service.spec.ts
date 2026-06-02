@@ -50,15 +50,37 @@ describe('EvalCellQueueService (H2 retention)', () => {
 
     await svc.enqueueRunFinalize({ runId: 'r1' });
 
-    expect(finalize.add).toHaveBeenCalledWith(
-      'finalize',
-      { runId: 'r1' },
-      FINALIZE_ADD_OPTIONS,
-    );
+    expect(finalize.add).toHaveBeenCalledWith('finalize', { runId: 'r1' }, {
+      ...FINALIZE_ADD_OPTIONS,
+      jobId: 'finalize-r1',
+    });
     expect(FINALIZE_ADD_OPTIONS.removeOnComplete).toEqual({
       age: 3600,
       count: 1000,
     });
     expect(FINALIZE_ADD_OPTIONS.removeOnFail).toEqual({ age: 86400 });
+  });
+
+  it('dedups finalize via a deterministic jobId (M2)', async () => {
+    const finalize = fakeQueue();
+    const svc = new EvalCellQueueService(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      finalize as unknown as Queue,
+    );
+
+    // Two concurrent cells enqueue finalize for the same run.
+    await svc.enqueueRunFinalize({ runId: 'run-dedup' });
+    await svc.enqueueRunFinalize({ runId: 'run-dedup' });
+
+    // Both calls carry the SAME jobId; BullMQ ignores the second add() for an
+    // existing jobId, so the run finalizes once.
+    expect(finalize.add).toHaveBeenCalledTimes(2);
+    const jobIds = finalize.add.mock.calls.map(
+      (c) => (c[2] as { jobId: string }).jobId,
+    );
+    expect(jobIds).toEqual(['finalize-run-dedup', 'finalize-run-dedup']);
   });
 });

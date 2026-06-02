@@ -130,7 +130,15 @@ export class EvalCellQueueService {
   async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
     this.log.log('Enqueuing eval-run-finalize job', { runId: payload.runId });
     if (this.finalizeQueue) {
-      await this.finalizeQueue.add('finalize', payload, FINALIZE_ADD_OPTIONS);
+      // M2: deterministic jobId so two cells finishing concurrently can't enqueue
+      // two finalize jobs for the same run. BullMQ ignores an add() whose jobId
+      // already exists (queued or active), so the run finalizes exactly once and
+      // the first run.completed doesn't get a redundant sibling that re-tears the
+      // SSE stream.
+      await this.finalizeQueue.add('finalize', payload, {
+        ...FINALIZE_ADD_OPTIONS,
+        jobId: `finalize-${payload.runId}`,
+      });
     }
   }
 
