@@ -27,14 +27,6 @@ export interface ListOpts {
   cursor?: string;
 }
 
-export interface CounterDeltas {
-  completedDelta: number;
-  passedDelta: number;
-  failedDelta: number;
-  erroredDelta: number;
-  costDelta: number;
-}
-
 @Injectable()
 export class RunsService {
   constructor(
@@ -221,13 +213,6 @@ export class RunsService {
     return runs.map((r) => this.toDTO(r));
   }
 
-  async markRunning(id: string): Promise<void> {
-    await this.runs.update(id, {
-      status: EvalRunStatusENUM.RUNNING,
-      startedAt: new Date(),
-    });
-  }
-
   /**
    * Reset the run back to RUNNING and zero-out all cumulative counters
    * (completed/passed/failed/errored) in preparation for a per-cell rerun.
@@ -246,33 +231,6 @@ export class RunsService {
       erroredCells: 0,
       completedAt: null,
     });
-  }
-
-  async incrementTotalCells(id: string, delta: number): Promise<void> {
-    await this.runs.query(
-      `UPDATE runs SET "totalCells" = "totalCells" + $1 WHERE id = $2`,
-      [delta, id],
-    );
-  }
-
-  async incrementCounters(id: string, deltas: CounterDeltas): Promise<void> {
-    await this.runs.query(
-      `UPDATE runs SET
-        "completedCells" = "completedCells" + $1,
-        "passedCells" = "passedCells" + $2,
-        "failedCells" = "failedCells" + $3,
-        "erroredCells" = "erroredCells" + $4,
-        "totalCostUsd" = "totalCostUsd" + $5
-      WHERE id = $6`,
-      [
-        deltas.completedDelta,
-        deltas.passedDelta,
-        deltas.failedDelta,
-        deltas.erroredDelta,
-        deltas.costDelta,
-        id,
-      ],
-    );
   }
 
   async finalize(id: string): Promise<void> {
