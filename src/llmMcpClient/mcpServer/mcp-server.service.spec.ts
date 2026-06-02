@@ -47,7 +47,7 @@ describe('McpServerService', () => {
       customer_name: 'Acme',
     });
     expect(out.content[0].type).toBe('text');
-    expect(reg.getCapture('cell-1')).toEqual({
+    expect(reg.getCaptureByToken(sessionToken)).toEqual({
       name: 'create_invoice',
       args: { customer_name: 'Acme' },
     });

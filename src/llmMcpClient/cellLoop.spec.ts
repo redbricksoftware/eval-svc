@@ -18,7 +18,7 @@ function makeSnap(): CellInputSnapshot {
 
 function makeLoop() {
   const registry = {
-    getCapture: jest.fn().mockReturnValue(null),
+    getCaptureByToken: jest.fn().mockReturnValue(null),
   };
   const mcp = {
     open: jest.fn().mockReturnValue({

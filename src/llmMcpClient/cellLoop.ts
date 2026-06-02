@@ -148,7 +148,10 @@ export class CellLoop {
       }
     }
 
-    const captured = this.registry.getCapture(cellId);
+    // H19: look the capture up by the sessionToken we already hold — O(1) and
+    // unambiguous, vs the old O(n) cellId scan that could return another
+    // session's capture when a retry reused the cellId.
+    const captured = this.registry.getCaptureByToken(sessionToken);
     // M1: close() is now async — it tears down the controller-owned HTTP
     // transport before dropping the Server + registry session. Best-effort: a
     // teardown failure must not mask the cell's actual result.
