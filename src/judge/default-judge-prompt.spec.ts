@@ -1,5 +1,7 @@
 import {
   DEFAULT_JUDGE_PROMPT,
+  DEFAULT_RUBRIC_PROMPT,
+  DEFAULT_TEXT_CLOSE_PROMPT,
   JUDGE_INJECTION_SYSTEM_CLAUSE,
   renderJudgePrompt,
 } from './default-judge-prompt.js';
@@ -89,5 +91,64 @@ describe('renderJudgePrompt', () => {
     expect(out.match(/"amount_usd": 2400/g)).toHaveLength(2); // one EXPECTED, one ACTUAL
     expect(out.match(/<<EXPECTED_[0-9a-f]+>>/g)).toHaveLength(1);
     expect(out.match(/<<ACTUAL_[0-9a-f]+>>/g)).toHaveLength(1);
+  });
+
+  // H15 — RUBRIC judges text output against a checklist of requirements; there
+  // is no gold reference (expected is null), so no EXPECTED block must appear.
+  it('does not append an EXPECTED block when expected is null (RUBRIC)', () => {
+    const out = renderJudgePrompt(DEFAULT_RUBRIC_PROMPT, {
+      toolName: 'eval',
+      expected: null,
+      actual: 'The welcome email greets the user and links benefits.',
+    });
+    expect(out).not.toContain('<<EXPECTED_');
+    expect(out).not.toContain('EXPECTED:');
+    // The ACTUAL block is still present (the prompt references {{ACTUAL}}).
+    expect(out).toMatch(/<<ACTUAL_[0-9a-f]+>>/);
+    expect(out).toContain('greets the user');
+  });
+
+  it('appends only the ACTUAL block for a RUBRIC override without placeholders', () => {
+    const requirements =
+      'The output must include: a greeting, the start date, and a benefits link.';
+    const out = renderJudgePrompt(requirements, {
+      toolName: 'eval',
+      expected: null,
+      actual: 'Hi! Start date is Monday. See benefits at /b.',
+    });
+    expect(out).toContain(requirements);
+    expect(out).not.toContain('EXPECTED:');
+    expect(out).not.toContain('<<EXPECTED_');
+    expect(out).toContain('ACTUAL:');
+    expect(out).toMatch(/<<ACTUAL_[0-9a-f]+>>/);
+  });
+
+  describe('DEFAULT_RUBRIC_PROMPT', () => {
+    it('has no {{EXPECTED}} placeholder and references {{ACTUAL}}', () => {
+      expect(DEFAULT_RUBRIC_PROMPT).not.toContain('{{EXPECTED}}');
+      expect(DEFAULT_RUBRIC_PROMPT).toContain('{{ACTUAL}}');
+    });
+  });
+
+  describe('DEFAULT_TEXT_CLOSE_PROMPT', () => {
+    it('references both {{EXPECTED}} (the reference) and {{ACTUAL}}', () => {
+      expect(DEFAULT_TEXT_CLOSE_PROMPT).toContain('{{EXPECTED}}');
+      expect(DEFAULT_TEXT_CLOSE_PROMPT).toContain('{{ACTUAL}}');
+    });
+
+    it('renders a string gold reference raw into the EXPECTED fence', () => {
+      const out = renderJudgePrompt(DEFAULT_TEXT_CLOSE_PROMPT, {
+        toolName: 'eval',
+        expected: 'Smith, Jane',
+        actual: 'Jane Smith',
+      });
+      const fence = out.match(
+        /<<EXPECTED_[0-9a-f]+>>\n([\s\S]*?)\n<<END_EXPECTED_[0-9a-f]+>>/,
+      );
+      expect(fence).not.toBeNull();
+      expect(fence![1]).toBe('Smith, Jane');
+      // Raw, not JSON.stringified (no surrounding quotes).
+      expect(out).not.toContain('"Smith, Jane"');
+    });
   });
 });
