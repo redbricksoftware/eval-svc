@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -58,7 +58,7 @@ type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
  * limiter config (spec §10: Anthropic/OpenAI 50/min, Gemini 60/min, Ollama
  * unlimited). All four classes extend this base and forward to process().
  */
-export class EvalCellWorkerBase extends WorkerHost {
+export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   protected readonly log = new Logger(EvalCellWorkerBase.name);
 
   constructor(
@@ -72,6 +72,17 @@ export class EvalCellWorkerBase extends WorkerHost {
     protected readonly settingsService: EvalSettingsService,
   ) {
     super();
+  }
+
+  /**
+   * H3: explicitly close the BullMQ worker on module destroy. @nestjs/bullmq's
+   * BullExplorer also closes workers via onApplicationShutdown once H1's
+   * enableShutdownHooks() is on, but closing here too is defense-in-depth (and
+   * unit-testable) so the worker's Redis connection is drained on any teardown
+   * path — not just a full app shutdown.
+   */
+  async onModuleDestroy(): Promise<void> {
+    await this.worker.close();
   }
 
   async process(job: Job<CellJobPayload>): Promise<void> {

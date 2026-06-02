@@ -655,4 +655,21 @@ describe('EvalCellWorkerBase', () => {
       ).resolves.not.toThrow();
     });
   });
+
+  // H3: the BullMQ worker's Redis connection must be drained on teardown so a
+  // pod roll doesn't leak connections. WorkerHost.worker is wired by BullExplorer
+  // at runtime; in a unit test we stub the getter and assert close() is invoked.
+  describe('onModuleDestroy (H3)', () => {
+    it('closes the underlying BullMQ worker', async () => {
+      const close = jest.fn().mockResolvedValue(undefined);
+      Object.defineProperty(worker, 'worker', {
+        get: () => ({ close }),
+        configurable: true,
+      });
+
+      await worker.onModuleDestroy();
+
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+  });
 });
