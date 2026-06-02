@@ -1,5 +1,5 @@
 import type { ConfigService } from '@nestjs/config';
-import { buildBullRootConfig } from './eval-queue.module.js';
+import { buildBullRootConfig, CELL_JOB_DEFAULTS } from './eval-queue.module.js';
 
 /** Minimal ConfigService stub returning whatever env-like map is given. */
 function fakeConfig(values: Record<string, string | undefined>): ConfigService {
@@ -42,5 +42,15 @@ describe('eval-queue BullMQ root config', () => {
       port: 6380,
       password: 'secret',
     });
+  });
+});
+
+describe('CELL_JOB_DEFAULTS retention (H2)', () => {
+  it('reaps completed jobs after 1h (capped at 1000) and failed jobs after 24h', () => {
+    expect(CELL_JOB_DEFAULTS.removeOnComplete).toEqual({
+      age: 3600,
+      count: 1000,
+    });
+    expect(CELL_JOB_DEFAULTS.removeOnFail).toEqual({ age: 86400 });
   });
 });

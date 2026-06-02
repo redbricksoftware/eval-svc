@@ -10,9 +10,16 @@ import {
   EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service.js';
 
-const CELL_JOB_DEFAULTS = {
+// H2: bound Redis growth. Without removeOnComplete/removeOnFail, BullMQ keeps
+// every completed + failed job forever, so the queue's Redis sets grow
+// unbounded over a long-lived process. Keep completed jobs for 1h (capped at
+// 1000) for short-term debugging; keep failed jobs 24h so a failure can be
+// inspected the next business day before it's reaped.
+export const CELL_JOB_DEFAULTS = {
   attempts: 3,
   backoff: { type: 'exponential', delay: 1000 },
+  removeOnComplete: { age: 3600, count: 1000 },
+  removeOnFail: { age: 86400 },
 };
 
 /**
@@ -70,7 +77,13 @@ export function buildBullRootConfig(cfg: ConfigService) {
       },
       {
         name: EVAL_RUN_FINALIZE_QUEUE,
-        defaultJobOptions: { attempts: 1 },
+        // H2: same retention policy as cell jobs so the finalize queue's Redis
+        // sets don't grow unbounded.
+        defaultJobOptions: {
+          attempts: 1,
+          removeOnComplete: { age: 3600, count: 1000 },
+          removeOnFail: { age: 86400 },
+        },
       },
     ),
   ],
