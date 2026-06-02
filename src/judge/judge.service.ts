@@ -22,6 +22,13 @@ export interface JudgeRequest {
 export interface JudgeVerdict {
   equivalent: boolean;
   reasoning: string;
+  /**
+   * L11: structured discriminator set when the judge could not produce a real
+   * verdict (driver error, no record_verdict call, or malformed verdict args).
+   * Callers map this to the `JUDGE_UNAVAILABLE` error code instead of sniffing a
+   * `reasoning` string prefix. `reasoning` stays human-readable for display.
+   */
+  unavailable?: boolean;
 }
 
 // L10: the judge's record_verdict args are model-supplied and must be strictly
@@ -97,6 +104,7 @@ export class JudgeService {
       if (!parsed.success) {
         return {
           equivalent: false,
+          unavailable: true,
           reasoning: `JUDGE_UNAVAILABLE (MALFORMED_VERDICT): record_verdict args failed validation: ${parsed.error.issues
             .map((i) => i.message)
             .join('; ')}`,
@@ -110,6 +118,7 @@ export class JudgeService {
       const code = e instanceof DriverError ? e.code : 'UNKNOWN';
       return {
         equivalent: false,
+        unavailable: true,
         reasoning: `JUDGE_UNAVAILABLE (${code}): ${(e as Error).message}`,
       };
     }
