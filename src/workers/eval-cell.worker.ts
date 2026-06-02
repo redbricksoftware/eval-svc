@@ -123,7 +123,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
     // M7: validate the snapshot shape rather than blindly casting. A drifted
     // snapshot fails fast (cell ERRORED) instead of sending garbage to the model.
-    const snapshotParse = TestCaseSnapshotSchema.safeParse(run.testCaseSnapshot);
+    const snapshotParse = TestCaseSnapshotSchema.safeParse(
+      run.testCaseSnapshot,
+    );
     if (!snapshotParse.success) {
       this.log.error('Invalid testCaseSnapshot, erroring cell', {
         cellId,

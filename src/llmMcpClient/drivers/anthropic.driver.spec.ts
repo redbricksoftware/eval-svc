@@ -49,7 +49,11 @@ describe('AnthropicDriver', () => {
 
     const result = await driver.invoke(baseOpts);
     expect(result.toolCalls).toEqual([
-      { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
+      {
+        name: 'create_invoice',
+        args: { customer_name: 'Acme' },
+        malformed: false,
+      },
     ]);
     expect(result.tokens).toEqual({ in: 120, out: 35, cached: 100 });
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);

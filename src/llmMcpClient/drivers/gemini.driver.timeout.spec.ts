@@ -84,13 +84,12 @@ describe('GeminiDriver timeout enforcement', () => {
 
     await driver.invoke(baseOpts);
     // H6: the driver forwards a composed AbortSignal (not the caller signal by
-    // identity) under config.abortSignal.
-    expect(generateContent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({
-          abortSignal: expect.any(AbortSignal),
-        }),
-      }),
-    );
+    // identity) under config.abortSignal. Assert on the typed mock call args
+    // (generateContent is a typed jest.fn, so calls[0][0] is
+    // `{ config?: { abortSignal?: AbortSignal } }`) rather than nesting `any`-typed
+    // asymmetric matchers.
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    const forwarded = generateContent.mock.calls[0][0].config?.abortSignal;
+    expect(forwarded).toBeInstanceOf(AbortSignal);
   });
 });

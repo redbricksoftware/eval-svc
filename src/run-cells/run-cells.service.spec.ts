@@ -295,9 +295,9 @@ describe('RunCellsService', () => {
 
     it('rerun scopes the lookup to the supplied runId and 404s on mismatch', async () => {
       cellsRepo.findOne.mockResolvedValue(null);
-      await expect(
-        service.rerun('cell-1', 'other-run'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.rerun('cell-1', 'other-run')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
       expect(cellsRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'cell-1', runId: 'other-run' },
       });

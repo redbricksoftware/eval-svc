@@ -63,7 +63,12 @@ describe('toolTranslator', () => {
     it('flags a non-object Anthropic tool input as malformed', () => {
       const raw = {
         content: [
-          { type: 'tool_use', id: 'tu_1', name: 'create_invoice', input: 'oops' },
+          {
+            type: 'tool_use',
+            id: 'tu_1',
+            name: 'create_invoice',
+            input: 'oops',
+          },
         ],
       };
       const calls = extractAnthropicToolCalls(raw);
@@ -200,7 +205,9 @@ describe('toolTranslator', () => {
     it('treats a Gemini functionCall with no args as empty (not malformed)', () => {
       const raw = {
         candidates: [
-          { content: { parts: [{ functionCall: { name: 'create_invoice' } }] } },
+          {
+            content: { parts: [{ functionCall: { name: 'create_invoice' } }] },
+          },
         ],
       };
       const calls = extractGeminiToolCalls(raw);
@@ -246,7 +253,11 @@ describe('toolTranslator', () => {
       };
       const calls = extractOpenAICompatibleToolCalls(raw);
       expect(calls).toEqual([
-        { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
+        {
+          name: 'create_invoice',
+          args: { customer_name: 'Acme' },
+          malformed: false,
+        },
       ]);
     });
 

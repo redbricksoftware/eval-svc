@@ -266,9 +266,9 @@ describe('EvaluatorService', () => {
         capturedOutput: 'gold-ish',
         evalPrompt: null,
       });
-      const call = mockJudge.judge.mock.calls[0][0] as {
-        judgePromptOverride: string;
-      };
+      const call = (
+        mockJudge.judge.mock.calls[0] as [{ judgePromptOverride: string }]
+      )[0];
       expect(call.judgePromptOverride).toBeDefined();
       expect(call.judgePromptOverride).toContain('{{EXPECTED}}');
     });

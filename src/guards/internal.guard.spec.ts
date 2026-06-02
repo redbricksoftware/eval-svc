@@ -9,7 +9,10 @@ function ctxWithHeader(authorization?: string): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-function ctxWith(opts: { authorization?: string; url?: string }): ExecutionContext {
+function ctxWith(opts: {
+  authorization?: string;
+  url?: string;
+}): ExecutionContext {
   return {
     switchToHttp: () => ({
       getRequest: () => ({

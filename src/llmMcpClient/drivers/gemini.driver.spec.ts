@@ -52,7 +52,11 @@ describe('GeminiDriver', () => {
 
     const result = await driver.invoke(baseOpts);
     expect(result.toolCalls).toEqual([
-      { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
+      {
+        name: 'create_invoice',
+        args: { customer_name: 'Acme' },
+        malformed: false,
+      },
     ]);
     expect(result.tokens).toEqual({ in: 60, out: 15, cached: 40 });
   });

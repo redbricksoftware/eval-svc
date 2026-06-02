@@ -69,7 +69,11 @@ describe('OllamaDriver', () => {
       });
     const result = await driver.invoke(baseOpts);
     expect(result.toolCalls).toEqual([
-      { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
+      {
+        name: 'create_invoice',
+        args: { customer_name: 'Acme' },
+        malformed: false,
+      },
     ]);
     expect(result.tokens).toEqual({ in: 30, out: 8 });
   });
@@ -97,19 +101,17 @@ describe('OllamaDriver', () => {
     // composed AbortSignal.timeout aborts the in-flight request. (nock's
     // .delay() leaves a pending socket that leaks across suites, so we drive
     // fetch directly here.)
-    const fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(
-        (_url, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            const signal = init?.signal;
-            if (signal) {
-              signal.addEventListener('abort', () =>
-                reject(signal.reason as Error),
-              );
-            }
-          }),
-      );
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal) {
+            signal.addEventListener('abort', () =>
+              reject(signal.reason as Error),
+            );
+          }
+        }),
+    );
     try {
       await expect(
         driver.invoke({ ...baseOpts, timeoutMs: 20 }),
@@ -123,9 +125,15 @@ describe('OllamaDriver', () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')
       .reply(500, { error: 'down' });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+    // `message` typed `unknown` so the asymmetric matcher's `any` return assigns
+    // safely (a bare cast hits the no-unnecessary-assertion ↔ no-unsafe-assignment
+    // catch-22).
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject<{
+      code: string;
+      message: unknown;
+    }>({
       code: 'PROVIDER_5XX',
-      message: expect.stringContaining('down') as unknown as string,
+      message: expect.stringContaining('down'),
     });
   });
 
@@ -133,10 +141,13 @@ describe('OllamaDriver', () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')
       .reply(404, { error: 'model "ghost:latest" not found' });
-    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject<{
+      code: string;
+      message: unknown;
+    }>({
       // Distinct from MODEL_TOOL_UNSUPPORTED (which is inferred from a 200).
       code: 'PROVIDER_BAD_REQUEST',
-      message: expect.stringContaining('not found') as unknown as string,
+      message: expect.stringContaining('not found'),
     });
   });
 
