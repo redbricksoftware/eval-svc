@@ -2,12 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
+import {
+  DEFAULT_RUBRIC_PROMPT,
+  DEFAULT_TEXT_CLOSE_PROMPT,
+} from '../judge/default-judge-prompt.js';
 import { hasDangerousKey, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
 
 export interface EvaluatorInput {
   evalType: EvalTypeENUM;
   expectedJson: unknown;
+  expectedText: string | null;
   evalPrompt: string | null;
   capturedJson: unknown;
   capturedOutput: string | null;
@@ -36,8 +41,14 @@ export class EvaluatorService {
   constructor(private readonly judge: JudgeService) {}
 
   async evaluate(input: EvaluatorInput): Promise<EvaluatorResult> {
-    const { evalType, expectedJson, evalPrompt, capturedJson, capturedOutput } =
-      input;
+    const {
+      evalType,
+      expectedJson,
+      expectedText,
+      evalPrompt,
+      capturedJson,
+      capturedOutput,
+    } = input;
 
     switch (evalType) {
       case EvalTypeENUM.JSON_EXACT:
@@ -49,14 +60,23 @@ export class EvaluatorService {
       case EvalTypeENUM.JSON_REQUIRED_EXACT:
         return this.requiredExact(expectedJson, capturedJson);
 
+      // evalPrompt is guaranteed non-null for these by validateTestCaseInvariants
+      // (REQUIRES_JUDGE includes JSON_REQUIRED_CLOSE / JSON_EXACT_SHAPE_CLOSE).
       case EvalTypeENUM.JSON_REQUIRED_CLOSE:
         return this.requiredClose(expectedJson, capturedJson, evalPrompt!);
 
       case EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE:
         return this.exactShapeClose(expectedJson, capturedJson, evalPrompt!);
 
-      case EvalTypeENUM.AGENT:
-        return this.agent(capturedOutput, evalPrompt!);
+      // RUBRIC requires evalPrompt (the requirements checklist); the invariant
+      // guarantees it, so the non-null assertion is safe here.
+      case EvalTypeENUM.RUBRIC:
+        return this.rubric(capturedOutput, evalPrompt!);
+
+      // TEXT_CLOSE requires expectedText (the gold reference); evalPrompt is
+      // optional extra criteria, so it is NOT asserted non-null.
+      case EvalTypeENUM.TEXT_CLOSE:
+        return this.textClose(expectedText!, capturedOutput, evalPrompt);
     }
   }
 
@@ -207,15 +227,47 @@ export class EvaluatorService {
     };
   }
 
-  private async agent(
+  /**
+   * RUBRIC (H15) — grade the text output against a checklist of requirements.
+   * There is no gold reference, so `expected` is null; the operator's evalPrompt
+   * (the requirements) drives the judge. `DEFAULT_RUBRIC_PROMPT` is the default
+   * framing if no evalPrompt is supplied (the invariant requires one for RUBRIC,
+   * so this fallback is defensive).
+   */
+  private async rubric(
     capturedOutput: string | null,
     evalPrompt: string,
   ): Promise<EvaluatorResult> {
-    const verdict = await this.callJudge(
-      evalPrompt,
-      capturedOutput,
-      evalPrompt,
-    );
+    const verdict = await this.judge.judge({
+      expected: null,
+      actual: capturedOutput,
+      capturedToolName: 'eval',
+      judgePromptOverride: evalPrompt || DEFAULT_RUBRIC_PROMPT,
+    });
+    return this.verdictResult(verdict);
+  }
+
+  /**
+   * TEXT_CLOSE (H15) — judge the text output against a gold text reference. The
+   * reference goes in the judge's `expected` slot; evalPrompt is optional extra
+   * criteria. When omitted, `DEFAULT_TEXT_CLOSE_PROMPT` (which renders both the
+   * REFERENCE and ACTUAL) is used.
+   */
+  private async textClose(
+    expectedText: string,
+    capturedOutput: string | null,
+    evalPrompt: string | null,
+  ): Promise<EvaluatorResult> {
+    const verdict = await this.judge.judge({
+      expected: expectedText,
+      actual: capturedOutput,
+      capturedToolName: 'eval',
+      judgePromptOverride: evalPrompt ?? DEFAULT_TEXT_CLOSE_PROMPT,
+    });
+    return this.verdictResult(verdict);
+  }
+
+  private verdictResult(verdict: JudgeVerdict): EvaluatorResult {
     return {
       status: verdict.equivalent
         ? EvalRunCellStatusENUM.PASSED

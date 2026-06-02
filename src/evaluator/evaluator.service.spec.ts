@@ -22,6 +22,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1, b: { c: 2 } },
         capturedJson: { b: { c: 2 }, a: 1 }, // key order differs
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
@@ -34,6 +35,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 2 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
@@ -45,6 +47,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 1, b: 2 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
@@ -58,6 +61,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1, b: 2 },
         capturedJson: { a: 99, b: 0 }, // values differ but keys match
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
@@ -69,6 +73,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 1, b: 2 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
@@ -82,6 +87,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 1, b: 999 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
@@ -93,6 +99,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 2, b: 999 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: null,
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
@@ -107,6 +114,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 'one', extra: 'x' },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: 'Compare loosely',
       });
       expect(mockJudge.judge).toHaveBeenCalled();
@@ -119,6 +127,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1, b: 2 },
         capturedJson: { a: 1 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: 'judge',
       });
       expect(mockJudge.judge).not.toHaveBeenCalled();
@@ -137,6 +146,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 'different' },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: 'judge this',
       });
       expect(mockJudge.judge).toHaveBeenCalled();
@@ -149,6 +159,7 @@ describe('EvaluatorService', () => {
         expectedJson: { a: 1 },
         capturedJson: { a: 1, b: 2 },
         capturedOutput: null,
+        expectedText: null,
         evalPrompt: 'judge',
       });
       expect(mockJudge.judge).not.toHaveBeenCalled();
@@ -156,22 +167,110 @@ describe('EvaluatorService', () => {
     });
   });
 
-  describe('AGENT', () => {
-    it('calls judge with captured output and eval prompt', async () => {
+  describe('RUBRIC (was AGENT)', () => {
+    it('judges captured output against the requirements with no gold (expected null)', async () => {
       mockJudge.judge.mockResolvedValue({
         equivalent: true,
-        reasoning: 'good',
+        reasoning: 'all requirements satisfied',
       });
       const result = await service.evaluate({
-        evalType: EvalTypeENUM.AGENT,
+        evalType: EvalTypeENUM.RUBRIC,
         expectedJson: null,
+        expectedText: null,
         capturedJson: null,
         capturedOutput: 'The invoice total is $2400.',
-        evalPrompt: 'Did the agent correctly identify the invoice amount?',
+        evalPrompt: 'Output must state the invoice amount.',
       });
-      expect(mockJudge.judge).toHaveBeenCalled();
       expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
       expect(result.judgeVerdict).toBeTruthy();
+      expect(mockJudge.judge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expected: null,
+          actual: 'The invoice total is $2400.',
+          judgePromptOverride: 'Output must state the invoice amount.',
+          capturedToolName: 'eval',
+        }),
+      );
+    });
+
+    it('fails when the judge says requirements are not met', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        reasoning: 'missing the benefits link',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.RUBRIC,
+        expectedJson: null,
+        expectedText: null,
+        capturedJson: null,
+        capturedOutput: 'Welcome aboard!',
+        evalPrompt: 'Must include a benefits link.',
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+    });
+  });
+
+  describe('TEXT_CLOSE (new)', () => {
+    it('judges captured output against the gold reference (expected = expectedText)', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: true,
+        reasoning: 'semantically equivalent',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'Smith, Jane',
+        capturedJson: null,
+        capturedOutput: 'Jane Smith',
+        evalPrompt: null,
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
+      expect(mockJudge.judge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expected: 'Smith, Jane',
+          actual: 'Jane Smith',
+          capturedToolName: 'eval',
+        }),
+      );
+    });
+
+    it('threads the optional evalPrompt through as the judge override', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        reasoning: 'tone differs',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'a friendly welcome email',
+        capturedJson: null,
+        capturedOutput: 'Read the manual.',
+        evalPrompt: 'The tone must be friendly.',
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+      expect(mockJudge.judge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expected: 'a friendly welcome email',
+          judgePromptOverride: 'The tone must be friendly.',
+        }),
+      );
+    });
+
+    it('falls back to the default text-close prompt when evalPrompt is null', async () => {
+      mockJudge.judge.mockResolvedValue({ equivalent: true, reasoning: 'ok' });
+      await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'gold',
+        capturedJson: null,
+        capturedOutput: 'gold-ish',
+        evalPrompt: null,
+      });
+      const call = mockJudge.judge.mock.calls[0][0] as {
+        judgePromptOverride: string;
+      };
+      expect(call.judgePromptOverride).toBeDefined();
+      expect(call.judgePromptOverride).toContain('{{EXPECTED}}');
     });
   });
 });
