@@ -8,7 +8,19 @@ import {
 import { timingSafeEqual } from 'node:crypto';
 
 /**
- * Guards all eval-svc endpoints.
+ * Liveness/readiness endpoints that answer WITHOUT the internal token.
+ *
+ * Orchestrator health probes (k8s kubelet, load balancers) and svc's System
+ * Health board do not — and must not be required to — carry
+ * `EVAL_INTERNAL_TOKEN`. A guarded readiness endpoint fails every probe: the
+ * board shows eval-svc "down" while it is running, and in production the pod
+ * never reaches Ready. These routes expose no sensitive data (`{ status: 'ok' }`)
+ * and mirror token-svc, whose `/healthz` + `/readyz` are public.
+ */
+const PUBLIC_HEALTH_PATHS = new Set(['/healthz', '/health', '/readyz']);
+
+/**
+ * Guards all eval-svc endpoints except the public health probes above.
  *
  * Validates `Authorization: Bearer <EVAL_INTERNAL_TOKEN>` header. The token is
  * a shared secret set via the `EVAL_INTERNAL_TOKEN` env var. Only the svc proxy
@@ -26,6 +38,17 @@ export class InternalGuard implements CanActivate {
   private readonly logger = new Logger(InternalGuard.name);
 
   canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<{
+      headers: Record<string, string | string[] | undefined>;
+      url?: string;
+    }>();
+
+    // Health probes bypass auth entirely — checked BEFORE the token-config gate
+    // so liveness/readiness still answer during a token rotation or a local
+    // misconfiguration, rather than taking the whole service down with them.
+    const path = (request.url ?? '').split('?')[0];
+    if (PUBLIC_HEALTH_PATHS.has(path)) return true;
+
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
 
     if (!expectedToken) {
@@ -34,10 +57,6 @@ export class InternalGuard implements CanActivate {
       );
       throw new UnauthorizedException('EVAL_INTERNAL_TOKEN not configured');
     }
-
-    const request = context.switchToHttp().getRequest<{
-      headers: Record<string, string | string[] | undefined>;
-    }>();
 
     const authHeader = request.headers['authorization'];
     const token = Array.isArray(authHeader) ? authHeader[0] : authHeader;
