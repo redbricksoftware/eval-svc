@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
@@ -214,6 +214,48 @@ describe('RunsService', () => {
         { testCaseIds: string[] },
       ];
       expect(params.testCaseIds).toEqual(['tc-a', 'tc-b']);
+    });
+  });
+
+  describe('listForTestCase cursor validation (L3)', () => {
+    function makeListQb(rows: unknown[]) {
+      return {
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue(rows),
+      };
+    }
+
+    it('accepts a well-formed base64 createdAt cursor', async () => {
+      const qb = makeListQb([]);
+      runsRepo.createQueryBuilder.mockReturnValue(qb);
+      const cursor = Buffer.from(
+        new Date('2026-05-22T10:00:00.000Z').toISOString(),
+      ).toString('base64');
+
+      await service.listForTestCase('tc-1', { cursor });
+
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'r."createdAt" < :cursor',
+        expect.objectContaining({ cursor: '2026-05-22T10:00:00.000Z' }),
+      );
+    });
+
+    it('rejects a non-base64 cursor with BadRequestException', async () => {
+      runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
+      await expect(
+        service.listForTestCase('tc-1', { cursor: '!!!not base64!!!' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects base64 of a non-date with BadRequestException', async () => {
+      runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
+      const cursor = Buffer.from('hello world').toString('base64');
+      await expect(
+        service.listForTestCase('tc-1', { cursor }),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 
