@@ -1,6 +1,8 @@
 import { ValidationService } from './validation.service.js';
 import { EvalPresenceENUM } from '@kineticflux/shared-dto/enums/eval-presence.enum';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
+import { EvalToolNameMatcherENUM } from '@kineticflux/shared-dto/enums/eval-tool-name-matcher.enum';
+import { EvalJudgeInvokeWhenENUM } from '@kineticflux/shared-dto/enums/eval-judge-invoke-when.enum';
 
 const noJudge = () =>
   Promise.resolve({
@@ -62,7 +64,7 @@ describe('ValidationService', () => {
       expectedArgs: {},
       rules: {
         fields: [],
-        toolNameMatcher: 'ONE_OF',
+        toolNameMatcher: EvalToolNameMatcherENUM.ONE_OF,
         toolNameOneOf: ['create_invoice', 'create_invoice_v2'],
       },
     });
@@ -143,7 +145,7 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: 'ALWAYS' },
+        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS },
       },
     });
     expect(called).toBe(1);
@@ -169,7 +171,7 @@ describe('ValidationService', () => {
             expected: '1',
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: 'ANY_FIELD_FAIL' },
+        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL },
       },
     });
     expect(r.passed).toBe(true);
@@ -194,7 +196,7 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: 'ALWAYS' },
+        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS },
       },
     });
     expect(r.passed).toBe(false);
@@ -223,7 +225,7 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: 'ANY_FIELD_FAIL' },
+        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL },
       },
     });
     expect(called).toBe(0);
