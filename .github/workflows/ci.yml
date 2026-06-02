@@ -85,7 +85,6 @@ jobs:
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_NAME: kineticflux_eval_test
-      DB_READ_NAME: kineticflux_eval_test
       REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4

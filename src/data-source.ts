@@ -8,6 +8,15 @@ import { MIGRATIONS } from './migrations/index.js';
 
 config();
 
+// M5/M6: eval-svc runs a SINGLE Postgres and a SINGLE service instance. There
+// is no read replica — the previous `DB_READ_NAME` env was dead config (no
+// 'read' DataSource ever consumed it) and gave false safety, so it was removed
+// from the test scripts + CI. The in-process SSE bus (src/sse/sse-event-bus.ts,
+// a per-process Map<runId, Subject>) is per-instance BY DESIGN and only works
+// single-replica. Revisit both — a Redis-backed SSE bus (the runner's pattern)
+// and an actual read replica with TypeORM `replication` — only when scale
+// demands horizontal eval-svc instances. Until then, keep this single
+// connection.
 const isTest = process.env.NODE_ENV === 'test';
 
 export const evalDataSource = new DataSource({
