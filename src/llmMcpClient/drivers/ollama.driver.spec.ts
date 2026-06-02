@@ -92,6 +92,33 @@ describe('OllamaDriver', () => {
     expect(result.textContent).toBe('I cannot do that.');
   });
 
+  it('rejects with PROVIDER_TIMEOUT when the fetch exceeds timeoutMs (H6 — no wall clock before)', async () => {
+    // Spy on global.fetch with a hang-until-aborted implementation so the
+    // composed AbortSignal.timeout aborts the in-flight request. (nock's
+    // .delay() leaves a pending socket that leaks across suites, so we drive
+    // fetch directly here.)
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(
+        (_url, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            const signal = init?.signal;
+            if (signal) {
+              signal.addEventListener('abort', () =>
+                reject(signal.reason as Error),
+              );
+            }
+          }),
+      );
+    try {
+      await expect(
+        driver.invoke({ ...baseOpts, timeoutMs: 20 }),
+      ).rejects.toMatchObject({ code: 'PROVIDER_TIMEOUT' });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('throws PROVIDER_5XX on 500', async () => {
     nock('http://localhost:11434')
       .post('/v1/chat/completions')

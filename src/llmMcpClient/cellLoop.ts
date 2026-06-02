@@ -114,7 +114,9 @@ export class CellLoop {
           providerStatus = EvalRunCellStatusENUM.ERRORED;
         } else {
           try {
-            await client.callTool(call);
+            // H6: pass the cell's abort signal so a wedged tool call is
+            // bounded by the same wall-clock timeout that aborts the driver.
+            await client.callTool(call, abort.signal);
           } catch (e) {
             errorCode = 'MCP_SESSION_LOST';
             errorMessage = (e as Error).message;

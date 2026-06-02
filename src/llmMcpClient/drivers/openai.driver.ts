@@ -3,6 +3,7 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError, driverErrorCodeForStatus } from '../errors.js';
 import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator.js';
+import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;
@@ -26,7 +27,14 @@ export class OpenAIDriver implements LLMDriver {
           tools: toOpenAITools(opts.tools) as never,
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
         },
-        { signal: opts.abortSignal, timeout: opts.timeoutMs },
+        // H6: route timeout through a composed AbortSignal so behavior is
+        // uniform across drivers and not dependent on the SDK's own timeout arg.
+        {
+          signal: effectiveSignal({
+            abortSignal: opts.abortSignal,
+            timeoutMs: opts.timeoutMs,
+          }),
+        },
       );
     } catch (e) {
       throw mapOpenAIError(e);
@@ -63,7 +71,7 @@ function mapOpenAIError(e: unknown): DriverError {
   const msg = (e as { message?: string })?.message ?? 'unknown openai error';
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
-  if ((e as { name?: string })?.name === 'AbortError')
+  if (isTimeoutAbort(e) || (e as { name?: string })?.name === 'AbortError')
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
   return new DriverError('PROVIDER_5XX', msg, e);
 }

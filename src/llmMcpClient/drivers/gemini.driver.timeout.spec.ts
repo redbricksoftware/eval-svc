@@ -79,7 +79,7 @@ describe('GeminiDriver timeout enforcement', () => {
     clearTimeoutSpy.mockRestore();
   });
 
-  it('passes the caller abortSignal through to generateContent requestOptions', async () => {
+  it('passes a composed abort signal through to generateContent requestOptions', async () => {
     const driver = new GeminiDriver();
     generateContent.mockResolvedValue({
       response: {
@@ -89,9 +89,12 @@ describe('GeminiDriver timeout enforcement', () => {
     });
 
     await driver.invoke(baseOpts);
+    // H6: the driver now forwards a composed (caller + wall-clock) AbortSignal
+    // via effectiveSignal, so it's no longer the caller signal by identity — it
+    // must still be an AbortSignal instance.
     expect(generateContent).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ signal: baseOpts.abortSignal }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 });

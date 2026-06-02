@@ -6,6 +6,7 @@ import {
   extractAnthropicToolCalls,
   toAnthropicTools,
 } from '../toolTranslator.js';
+import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;
@@ -36,7 +37,14 @@ export class AnthropicDriver implements LLMDriver {
           tool_choice:
             opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
         },
-        { signal: opts.abortSignal, timeout: opts.timeoutMs },
+        // H6: route timeout through a composed AbortSignal so behavior is
+        // uniform across drivers and not dependent on the SDK's own timeout arg.
+        {
+          signal: effectiveSignal({
+            abortSignal: opts.abortSignal,
+            timeoutMs: opts.timeoutMs,
+          }),
+        },
       );
     } catch (e) {
       throw mapAnthropicError(e);
@@ -73,6 +81,7 @@ function mapAnthropicError(e: unknown): DriverError {
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
   if (
+    isTimeoutAbort(e) ||
     msg.toLowerCase().includes('timeout') ||
     (e as { name?: string })?.name === 'AbortError'
   ) {
