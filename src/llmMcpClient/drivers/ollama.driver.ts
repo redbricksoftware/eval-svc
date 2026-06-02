@@ -6,6 +6,7 @@ import {
   toOpenAICompatibleTools,
 } from '../toolTranslator.js';
 import { assertOllamaUrlSafe } from '../ollama-ssrf.guard.js';
+import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 
 export class OllamaDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OLLAMA;
@@ -45,11 +46,16 @@ export class OllamaDriver implements LLMDriver {
                 tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
               }),
         }),
-        signal: opts.abortSignal,
+        // H6: compose the caller abort with a wall-clock timeout — Ollama had
+        // NO timeout before, so a hung local server pinned a worker forever.
+        signal: effectiveSignal({
+          abortSignal: opts.abortSignal,
+          timeoutMs: opts.timeoutMs,
+        }),
       });
     } catch (e) {
       const msg = (e as { message?: string })?.message ?? 'fetch failed';
-      if ((e as { name?: string })?.name === 'AbortError') {
+      if (isTimeoutAbort(e) || (e as { name?: string })?.name === 'AbortError') {
         throw new DriverError('PROVIDER_TIMEOUT', msg, e);
       }
       // Node fetch errors for ECONNREFUSED surface as a TypeError whose cause

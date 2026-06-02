@@ -3,6 +3,7 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError, driverErrorCodeForStatus } from '../errors.js';
 import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
+import { effectiveSignal } from './timeout.js';
 
 export class GeminiDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.GEMINI;
@@ -38,7 +39,15 @@ export class GeminiDriver implements LLMDriver {
           {
             contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
           },
-          { signal: opts.abortSignal },
+          // H6: forward the composed (caller + timeout) signal so a
+          // signal-aware SDK aborts the in-flight request. The Promise.race
+          // below remains the hard wall-clock guarantee regardless.
+          {
+            signal: effectiveSignal({
+              abortSignal: opts.abortSignal,
+              timeoutMs: opts.timeoutMs,
+            }),
+          },
         )
         .then((r) => r.response);
       const timeout = new Promise<never>((_, reject) => {

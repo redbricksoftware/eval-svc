@@ -42,9 +42,18 @@ export class McpClientWrapper {
     }));
   }
 
-  async callTool(call: ToolCall): Promise<unknown> {
+  /**
+   * @param signal optional abort signal (the cell's wall-clock timeout). H6 —
+   *   without it a wedged tool call isn't bounded; the cell loop already aborts
+   *   on timeout but `callTool` must observe the signal to actually unblock.
+   */
+  async callTool(call: ToolCall, signal?: AbortSignal): Promise<unknown> {
     if (!this.client) throw new Error('McpClientWrapper not connected');
-    return this.client.callTool({ name: call.name, arguments: call.args });
+    return this.client.callTool(
+      { name: call.name, arguments: call.args },
+      undefined,
+      signal ? { signal } : undefined,
+    );
   }
 
   async close(): Promise<void> {
