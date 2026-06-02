@@ -227,7 +227,10 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
       return parsed.type === SSE_EVENT.RUN_COMPLETED;
     });
     expect(completed).toBeDefined();
-    const data = JSON.parse(completed!.data!) as { type: string; status: string };
+    const data = JSON.parse(completed!.data!) as {
+      type: string;
+      status: string;
+    };
     expect(data.type).toBe(SSE_EVENT.RUN_COMPLETED);
     expect(data.status).toBe(EvalRunStatusENUM.COMPLETED);
   });
