@@ -47,7 +47,26 @@ export class StartupSettingsSeeder implements OnApplicationBootstrap {
       geminiApiKey: encryptKeyForStorage(process.env['GEMINI_API_KEY'] || null),
       updatedAt: new Date(),
     });
-    await this.repo.save(seed);
+    // L4: the findOne fast-path above is not atomic — two pods cold-starting
+    // together can both see no row and both INSERT, PK-conflicting (one crashes
+    // at boot, losing its seed). Use INSERT ... ON CONFLICT DO NOTHING so a
+    // concurrent boot is a silent no-op. DO NOTHING (not DO UPDATE/upsert) is
+    // deliberate: we must NEVER overwrite an existing row, which would clobber
+    // admin-configured keys with env values on every boot.
+    const result = await this.repo
+      .createQueryBuilder()
+      .insert()
+      .values(seed)
+      .orIgnore()
+      .execute();
+    const inserted = (result.identifiers?.[0] as { id?: string } | undefined)
+      ?.id;
+    if (!inserted) {
+      this.logger.log(
+        'EvalSettings row created by a concurrent boot; skipping env seed',
+      );
+      return;
+    }
     // Normal first-install bootstrap, not an anomaly — log at info, not warn,
     // so it doesn't pollute warning-level alerting on every fresh deploy.
     this.logger.log(
