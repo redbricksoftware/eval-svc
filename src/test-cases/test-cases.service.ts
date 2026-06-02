@@ -70,6 +70,7 @@ export class TestCasesService {
         inputData: dto.inputData,
         evalType: dto.evalType,
         expectedJson: dto.expectedJson ?? null,
+        expectedText: dto.expectedText ?? null,
         evalPrompt: dto.evalPrompt ?? null,
         models: dto.models,
         fieldOverrides: dto.fieldOverrides ?? null,
@@ -163,9 +164,11 @@ export class TestCasesService {
       // on the instance as `undefined`, so `'expectedJson' in dto` is always
       // true and would clobber the persisted value to null on any PATCH that
       // omits the field. An explicit `null` still passes `!== undefined`, so
-      // callers can still clear the field (e.g. switching evalType to AGENT).
+      // callers can still clear the field (e.g. switching evalType to RUBRIC).
       if (dto.expectedJson !== undefined)
         entity.expectedJson = dto.expectedJson ?? null;
+      if (dto.expectedText !== undefined)
+        entity.expectedText = dto.expectedText ?? null;
       if (dto.evalPrompt !== undefined)
         entity.evalPrompt = dto.evalPrompt ?? null;
       if (dto.models !== undefined) entity.models = dto.models;
@@ -198,6 +201,7 @@ export class TestCasesService {
         inputData: src.inputData,
         evalType: src.evalType,
         expectedJson: src.expectedJson ?? undefined,
+        expectedText: src.expectedText ?? undefined,
         evalPrompt: src.evalPrompt ?? undefined,
         models: src.models,
         fieldOverrides: src.fieldOverrides ?? undefined,
@@ -217,6 +221,7 @@ export class TestCasesService {
   private applyInvariants(input: {
     evalType: unknown;
     expectedJson?: unknown;
+    expectedText?: unknown;
     evalPrompt?: unknown;
     models: unknown;
   }): void {
@@ -224,6 +229,7 @@ export class TestCasesService {
       validateTestCaseInvariants({
         evalType: input.evalType as never,
         expectedJson: input.expectedJson,
+        expectedText: input.expectedText as string | null | undefined,
         evalPrompt: input.evalPrompt as string | null,
         models:
           (input.models as Array<{ provider: string; modelId: string }>) ?? [],
@@ -246,6 +252,7 @@ export class TestCasesService {
     dto.inputData = entity.inputData;
     dto.evalType = entity.evalType;
     dto.expectedJson = entity.expectedJson;
+    dto.expectedText = entity.expectedText;
     dto.evalPrompt = entity.evalPrompt;
     dto.models = entity.models;
     dto.fieldOverrides = entity.fieldOverrides;

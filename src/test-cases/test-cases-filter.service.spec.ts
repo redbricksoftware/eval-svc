@@ -72,12 +72,12 @@ describe('TestCasesService.findAll — filter wiring (unit)', () => {
   it('combines search and evalType — both branches carry evalType', async () => {
     await service.findAll({
       search: 'billing',
-      evalType: EvalTypeENUM.AGENT,
+      evalType: EvalTypeENUM.RUBRIC,
     });
     const where = getWhereArg(repo) as FindOptionsWhere<TestCaseEntity>[];
     expect(Array.isArray(where)).toBe(true);
     for (const branch of where) {
-      expect(branch.evalType).toBe(EvalTypeENUM.AGENT);
+      expect(branch.evalType).toBe(EvalTypeENUM.RUBRIC);
     }
   });
 
