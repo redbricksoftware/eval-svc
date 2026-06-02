@@ -17,15 +17,17 @@ env:
   npm_config_fetch_retry_maxtimeout: '120000'
   npm_config_fetch_timeout: '600000'
 
-# Per-push: typecheck + build (infra-free). eval-svc's test + e2e tiers both connect to
+# Per-push / per-PR `check`: typecheck + build + prod-dependency audit gate
+# (all infra-free) plus a NON-BLOCKING lint pass. The `db-tests` tier connects to
 # an external Postgres (own DB kineticflux_eval_test; data-source migrationsRun:false)
-# and use Redis/BullMQ, so they run ONLY on manual dispatch with Postgres + Redis
-# service containers + a migration step. LINT not gated (no-unsafe-* burndown pending).
-# NOTE: the manual db-test/e2e jobs are authored from inspection (Postgres 18 + Redis 7
-# + REDIS_URL), not yet validated in CI — verify env on the first `Run workflow`.
+# and uses Redis/BullMQ, so it runs on pull_request (and manual dispatch) with
+# Postgres + Redis service containers + a migration step.
+# LINT is `continue-on-error` because there is a pre-existing no-unsafe-* /
+# prettier burndown (~44 errors as of 2026-06-02); we surface it without turning
+# the build red. Flip `continue-on-error` to false once that debt is cleared.
 jobs:
   check:
-    name: typecheck · build
+    name: typecheck · build · audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,10 +52,15 @@ jobs:
           echo "::error::npm ci failed after 3 attempts"; exit 1
       - run: npm run typecheck
       - run: npm run build
+      - name: Prod-dependency audit gate (no DB needed)
+        run: npm run audit:gate
+      - name: Lint (non-blocking — pre-existing no-unsafe-*/prettier burndown)
+        run: npm run lint
+        continue-on-error: true
 
   db-tests:
-    name: test + e2e (manual — postgres + redis)
-    if: github.event_name == 'workflow_dispatch'
+    name: test + e2e (postgres + redis)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -84,8 +91,15 @@ jobs:
       DB_PORT: '5432'
       DB_USER: postgres
       DB_PASSWORD: postgres
+      # DB_NAME (not DB_READ_NAME — there is no read replica; DB_READ_NAME was
+      # removed in Wave 3 as dead config). The test npm scripts also export this,
+      # but set it here so the migration:run step (which uses the env directly)
+      # targets the test DB too.
       DB_NAME: kineticflux_eval_test
-      REDIS_URL: redis://localhost:6379
+      # The BullMQ queue config reads REDIS_HOST/REDIS_PORT (NOT REDIS_URL); these
+      # match the redis service container above.
+      REDIS_HOST: localhost
+      REDIS_PORT: '6379'
     steps:
       - uses: actions/checkout@v4
         with:
