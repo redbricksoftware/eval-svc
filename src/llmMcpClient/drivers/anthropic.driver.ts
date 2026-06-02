@@ -7,6 +7,7 @@ import {
   toAnthropicTools,
 } from '../toolTranslator.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
+import { AnthropicResponseSchema, safeParseResponse } from './response-schemas.js';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;
@@ -33,7 +34,7 @@ export class AnthropicDriver implements LLMDriver {
           max_tokens: 1024,
           system: opts.systemPrompt,
           messages: [{ role: 'user', content: opts.userPrompt }],
-          tools: toAnthropicTools(opts.tools) as never,
+          tools: toAnthropicTools(opts.tools),
           tool_choice:
             opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
           // Anthropic supports temperature; it has no seed parameter (H10).
@@ -54,23 +55,19 @@ export class AnthropicDriver implements LLMDriver {
       throw mapAnthropicError(e);
     }
 
-    const r = raw as {
-      content: Array<{ type: string; text?: string }>;
-      usage?: {
-        input_tokens: number;
-        output_tokens: number;
-        cache_read_input_tokens?: number;
-      };
-    };
-    const textBlock = r.content.find((b) => b.type === 'text');
+    // M11: validate the fields we read against a minimal Zod schema so a future
+    // field rename fails loudly rather than silently zeroing tokens (cf. C1).
+    const { value: r } = safeParseResponse(AnthropicResponseSchema, raw);
+    const content = r?.content ?? [];
+    const textBlock = content.find((b) => b.type === 'text');
     return {
       rawResponse: raw,
       toolCalls: extractAnthropicToolCalls(raw),
       textContent: textBlock?.text ?? null,
       tokens: {
-        in: r.usage?.input_tokens ?? 0,
-        out: r.usage?.output_tokens ?? 0,
-        cached: r.usage?.cache_read_input_tokens,
+        in: r?.usage?.input_tokens ?? 0,
+        out: r?.usage?.output_tokens ?? 0,
+        cached: r?.usage?.cache_read_input_tokens,
       },
       latencyMs: Date.now() - start,
     };

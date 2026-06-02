@@ -4,6 +4,7 @@ import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError, driverErrorCodeForStatus } from '../errors.js';
 import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
 import { effectiveSignal } from './timeout.js';
+import { GeminiResponseSchema, safeParseResponse } from './response-schemas.js';
 
 export class GeminiDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.GEMINI;
@@ -73,15 +74,9 @@ export class GeminiDriver implements LLMDriver {
       if (timer !== undefined) clearTimeout(timer);
     }
 
-    const r = raw as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      usageMetadata?: {
-        promptTokenCount?: number;
-        candidatesTokenCount?: number;
-        cachedContentTokenCount?: number;
-      };
-    };
-    const textPart = r.candidates?.[0]?.content?.parts?.find(
+    // M11: validate the fields we read against a minimal Zod schema.
+    const { value: r } = safeParseResponse(GeminiResponseSchema, raw);
+    const textPart = r?.candidates?.[0]?.content?.parts?.find(
       (p) => typeof p.text === 'string',
     );
     return {
@@ -89,9 +84,9 @@ export class GeminiDriver implements LLMDriver {
       toolCalls: extractGeminiToolCalls(raw),
       textContent: textPart?.text ?? null,
       tokens: {
-        in: r.usageMetadata?.promptTokenCount ?? 0,
-        out: r.usageMetadata?.candidatesTokenCount ?? 0,
-        cached: r.usageMetadata?.cachedContentTokenCount,
+        in: r?.usageMetadata?.promptTokenCount ?? 0,
+        out: r?.usageMetadata?.candidatesTokenCount ?? 0,
+        cached: r?.usageMetadata?.cachedContentTokenCount,
       },
       latencyMs: Date.now() - start,
     };

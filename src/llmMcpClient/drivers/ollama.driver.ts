@@ -7,6 +7,7 @@ import {
 } from '../toolTranslator.js';
 import { assertOllamaUrlSafe } from '../ollama-ssrf.guard.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
+import { OllamaResponseSchema, safeParseResponse } from './response-schemas.js';
 
 export class OllamaDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OLLAMA;
@@ -85,15 +86,12 @@ export class OllamaDriver implements LLMDriver {
     if (resp.status >= 500)
       throw new DriverError('PROVIDER_5XX', `Ollama ${resp.status}`);
 
-    const raw = (await resp.json()) as {
-      choices?: Array<{
-        message?: { content?: string; tool_calls?: unknown[] };
-      }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    };
+    const raw: unknown = await resp.json();
+    // M11: validate the fields we read against a minimal Zod schema.
+    const { value: parsed } = safeParseResponse(OllamaResponseSchema, raw);
 
     const toolCalls = extractOpenAICompatibleToolCalls(raw);
-    const message = raw.choices?.[0]?.message;
+    const message = parsed?.choices?.[0]?.message;
     const text = message?.content ?? null;
 
     // MODEL_TOOL_UNSUPPORTED — no tool_calls AND no prose. The cell loop
@@ -114,8 +112,8 @@ export class OllamaDriver implements LLMDriver {
       toolCalls,
       textContent: text,
       tokens: {
-        in: raw.usage?.prompt_tokens ?? 0,
-        out: raw.usage?.completion_tokens ?? 0,
+        in: parsed?.usage?.prompt_tokens ?? 0,
+        out: parsed?.usage?.completion_tokens ?? 0,
       },
       latencyMs: Date.now() - start,
     };

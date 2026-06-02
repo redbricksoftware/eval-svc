@@ -159,6 +159,27 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
+  it('errors the cell with INVALID_SNAPSHOT when testCaseSnapshot fails validation (M7)', async () => {
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    // Snapshot missing required fields (systemPrompt/userPrompt/inputData).
+    runsRepo.findOne.mockResolvedValueOnce(
+      makeRun({ testCaseSnapshot: { evalType: EvalTypeENUM.JSON_EXACT } }),
+    );
+
+    const job = { data: { cellId: 'cell-1', runId: 'run-1' } };
+    await worker.process(job as never);
+
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      'cell-1',
+      expect.objectContaining({
+        status: EvalRunCellStatusENUM.ERRORED,
+        errorCode: 'INVALID_SNAPSHOT',
+      }),
+    );
+    // The model driver must never be invoked on a bad snapshot.
+    expect(mockDriver.invocations).toHaveLength(0);
+  });
+
   it('marks cell as FAILED when model output is not valid JSON', async () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
