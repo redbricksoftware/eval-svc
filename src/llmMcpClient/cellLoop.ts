@@ -108,7 +108,14 @@ export class CellLoop {
           'utf8',
         );
         const cap = maxToolArgsBytes();
-        if (argsBytes > cap) {
+        if (call.malformed) {
+          // H7: the model emitted unparseable / non-object tool args. Flag it
+          // rather than scoring an empty-args call as a legitimate {} payload.
+          errorCode = 'MALFORMED_TOOL_ARGS';
+          errorMessage =
+            'tool call args were unparseable JSON or not a JSON object';
+          providerStatus = EvalRunCellStatusENUM.ERRORED;
+        } else if (argsBytes > cap) {
           errorCode = 'TOOL_ARGS_TOO_LARGE';
           errorMessage = `tool call args ${argsBytes} bytes exceed cap ${cap} bytes`;
           providerStatus = EvalRunCellStatusENUM.ERRORED;
