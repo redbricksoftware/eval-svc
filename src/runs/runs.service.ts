@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
@@ -134,8 +138,12 @@ export class RunsService {
       .take(limit + 1);
 
     if (opts.cursor) {
-      // cursor is a base64-encoded createdAt ISO string
-      const cursorDate = Buffer.from(opts.cursor, 'base64').toString('utf8');
+      // L3: the cursor is an opaque, client-supplied base64-encoded createdAt
+      // ISO string. A malformed value (bad base64, or base64 of non-date text)
+      // previously decoded to garbage and either returned wrong rows or 500'd
+      // when Postgres rejected the timestamp. Validate it round-trips to a real
+      // date and reject with 400 otherwise.
+      const cursorDate = this.decodeCursor(opts.cursor);
       qb.andWhere('r."createdAt" < :cursor', { cursor: cursorDate });
     }
 
@@ -149,6 +157,31 @@ export class RunsService {
       : null;
 
     return { items: sliced.map((r) => this.toDTO(r)), nextCursor };
+  }
+
+  /**
+   * L3: decode + validate a pagination cursor. The cursor is the base64 of a
+   * createdAt ISO string (see the nextCursor encoding below). We reject any
+   * value that isn't valid base64 of a parseable date with a BadRequestException
+   * (400) rather than letting bad input reach Postgres as a 500.
+   */
+  private decodeCursor(cursor: string): string {
+    let decoded: string;
+    try {
+      // base64url-safe check: Buffer is lenient, so re-encode and compare to
+      // catch non-base64 input that Buffer would otherwise silently mangle.
+      decoded = Buffer.from(cursor, 'base64').toString('utf8');
+      if (Buffer.from(decoded, 'utf8').toString('base64') !== cursor) {
+        throw new Error('cursor is not valid base64');
+      }
+    } catch {
+      throw new BadRequestException('invalid pagination cursor');
+    }
+    const ms = Date.parse(decoded);
+    if (Number.isNaN(ms)) {
+      throw new BadRequestException('invalid pagination cursor');
+    }
+    return decoded;
   }
 
   async getLatestForTestCase(testCaseId: string): Promise<RunDTO | null> {
