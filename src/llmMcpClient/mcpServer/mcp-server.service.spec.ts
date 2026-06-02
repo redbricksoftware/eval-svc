@@ -53,13 +53,34 @@ describe('McpServerService', () => {
     });
   });
 
-  it('close() drops the Server instance for the session', () => {
+  it('close() drops the Server instance for the session', async () => {
     const reg = new McpSessionRegistry();
     const svc = new McpServerService(reg);
     const { sessionToken } = svc.open('cell-1', []);
     svc.serverFor(sessionToken);
-    svc.close(sessionToken);
+    await svc.close(sessionToken);
     expect(svc.hasServer(sessionToken)).toBe(false);
+  });
+
+  it('close() invokes the registered transport evictor (M1)', async () => {
+    const reg = new McpSessionRegistry();
+    const svc = new McpServerService(reg);
+    const evict = jest.fn().mockResolvedValue(undefined);
+    svc.registerTransportEvictor(evict);
+    const { sessionToken } = svc.open('cell-1', []);
+    svc.serverFor(sessionToken);
+
+    await svc.close(sessionToken);
+
+    expect(evict).toHaveBeenCalledWith(sessionToken);
+  });
+
+  it('close() is a no-op for the evictor when none is registered (M1)', async () => {
+    const reg = new McpSessionRegistry();
+    const svc = new McpServerService(reg);
+    const { sessionToken } = svc.open('cell-1', []);
+    // No evictor registered (e.g. controller never wired in a unit test).
+    await expect(svc.close(sessionToken)).resolves.toBeUndefined();
   });
 
   describe('per-session HMAC (defense-in-depth, eval-svc-findings MEDIUM-2)', () => {

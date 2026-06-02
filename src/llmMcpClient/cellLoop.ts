@@ -149,7 +149,14 @@ export class CellLoop {
     }
 
     const captured = this.registry.getCapture(cellId);
-    this.mcp.close(sessionToken);
+    // M1: close() is now async — it tears down the controller-owned HTTP
+    // transport before dropping the Server + registry session. Best-effort: a
+    // teardown failure must not mask the cell's actual result.
+    try {
+      await this.mcp.close(sessionToken);
+    } catch {
+      // best-effort
+    }
 
     const completedAt = Date.now();
     const tokens = driverResult?.tokens ?? { in: 0, out: 0 };

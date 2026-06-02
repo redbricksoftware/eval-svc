@@ -1,4 +1,11 @@
-import { All, Controller, Param, Req, Res } from '@nestjs/common';
+import {
+  All,
+  Controller,
+  Param,
+  Req,
+  Res,
+  type OnModuleInit,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
@@ -25,10 +32,40 @@ import {
  * per session token).
  */
 @Controller('internal/mcp')
-export class McpServerController {
+export class McpServerController implements OnModuleInit {
   private transports = new Map<string, StreamableHTTPServerTransport>();
 
   constructor(private readonly mcp: McpServerService) {}
+
+  onModuleInit(): void {
+    // M1: register transport eviction so McpServerService.close() can tear down
+    // the controller-owned transport for a session (the service can't import the
+    // controller without a circular dependency).
+    this.mcp.registerTransportEvictor((token) => this.evict(token));
+  }
+
+  /**
+   * M1: close + drop the HTTP transport for a session. Called by
+   * McpServerService.close() when a cell's MCP session ends. Without this the
+   * transports Map (and each transport's open handles) leaked for the life of
+   * the process. Idempotent: a no-op if the session has no live transport.
+   */
+  async evict(sessionToken: string): Promise<void> {
+    const transport = this.transports.get(sessionToken);
+    if (!transport) return;
+    this.transports.delete(sessionToken);
+    await transport.close();
+  }
+
+  /** Test seam: how many live transports the controller is holding. */
+  transportCount(): number {
+    return this.transports.size;
+  }
+
+  /** Test seam: whether a session has a live transport. */
+  hasTransport(sessionToken: string): boolean {
+    return this.transports.has(sessionToken);
+  }
 
   @All(':sessionToken')
   async handle(
