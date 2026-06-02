@@ -35,8 +35,13 @@ export interface DriverInvokeOpts {
   timeoutMs: number;
   /** ANY = force the model to call a tool; AUTO = let the model decide. */
   forceToolUse: 'ANY' | 'AUTO';
-  /** Caller-owned cancellation. */
-  abortSignal: AbortSignal;
+  /**
+   * N9: optional caller-owned cancellation. When omitted, the per-request
+   * wall-clock (`timeoutMs`, composed via effectiveSignal in each driver) is the
+   * sole cancellation source — callers that have no external abort to wire need
+   * NOT pass a decorative `new AbortController().signal` that can never fire.
+   */
+  abortSignal?: AbortSignal;
   /** Provider API key resolved from env at call time. Undefined => driver throws PROVIDER_AUTH_FAIL up front. */
   apiKey?: string;
   /** For Ollama only — base URL of the local server. */
