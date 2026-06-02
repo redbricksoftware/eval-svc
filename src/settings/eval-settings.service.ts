@@ -8,17 +8,18 @@ import {
   EVAL_SETTINGS_SINGLETON_ID,
 } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
-import { encryptKey, decryptKey } from './crypto/eval-key-crypto.js';
-
-/** True when the stored value is in the `iv:tag:ct` ciphertext envelope. */
-function looksEncrypted(value: string): boolean {
-  return value.split(':').length === 3;
-}
+import {
+  encryptKey,
+  decryptKey,
+  isEncrypted,
+} from './crypto/eval-key-crypto.js';
 
 /** Decrypt a stored key, tolerating a legacy plaintext value (pre-backfill). */
 function decryptStored(value: string | null): string | null {
   if (value === null || value === '') return value;
-  return looksEncrypted(value) ? decryptKey(value) : value;
+  // H18: strict envelope detection (see isEncrypted) so a plaintext key that
+  // happens to contain colons isn't mistaken for ciphertext and fed to decrypt.
+  return isEncrypted(value) ? decryptKey(value) : value;
 }
 
 /** Encrypt a key for storage; null/empty pass through unchanged. */
