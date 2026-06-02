@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Observable, Subject, interval } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { SSE_EVENT } from './sse-event-names.js';
 
 export interface SseEvent {
   type: string;
@@ -55,7 +56,7 @@ export class SseEventBus implements OnModuleDestroy {
 
     // Heartbeat every 30 seconds
     const heartbeat$ = interval(30_000).pipe(
-      map(() => ({ type: 'heartbeat', data: {} })),
+      map(() => ({ type: SSE_EVENT.HEARTBEAT, data: {} })),
     );
 
     return new Observable<MessageEvent>((subscriber) => {
@@ -67,7 +68,7 @@ export class SseEventBus implements OnModuleDestroy {
           `[SSE] snapshot runId=${runId} type=${snapshot.type}`,
         );
         subscriber.next(this.toMessageEvent(snapshot));
-        if (snapshot.type === 'run.completed') {
+        if (snapshot.type === SSE_EVENT.RUN_COMPLETED) {
           subscriber.complete();
           return () => {
             this.log.debug(`[SSE] teardown (snapshot-terminal) runId=${runId}`);
@@ -82,7 +83,7 @@ export class SseEventBus implements OnModuleDestroy {
           this.log.debug(`[SSE] deliver runId=${runId} type=${event.type}`);
           subscriber.next(this.toMessageEvent(event));
           // Auto-complete and cleanup on run.completed
-          if (event.type === 'run.completed') {
+          if (event.type === SSE_EVENT.RUN_COMPLETED) {
             this.log.debug(
               `[SSE] auto-complete runId=${runId} on run.completed`,
             );

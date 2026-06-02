@@ -16,6 +16,7 @@ import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status
 import { RunsService } from './runs.service.js';
 import { RunCellsService } from '../run-cells/run-cells.service.js';
 import { SseEventBus, type SseEvent } from '../sse/sse-event-bus.js';
+import { SSE_EVENT } from '../sse/sse-event-names.js';
 
 const TERMINAL_RUN_STATUSES: ReadonlySet<EvalRunStatusENUM> = new Set([
   EvalRunStatusENUM.COMPLETED,
@@ -140,7 +141,7 @@ export class RunsController {
       const run = await this.runsService.getById(runId);
       const terminal = TERMINAL_RUN_STATUSES.has(run.status);
       return {
-        type: terminal ? 'run.completed' : 'run.snapshot',
+        type: terminal ? SSE_EVENT.RUN_COMPLETED : SSE_EVENT.RUN_SNAPSHOT,
         data: {
           runId,
           status: run.status,

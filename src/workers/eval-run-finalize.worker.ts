@@ -3,6 +3,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { RunsService } from '../runs/runs.service.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
+import { SSE_EVENT } from '../sse/sse-event-names.js';
 import {
   EVAL_RUN_FINALIZE_QUEUE,
   RunFinalizePayload,
@@ -41,7 +42,7 @@ export class EvalRunFinalizeWorker
     const status = run.status;
 
     this.sseEventBus.publish(runId, {
-      type: 'run.completed',
+      type: SSE_EVENT.RUN_COMPLETED,
       data: {
         runId,
         status,
