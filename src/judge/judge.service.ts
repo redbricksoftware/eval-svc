@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
@@ -22,6 +23,16 @@ export interface JudgeVerdict {
   equivalent: boolean;
   reasoning: string;
 }
+
+// L10: the judge's record_verdict args are model-supplied and must be strictly
+// typed before use. A stringy `"false"` is NOT a boolean, so `z.boolean()`
+// rejects it (the old `Boolean(args.equivalent)` coerced `"false"` to `true`,
+// silently turning a fail into a pass). A parse failure is treated as
+// JUDGE_UNAVAILABLE rather than a verdict.
+const RecordVerdictArgsSchema = z.object({
+  equivalent: z.boolean(),
+  reasoning: z.string(),
+});
 
 const JUDGE_TIMEOUT_MS = 30_000;
 
@@ -79,10 +90,21 @@ export class JudgeService {
           reasoning: 'judge did not call record_verdict',
         };
       }
-      const args = call.args as { equivalent?: boolean; reasoning?: string };
+      // L10: strictly validate the verdict args. A non-boolean `equivalent`
+      // (e.g. stringy `"false"`) fails the schema and is treated as the judge
+      // being unavailable — never silently coerced to a pass.
+      const parsed = RecordVerdictArgsSchema.safeParse(call.args);
+      if (!parsed.success) {
+        return {
+          equivalent: false,
+          reasoning: `JUDGE_UNAVAILABLE (MALFORMED_VERDICT): record_verdict args failed validation: ${parsed.error.issues
+            .map((i) => i.message)
+            .join('; ')}`,
+        };
+      }
       return {
-        equivalent: Boolean(args.equivalent),
-        reasoning: typeof args.reasoning === 'string' ? args.reasoning : '',
+        equivalent: parsed.data.equivalent,
+        reasoning: parsed.data.reasoning,
       };
     } catch (e) {
       const code = e instanceof DriverError ? e.code : 'UNKNOWN';
