@@ -1,55 +1,123 @@
 import { StartupReconciler } from './startup-reconciler.service.js';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import type { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 
-describe('StartupReconciler', () => {
-  let reconciler: StartupReconciler;
-  let ds: jest.Mocked<{ query: jest.Mock }>;
+/**
+ * Build a DataSource whose .transaction(cb) runs cb with a manager whose
+ * .query is the supplied mock, so the test can drive the in-txn SQL sequence:
+ *   call 0 → SELECT pending cells
+ *   call 1 → UPDATE run_cells (RUNNING → ERRORED) RETURNING id
+ *   call 2 → UPDATE runs (force-FAIL terminal runs) RETURNING id
+ */
+function makeDataSource(managerQuery: jest.Mock): {
+  ds: DataSource;
+  managerQuery: jest.Mock;
+} {
+  const manager = { query: managerQuery } as unknown as EntityManager;
+  const ds = {
+    transaction: (cb: (m: EntityManager) => Promise<unknown>) => cb(manager),
+  } as unknown as DataSource;
+  return { ds, managerQuery };
+}
+
+describe('StartupReconciler (M3)', () => {
+  let enqueueCell: jest.Mock;
+  let queueService: EvalCellQueueService;
 
   beforeEach(() => {
-    ds = { query: jest.fn() };
-    reconciler = new StartupReconciler(ds as unknown as DataSource);
+    enqueueCell = jest.fn().mockResolvedValue(undefined);
+    queueService = { enqueueCell } as unknown as EvalCellQueueService;
   });
 
-  it('marks orphan PENDING/RUNNING cells ERRORED and finalizes their runs', async () => {
-    // First query (cells UPDATE) returns two updated cells; second query
-    // (runs UPDATE) returns one finalized run.
-    ds.query
-      .mockResolvedValueOnce([{ id: 'cell-1' }, { id: 'cell-2' }])
-      .mockResolvedValueOnce([{ id: 'run-1' }]);
+  it('ERRORS only RUNNING cells (not PENDING) and re-enqueues PENDING cells', async () => {
+    const managerQuery = jest
+      .fn()
+      // SELECT pending cells
+      .mockResolvedValueOnce([
+        { id: 'cell-pending-1', runId: 'run-1', provider: EvalProviderENUM.ANTHROPIC },
+        { id: 'cell-pending-2', runId: 'run-1', provider: EvalProviderENUM.OPENAI },
+      ])
+      // UPDATE run_cells RUNNING → ERRORED
+      .mockResolvedValueOnce([{ id: 'cell-running-1' }])
+      // UPDATE runs (force-FAIL) — none, the run still has pending cells
+      .mockResolvedValueOnce([]);
+    const { ds } = makeDataSource(managerQuery);
+    const reconciler = new StartupReconciler(ds, queueService);
 
     await reconciler.onApplicationBootstrap();
 
-    expect(ds.query).toHaveBeenCalledTimes(2);
-    const [cellSql] = ds.query.mock.calls[0] as [string];
-    expect(cellSql).toMatch(/UPDATE run_cells/);
-    expect(cellSql).toMatch(/PENDING.*RUNNING/);
-    expect(cellSql).toMatch(/WORKER_LOST/);
+    // The cell UPDATE must target RUNNING ONLY (not PENDING).
+    const cellUpdateSql = managerQuery.mock.calls[1][0] as string;
+    expect(cellUpdateSql).toMatch(/UPDATE run_cells/);
+    expect(cellUpdateSql).toMatch(/WHERE status = 'RUNNING'/);
+    expect(cellUpdateSql).not.toMatch(/status IN \('PENDING','RUNNING'\)/);
+    expect(cellUpdateSql).toMatch(/WORKER_LOST/);
 
-    const [runSql] = ds.query.mock.calls[1] as [string];
+    // Both PENDING cells re-enqueued with their own provider.
+    expect(enqueueCell).toHaveBeenCalledTimes(2);
+    expect(enqueueCell).toHaveBeenCalledWith(
+      { cellId: 'cell-pending-1', runId: 'run-1' },
+      EvalProviderENUM.ANTHROPIC,
+    );
+    expect(enqueueCell).toHaveBeenCalledWith(
+      { cellId: 'cell-pending-2', runId: 'run-1' },
+      EvalProviderENUM.OPENAI,
+    );
+  });
+
+  it('force-FAILs only runs whose cells are all terminal (NOT EXISTS guard)', async () => {
+    const managerQuery = jest
+      .fn()
+      .mockResolvedValueOnce([]) // no pending cells
+      .mockResolvedValueOnce([{ id: 'cell-running-1' }]) // one RUNNING → ERRORED
+      .mockResolvedValueOnce([{ id: 'run-2' }]); // run-2 force-FAILED
+    const { ds } = makeDataSource(managerQuery);
+    const reconciler = new StartupReconciler(ds, queueService);
+
+    await reconciler.onApplicationBootstrap();
+
+    const runSql = managerQuery.mock.calls[2][0] as string;
     expect(runSql).toMatch(/UPDATE runs/);
     expect(runSql).toMatch(/'FAILED'/);
-    // Must require all child cells terminal before finalizing the run —
-    // a run with PENDING/RUNNING cells should NOT be force-failed.
     expect(runSql).toMatch(/NOT EXISTS/);
-    expect(runSql).toMatch(/PENDING.*RUNNING/);
+    expect(runSql).toMatch(/status IN \('PENDING','RUNNING'\)/);
+    // No PENDING cells → nothing re-enqueued.
+    expect(enqueueCell).not.toHaveBeenCalled();
   });
 
-  it('logs once and exits cleanly when no orphans are present', async () => {
-    ds.query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-    // Should not throw and should still issue both queries.
+  it('runs the cell + run writes inside a single transaction', async () => {
+    let txnUsed = false;
+    const managerQuery = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const manager = { query: managerQuery } as unknown as EntityManager;
+    const ds = {
+      transaction: (cb: (m: EntityManager) => Promise<unknown>) => {
+        txnUsed = true;
+        return cb(manager);
+      },
+    } as unknown as DataSource;
+    const reconciler = new StartupReconciler(ds, queueService);
+
     await reconciler.onApplicationBootstrap();
-    expect(ds.query).toHaveBeenCalledTimes(2);
+
+    expect(txnUsed).toBe(true);
+    expect(managerQuery).toHaveBeenCalledTimes(3);
   });
 
-  it('does not touch a run whose cells are still in flight', async () => {
-    // Same query shape, but the runs query returns empty (NOT EXISTS guard
-    // blocks the finalize). The reconciler is a no-op for partial-progress
-    // runs — they keep running.
-    ds.query
-      .mockResolvedValueOnce([]) // no orphan cells
-      .mockResolvedValueOnce([]); // no orphan runs
+  it('is a clean no-op when there are no orphan rows', async () => {
+    const managerQuery = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const { ds } = makeDataSource(managerQuery);
+    const reconciler = new StartupReconciler(ds, queueService);
 
-    await reconciler.onApplicationBootstrap();
-    expect(ds.query).toHaveBeenCalledTimes(2);
+    await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
+    expect(enqueueCell).not.toHaveBeenCalled();
   });
 });
