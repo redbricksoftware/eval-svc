@@ -1,5 +1,6 @@
 import {
   encryptKey,
+  encryptKeyForStorage,
   decryptKey,
   assertEvalEncryptionKey,
   isEncrypted,
@@ -68,6 +69,24 @@ describe('eval-key-crypto', () => {
   it('accepts a valid 64-char hex key (mixed case)', () => {
     process.env.EVAL_ENCRYPTION_KEY = 'AbCdEf' + '0'.repeat(58);
     expect(() => assertEvalEncryptionKey()).not.toThrow();
+  });
+
+  describe('encryptKeyForStorage (N5 — shared by service + seeder)', () => {
+    it('passes null through unchanged', () => {
+      expect(encryptKeyForStorage(null)).toBeNull();
+    });
+
+    it('passes empty string through unchanged', () => {
+      expect(encryptKeyForStorage('')).toBe('');
+    });
+
+    it('encrypts a real value to a decryptable envelope', () => {
+      const stored = encryptKeyForStorage('sk-ant-secret');
+      expect(stored).not.toBeNull();
+      expect(stored).not.toContain('sk-ant-secret');
+      expect(isEncrypted(stored!)).toBe(true);
+      expect(decryptKey(stored!)).toBe('sk-ant-secret');
+    });
   });
 
   describe('isEncrypted strict envelope detection (H18)', () => {

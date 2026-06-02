@@ -6,7 +6,7 @@ import {
   DEFAULT_RUBRIC_PROMPT,
   DEFAULT_TEXT_CLOSE_PROMPT,
 } from '../judge/default-judge-prompt.js';
-import { hasDangerousKey, jsonDeepEqual } from './json-deep-equal.js';
+import { isPlainObject, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
 
 export interface EvaluatorInput {
@@ -23,17 +23,6 @@ export interface EvaluatorResult {
   judgeVerdict: JudgeVerdict | null;
   diffSummary: ShapeDiffResult | null;
   errorCode: string | null;
-}
-
-// H14: reject prototype-pollution own-keys so JSON evaluators never recurse
-// into a captured payload's __proto__/constructor/prototype chain.
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return (
-    v !== null &&
-    typeof v === 'object' &&
-    !Array.isArray(v) &&
-    !hasDangerousKey(Object.keys(v))
-  );
 }
 
 @Injectable()
