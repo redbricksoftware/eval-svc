@@ -144,11 +144,15 @@ export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
     s.capture = { name, args };
   }
 
-  getCapture(cellId: string): Capture | null {
-    for (const s of this.bySessionToken.values()) {
-      if (s.cellId === cellId) return s.capture;
-    }
-    return null;
+  /**
+   * H19: O(1), session-unambiguous capture lookup keyed by the sessionToken the
+   * caller already holds. The old `getCapture(cellId)` did an O(n) Map scan and
+   * was ambiguous when a retry/attempt reused the same cellId across sessions —
+   * it could return another session's capture. Sessions are keyed by token, so
+   * this is a direct Map hit.
+   */
+  getCaptureByToken(sessionToken: string): Capture | null {
+    return this.bySessionToken.get(sessionToken)?.capture ?? null;
   }
 
   close(sessionToken: string): void {

@@ -15,7 +15,7 @@ describe('McpSessionRegistry', () => {
     const reg = new McpSessionRegistry();
     const { sessionToken } = reg.open('cell-1', []);
     reg.recordCall(sessionToken, 'create_invoice', { customer_name: 'Acme' });
-    expect(reg.getCapture('cell-1')).toEqual({
+    expect(reg.getCaptureByToken(sessionToken)).toEqual({
       name: 'create_invoice',
       args: { customer_name: 'Acme' },
     });
@@ -23,8 +23,13 @@ describe('McpSessionRegistry', () => {
 
   it('returns null capture when no call was recorded', () => {
     const reg = new McpSessionRegistry();
-    reg.open('cell-1', []);
-    expect(reg.getCapture('cell-1')).toBeNull();
+    const { sessionToken } = reg.open('cell-1', []);
+    expect(reg.getCaptureByToken(sessionToken)).toBeNull();
+  });
+
+  it('returns null capture for an unknown session token', () => {
+    const reg = new McpSessionRegistry();
+    expect(reg.getCaptureByToken('no-such-token')).toBeNull();
   });
 
   it('only records the FIRST tool call per session (subsequent are ignored)', () => {
@@ -32,7 +37,7 @@ describe('McpSessionRegistry', () => {
     const { sessionToken } = reg.open('cell-1', []);
     reg.recordCall(sessionToken, 'first', {});
     reg.recordCall(sessionToken, 'second', {});
-    expect(reg.getCapture('cell-1')?.name).toBe('first');
+    expect(reg.getCaptureByToken(sessionToken)?.name).toBe('first');
   });
 
   it('close() removes the session and clears state', () => {
@@ -52,8 +57,14 @@ describe('McpSessionRegistry', () => {
     ]);
     reg.recordCall(a.sessionToken, 'a', { x: 1 });
     reg.recordCall(b.sessionToken, 'b', { x: 2 });
-    expect(reg.getCapture('cell-A')).toEqual({ name: 'a', args: { x: 1 } });
-    expect(reg.getCapture('cell-B')).toEqual({ name: 'b', args: { x: 2 } });
+    expect(reg.getCaptureByToken(a.sessionToken)).toEqual({
+      name: 'a',
+      args: { x: 1 },
+    });
+    expect(reg.getCaptureByToken(b.sessionToken)).toEqual({
+      name: 'b',
+      args: { x: 2 },
+    });
   });
 
   // A cell that crashes (or whose client never calls close()) would otherwise
