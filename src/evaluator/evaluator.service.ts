@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
-import { jsonDeepEqual } from './json-deep-equal.js';
+import { hasDangerousKey, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
 
 export interface EvaluatorInput {
@@ -20,8 +20,15 @@ export interface EvaluatorResult {
   errorCode: string | null;
 }
 
+// H14: reject prototype-pollution own-keys so JSON evaluators never recurse
+// into a captured payload's __proto__/constructor/prototype chain.
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    !hasDangerousKey(Object.keys(v))
+  );
 }
 
 @Injectable()
