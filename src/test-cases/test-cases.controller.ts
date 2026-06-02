@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,6 +12,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import {
   ApiHeader,
   ApiOkResponse,
@@ -55,6 +57,21 @@ export class TestCasesController {
     @Query('limit') limit: string | undefined,
     @Query('cursor') cursor: string | undefined,
   ) {
+    // M8: validate the evalType filter against EvalTypeENUM. An unrecognized
+    // value previously flowed through as a raw string cast `as never` into the
+    // where-clause and silently returned zero rows; now it's a loud 400.
+    let evalTypeFilter: EvalTypeENUM | undefined;
+    if (evalType) {
+      if (!Object.values(EvalTypeENUM).includes(evalType as EvalTypeENUM)) {
+        throw new BadRequestException(
+          `invalid evalType '${evalType}'; expected one of ${Object.values(
+            EvalTypeENUM,
+          ).join(', ')}`,
+        );
+      }
+      evalTypeFilter = evalType as EvalTypeENUM;
+    }
+
     return this.service.findAll({
       tags: tags
         ? tags
@@ -63,7 +80,7 @@ export class TestCasesController {
             .filter(Boolean)
         : undefined,
       search: search || undefined,
-      evalType: evalType || undefined,
+      evalType: evalTypeFilter,
       enabledOnly: enabledOnly === 'true',
       limit: limit ? Number(limit) : undefined,
       cursor: cursor || undefined,

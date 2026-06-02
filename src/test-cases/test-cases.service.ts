@@ -18,6 +18,7 @@ import {
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
 } from '@kineticflux/shared-dto/eval/test-case.dto';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 import {
   validateTestCaseInvariants,
@@ -27,7 +28,7 @@ import {
 export interface FindAllOpts {
   tags?: string[];
   search?: string;
-  evalType?: string;
+  evalType?: EvalTypeENUM;
   enabledOnly?: boolean;
   limit?: number;
   cursor?: string;
@@ -103,7 +104,7 @@ export class TestCasesService {
     }
     if (opts.enabledOnly) baseWhere.enabled = true;
     if (opts.cursor) baseWhere.id = MoreThan(opts.cursor);
-    if (opts.evalType) baseWhere.evalType = opts.evalType as never;
+    if (opts.evalType) baseWhere.evalType = opts.evalType;
 
     // When a search term is present, OR-expand across name + description using
     // ILIKE (Postgres case-insensitive LIKE). TypeORM represents an OR-where

@@ -78,6 +78,35 @@ describe('TestCasesController', () => {
     );
   });
 
+  it('GET /test-cases forwards a valid evalType filter', async () => {
+    service.findAll.mockResolvedValue({ items: [], nextCursor: null });
+    await controller.findAll(
+      undefined,
+      undefined,
+      EvalTypeENUM.RUBRIC,
+      undefined,
+      undefined,
+      undefined,
+    );
+    expect(service.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({ evalType: EvalTypeENUM.RUBRIC }),
+    );
+  });
+
+  it('GET /test-cases rejects an unknown evalType with 400 (M8)', () => {
+    expect(() =>
+      controller.findAll(
+        undefined,
+        undefined,
+        'BOGUS_TYPE',
+        undefined,
+        undefined,
+        undefined,
+      ),
+    ).toThrow(/invalid evalType/);
+    expect(service.findAll).not.toHaveBeenCalled();
+  });
+
   it('GET /test-cases/:id delegates to service.findById', async () => {
     service.findById.mockResolvedValue({ id: 'abc' });
     const result = await controller.findById('abc');
