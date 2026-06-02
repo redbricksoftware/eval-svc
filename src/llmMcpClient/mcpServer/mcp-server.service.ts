@@ -22,7 +22,31 @@ const STUB_SUCCESS = { content: [{ type: 'text' as const, text: 'ok' }] };
 export class McpServerService {
   private servers = new Map<string, Server>();
 
+  /**
+   * M1: callback that closes + drops the HTTP transport the controller owns for
+   * a session. The controller owns the transport map (it constructs the
+   * StreamableHTTPServerTransport per request), so it registers its eviction
+   * here; close() then tears the transport down alongside the Server and the
+   * registry session. Without this, the controller's transports Map (and each
+   * transport's open handles) leaked forever — close() only ever cleared the
+   * service's own maps. May fail (returns a promise); close() awaits it so a
+   * caller can be sure the transport is fully torn down.
+   */
+  private transportEvictor: ((sessionToken: string) => Promise<void>) | null =
+    null;
+
   constructor(private readonly registry: McpSessionRegistry) {}
+
+  /**
+   * M1: the controller registers its transport-eviction function here so the
+   * service can drive transport teardown from close() without importing the
+   * controller (which would create a circular dependency).
+   */
+  registerTransportEvictor(
+    evict: (sessionToken: string) => Promise<void>,
+  ): void {
+    this.transportEvictor = evict;
+  }
 
   open(cellId: string, tools: McpToolDef[]): OpenServerResult {
     const { sessionToken, sessionHmac } = this.registry.open(cellId, tools);
@@ -70,7 +94,14 @@ export class McpServerService {
     return this.servers.has(sessionToken);
   }
 
-  close(sessionToken: string): void {
+  async close(sessionToken: string): Promise<void> {
+    // M1: tear down the controller-owned HTTP transport first (close its open
+    // handles + drop it from the controller's Map), then the Server and the
+    // registry session. Evictor is null in unit tests that never register a
+    // controller — the rest of close() still runs.
+    if (this.transportEvictor) {
+      await this.transportEvictor(sessionToken);
+    }
     this.servers.delete(sessionToken);
     this.registry.close(sessionToken);
   }
