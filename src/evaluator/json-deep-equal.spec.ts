@@ -46,4 +46,24 @@ describe('jsonDeepEqual', () => {
     expect(jsonDeepEqual({ a: [1, 2] }, { a: [1, 2] })).toBe(true);
     expect(jsonDeepEqual({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
   });
+
+  it('does not treat a parsed __proto__ own-key as structural, and does not pollute (H14)', () => {
+    const polluted = JSON.parse('{"__proto__":{"x":1}}') as Record<
+      string,
+      unknown
+    >;
+    // It must NOT be considered equal to {} (the __proto__ own-key is a real,
+    // attacker-controlled key that is rejected, so the two differ).
+    expect(jsonDeepEqual(polluted, {})).toBe(false);
+    // And comparing must never have written onto Object.prototype.
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
+  });
+
+  it('rejects constructor / prototype own-keys as a hard mismatch (H14)', () => {
+    const ctor = JSON.parse('{"constructor":{"y":1}}') as Record<
+      string,
+      unknown
+    >;
+    expect(jsonDeepEqual(ctor, { constructor: { y: 1 } })).toBe(false);
+  });
 });

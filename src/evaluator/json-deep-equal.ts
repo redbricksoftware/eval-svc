@@ -1,4 +1,17 @@
 /**
+ * Own-keys that are never legitimate structural data in our JSON comparisons
+ * and that a malicious payload uses for prototype-pollution gadgets (H14). We
+ * treat any object carrying one of these as own-keys as a hard mismatch so the
+ * comparators never recurse into attacker-controlled `__proto__`/`constructor`/
+ * `prototype` chains.
+ */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function hasDangerousKey(keys: readonly string[]): boolean {
+  return keys.some((k) => DANGEROUS_KEYS.has(k));
+}
+
+/**
  * Recursive deep equality for JSON values.
  * - Object key order is irrelevant.
  * - Array order is significant.
@@ -20,6 +33,9 @@ export function jsonDeepEqual(expected: unknown, actual: unknown): boolean {
     const act = actual as Record<string, unknown>;
     const expKeys = Object.keys(exp);
     const actKeys = Object.keys(act);
+    // H14: a dangerous own-key (e.g. a JSON.parse'd "__proto__"/"constructor")
+    // is never structurally equal — reject rather than recurse into it.
+    if (hasDangerousKey(expKeys) || hasDangerousKey(actKeys)) return false;
     if (expKeys.length !== actKeys.length) return false;
     return expKeys.every(
       (k) =>
