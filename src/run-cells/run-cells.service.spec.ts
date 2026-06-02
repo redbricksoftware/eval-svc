@@ -47,7 +47,6 @@ describe('RunCellsService', () => {
   let runsService: {
     getById: jest.Mock;
     resetForRerun: jest.Mock;
-    incrementTotalCells: jest.Mock;
   };
   let testCasesService: { findById: jest.Mock };
   let costGuard: { assertEstimateUnderCeiling: jest.Mock };
@@ -65,7 +64,6 @@ describe('RunCellsService', () => {
     runsService = {
       getById: jest.fn(),
       resetForRerun: jest.fn().mockResolvedValue(undefined),
-      incrementTotalCells: jest.fn().mockResolvedValue(undefined),
     };
     testCasesService = { findById: jest.fn() };
     costGuard = {
