@@ -176,6 +176,32 @@ describe('ValidationService', () => {
     expect(r.payloadJudgeOverridden).toBe(true);
   });
 
+  it('payload judge vetoes a strict-pass and records payloadJudgeVetoed (H11)', async () => {
+    const judge = () =>
+      Promise.resolve({ equivalent: false, reasoning: 'not equivalent' });
+    const svc = new ValidationService(judge);
+    const r = await svc.run({
+      capturedToolName: 't',
+      capturedToolArgs: { x: 1 },
+      expectedToolName: 't',
+      expectedArgs: { x: 1 },
+      rules: {
+        fields: [
+          {
+            path: '$.x',
+            presence: EvalPresenceENUM.REQUIRED,
+            matcher: EvalMatcherENUM.EQUALS,
+            expected: 1,
+          },
+        ],
+        payloadJudge: { enabled: true, invokeWhen: 'ALWAYS' },
+      },
+    });
+    expect(r.passed).toBe(false);
+    expect(r.payloadJudgeVetoed).toBe(true);
+    expect(r.payloadJudgeOverridden).toBeUndefined();
+  });
+
   it('payload judge ANY_FIELD_FAIL does NOT run when all fields pass', async () => {
     let called = 0;
     const judge = () => {

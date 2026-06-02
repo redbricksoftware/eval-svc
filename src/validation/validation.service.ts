@@ -94,6 +94,9 @@ export class ValidationService {
           return result;
         }
         if (!verdict.equivalent && fieldsPassed) {
+          // H11: symmetric to payloadJudgeOverridden — record that a stochastic
+          // judge vetoed an otherwise-strict PASS so the veto is auditable.
+          result.payloadJudgeVetoed = true;
           result.passed = false;
           return result;
         }
