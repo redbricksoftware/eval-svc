@@ -75,6 +75,33 @@ describe('CellLoop tool-args size cap', () => {
     expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
   });
 
+  it('errors the cell with MALFORMED_TOOL_ARGS and does not call the tool (H7)', async () => {
+    const { loop } = makeLoop();
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({
+      toolCalls: [{ name: 'capture', args: {}, malformed: true }],
+      tokens: { in: 1, out: 1 },
+    });
+
+    const callTool = jest.fn().mockResolvedValue(undefined);
+    const clientFactory = () =>
+      ({
+        connect: jest.fn().mockResolvedValue(undefined),
+        callTool,
+        close: jest.fn().mockResolvedValue(undefined),
+      }) as unknown as McpClientWrapper;
+
+    const result = await loop.execute(makeSnap(), {
+      driver,
+      modelId: 'claude-3',
+      clientFactory,
+    });
+
+    expect(callTool).not.toHaveBeenCalled();
+    expect(result.errorCode).toBe('MALFORMED_TOOL_ARGS');
+    expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+  });
+
   it('forwards a tool call within the cap', async () => {
     process.env.EVAL_MAX_TOOL_RESULT_BYTES = '100000';
     const { loop } = makeLoop();

@@ -55,7 +55,20 @@ describe('toolTranslator', () => {
         {
           name: 'create_invoice',
           args: { customer_name: 'Acme', amount_usd: 100 },
+          malformed: false,
         },
+      ]);
+    });
+
+    it('flags a non-object Anthropic tool input as malformed', () => {
+      const raw = {
+        content: [
+          { type: 'tool_use', id: 'tu_1', name: 'create_invoice', input: 'oops' },
+        ],
+      };
+      const calls = extractAnthropicToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: true },
       ]);
     });
 
@@ -96,7 +109,46 @@ describe('toolTranslator', () => {
         {
           name: 'create_invoice',
           args: { customer_name: 'Acme', amount_usd: 100 },
+          malformed: false,
         },
+      ]);
+    });
+
+    it('flags invalid-JSON OpenAI tool arguments as malformed', () => {
+      const raw = {
+        output: [
+          {
+            type: 'function_call',
+            name: 'create_invoice',
+            arguments: '{not valid json',
+          },
+        ],
+      };
+      const calls = extractOpenAIToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: true },
+      ]);
+    });
+
+    it('flags non-object OpenAI tool arguments as malformed', () => {
+      const raw = {
+        output: [
+          { type: 'function_call', name: 'create_invoice', arguments: '"hi"' },
+        ],
+      };
+      const calls = extractOpenAIToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: true },
+      ]);
+    });
+
+    it('treats missing OpenAI tool arguments as empty (not malformed)', () => {
+      const raw = {
+        output: [{ type: 'function_call', name: 'create_invoice' }],
+      };
+      const calls = extractOpenAIToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: false },
       ]);
     });
   });
@@ -139,7 +191,20 @@ describe('toolTranslator', () => {
         {
           name: 'create_invoice',
           args: { customer_name: 'Acme', amount_usd: 100 },
+          malformed: false,
         },
+      ]);
+    });
+
+    it('treats a Gemini functionCall with no args as empty (not malformed)', () => {
+      const raw = {
+        candidates: [
+          { content: { parts: [{ functionCall: { name: 'create_invoice' } }] } },
+        ],
+      };
+      const calls = extractGeminiToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: false },
       ]);
     });
   });
@@ -180,7 +245,29 @@ describe('toolTranslator', () => {
       };
       const calls = extractOpenAICompatibleToolCalls(raw);
       expect(calls).toEqual([
-        { name: 'create_invoice', args: { customer_name: 'Acme' } },
+        { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
+      ]);
+    });
+
+    it('flags invalid-JSON Ollama tool arguments as malformed', () => {
+      const raw = {
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                {
+                  id: 'tc_1',
+                  type: 'function',
+                  function: { name: 'create_invoice', arguments: '{bad' },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const calls = extractOpenAICompatibleToolCalls(raw);
+      expect(calls).toEqual([
+        { name: 'create_invoice', args: {}, malformed: true },
       ]);
     });
 

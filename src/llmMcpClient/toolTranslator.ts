@@ -19,7 +19,7 @@ export function extractAnthropicToolCalls(raw: unknown): ToolCall[] {
     .filter((b) => b.type === 'tool_use' && typeof b.name === 'string')
     .map((b) => ({
       name: b.name as string,
-      args: (b.input ?? {}) as Record<string, unknown>,
+      ...normalizeArgsObject(b.input),
     }));
 }
 
@@ -43,7 +43,7 @@ export function extractOpenAIToolCalls(raw: unknown): ToolCall[] {
     .filter((o) => o.type === 'function_call' && typeof o.name === 'string')
     .map((o) => ({
       name: o.name as string,
-      args: parseJsonOrEmpty(o.arguments),
+      ...parseToolArgs(o.arguments),
     }));
 }
 
@@ -76,7 +76,7 @@ export function extractGeminiToolCalls(raw: unknown): ToolCall[] {
     .filter((p) => p.functionCall && typeof p.functionCall.name === 'string')
     .map((p) => ({
       name: p.functionCall!.name,
-      args: p.functionCall!.args ?? {},
+      ...normalizeArgsObject(p.functionCall!.args),
     }));
 }
 
@@ -106,18 +106,46 @@ export function extractOpenAICompatibleToolCalls(raw: unknown): ToolCall[] {
     .filter((c) => c.function && typeof c.function.name === 'string')
     .map((c) => ({
       name: c.function!.name,
-      args: parseJsonOrEmpty(c.function!.arguments),
+      ...parseToolArgs(c.function!.arguments),
     }));
 }
 
-function parseJsonOrEmpty(s: string | undefined): Record<string, unknown> {
-  if (!s) return {};
+/**
+ * Parses a JSON tool-args string, distinguishing three cases (H7):
+ *  - no args (undefined/empty string) → `{ args: {}, malformed: false }`
+ *  - unparseable JSON                 → `{ args: {}, malformed: true }`
+ *  - parsed but not a JSON object     → `{ args: {}, malformed: true }`
+ *  - valid object                     → `{ args: <obj>, malformed: false }`
+ * A malformed call must NOT be silently scored as an empty-args call — the
+ * `malformed` flag lets the cell loop flag it.
+ */
+export function parseToolArgs(s: string | undefined): {
+  args: Record<string, unknown>;
+  malformed: boolean;
+} {
+  if (s === undefined || s === '') return { args: {}, malformed: false };
+  let parsed: unknown;
   try {
-    const v: unknown = JSON.parse(s);
-    return typeof v === 'object' && v !== null
-      ? (v as Record<string, unknown>)
-      : {};
+    parsed = JSON.parse(s);
   } catch {
-    return {};
+    return { args: {}, malformed: true };
   }
+  return normalizeArgsObject(parsed);
+}
+
+/**
+ * Normalizes an already-decoded tool-args value to a plain object, flagging a
+ * non-object (string/number/array/null) as malformed rather than coercing it
+ * to `{}` silently (H7). `undefined`/`null` "no args" is treated as the empty
+ * object and is NOT malformed.
+ */
+export function normalizeArgsObject(v: unknown): {
+  args: Record<string, unknown>;
+  malformed: boolean;
+} {
+  if (v === undefined || v === null) return { args: {}, malformed: false };
+  if (typeof v === 'object' && !Array.isArray(v)) {
+    return { args: v as Record<string, unknown>, malformed: false };
+  }
+  return { args: {}, malformed: true };
 }

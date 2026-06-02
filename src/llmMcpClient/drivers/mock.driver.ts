@@ -3,7 +3,11 @@ import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
 import { DriverError } from '../errors.js';
 
 export interface MockResponseSpec {
-  toolCalls: Array<{ name: string; args: Record<string, unknown> }>;
+  toolCalls: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    malformed?: boolean;
+  }>;
   textContent?: string | null;
   tokens?: { in: number; out: number; cached?: number };
   latencyMs?: number;

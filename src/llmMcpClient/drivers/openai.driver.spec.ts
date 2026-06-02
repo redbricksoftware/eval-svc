@@ -45,7 +45,7 @@ describe('OpenAIDriver', () => {
 
     const result = await driver.invoke(baseOpts);
     expect(result.toolCalls).toEqual([
-      { name: 'create_invoice', args: { customer_name: 'Acme' } },
+      { name: 'create_invoice', args: { customer_name: 'Acme' }, malformed: false },
     ]);
     expect(result.tokens).toEqual({ in: 80, out: 20, cached: 60 });
   });
