@@ -87,6 +87,9 @@ describe('EvalCellWorkerBase', () => {
       // (not the cached `runs.completedCells` counter), so each finalize-firing
       // assertion needs an explicit `cellsRepo.count.mockResolvedValueOnce(N)`.
       count: jest.fn().mockResolvedValue(0),
+      // eval-svc-9: shortCircuitSlice now uses bulk query instead of find+update loop.
+      // Default to empty array (no siblings); tests override with the sibling rows.
+      query: jest.fn().mockResolvedValue([]),
     };
     runsRepo = { findOne: jest.fn(), update: jest.fn(), query: jest.fn() };
     evaluator = {
@@ -475,48 +478,25 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
-  describe('Issue 8 — PROVIDER_AUTH_FAIL slice short-circuit', () => {
-    it('marks sibling PENDING cells ERRORED and emits SSE when auth fails', async () => {
+  describe('Issue 8 — PROVIDER_AUTH_FAIL slice short-circuit (eval-svc-9: bulk UPDATE)', () => {
+    it('marks sibling PENDING cells ERRORED via bulk query and emits SSE when auth fails', async () => {
       // 3-cell run: cell-1 fails with PROVIDER_AUTH_FAIL, cells 2+3 should be short-circuited.
       const run3 = makeRun({ totalCells: 3, completedCells: 0 });
-      const cell2 = makeCell({
-        id: 'cell-2',
-        status: EvalRunCellStatusENUM.PENDING,
-      });
-      const cell3 = makeCell({
-        id: 'cell-3',
-        status: EvalRunCellStatusENUM.PENDING,
-      });
 
       cellsRepo.findOne.mockResolvedValue(makeCell()); // initial load of cell-1
       runsRepo.findOne
         .mockResolvedValueOnce(run3) // initial run load
-        // shortCircuitSlice: isRunTerminal after cell-2 errored
-        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 2 }))
-        // shortCircuitSlice: isRunTerminal after cell-3 errored → finalize
+        // shortCircuitSlice: isRunTerminal call (once, after bulk UPDATE)
         .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 3 }));
-      // shortCircuitSlice loops through siblings and checks the cells-table gate
-      // after each one. After cell-2 errored, 2 terminal; after cell-3 errored, 3.
-      cellsRepo.count
-        .mockResolvedValueOnce(2) // after cell-2 → 2 of 3 → no finalize yet
-        .mockResolvedValueOnce(3); // after cell-3 → 3 of 3 → finalize, break
-      // H2 fix: the catch block must NOT re-enter the gate after shortCircuitSlice
-      // already enqueued finalize. If the catch block ran its gate, this 4th
-      // runsRepo.findOne mock would be consumed (and the assertion below would
-      // catch a double-enqueue).
-      runsRepo.findOne.mockResolvedValueOnce(
-        makeRun({ totalCells: 3, completedCells: 3 }),
-      );
+      // isRunTerminal: cells-table count after shortCircuitSlice → 3 terminal = finalize
+      cellsRepo.count.mockResolvedValueOnce(3);
 
-      // find() in shortCircuitSlice returns cells 2+3
-      cellsRepo.find = jest.fn().mockResolvedValue([cell2, cell3]);
+      // eval-svc-9: shortCircuitSlice uses bulk query; simulate it returning cells 2+3.
+      cellsRepo.query = jest
+        .fn()
+        .mockResolvedValueOnce([{ id: 'cell-2' }, { id: 'cell-3' }]);
 
       // Make the driver throw PROVIDER_AUTH_FAIL
-      mockDriver.queueResponse({
-        toolCalls: [],
-        textContent: '{}',
-        tokens: { in: 10, out: 5 },
-      });
       driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
         provider: EvalProviderENUM.ANTHROPIC,
         invoke: jest
@@ -530,7 +510,7 @@ describe('EvalCellWorkerBase', () => {
         worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
       ).resolves.not.toThrow(); // PROVIDER_AUTH_FAIL is NOT re-thrown
 
-      // cell-1 marked ERRORED (catch path goes through markCellTerminal — object criteria)
+      // cell-1 marked ERRORED via markCellTerminal (object criteria, uses cellsRepo.update)
       expect(cellsRepo.update).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'cell-1' }),
         expect.objectContaining({
@@ -539,23 +519,19 @@ describe('EvalCellWorkerBase', () => {
         }),
       );
 
-      // sibling cells also marked ERRORED
-      expect(cellsRepo.update).toHaveBeenCalledWith(
-        'cell-2',
-        expect.objectContaining({
-          status: EvalRunCellStatusENUM.ERRORED,
-          errorCode: 'PROVIDER_AUTH_FAIL',
-        }),
-      );
-      expect(cellsRepo.update).toHaveBeenCalledWith(
-        'cell-3',
-        expect.objectContaining({
-          status: EvalRunCellStatusENUM.ERRORED,
-          errorCode: 'PROVIDER_AUTH_FAIL',
-        }),
+      // eval-svc-9: siblings marked via bulk query (NOT via cellsRepo.update)
+      expect(cellsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE run_cells'),
+        expect.arrayContaining(['run-1', 'cell-1']),
       );
 
-      // SSE emitted for all 3 cells
+      // Counter bumped once for N=2 siblings (not twice individually)
+      expect(runsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('"erroredCells"'),
+        expect.arrayContaining([2, 'run-1']),
+      );
+
+      // SSE emitted for all 3 cells (cell-1 via catch path, cell-2 and cell-3 via shortCircuit)
       interface SseCall {
         type: string;
         data: { cellId: string };
@@ -574,6 +550,62 @@ describe('EvalCellWorkerBase', () => {
         runId: 'run-1',
       });
       expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
+    });
+
+    it('counter is incremented by N in one UPDATE when N siblings are short-circuited (eval-svc-9)', async () => {
+      // 5-cell run: cell-1 auth-fails, 4 siblings should be marked in one bulk UPDATE.
+      const run5 = makeRun({ totalCells: 5, completedCells: 0 });
+
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(run5)
+        .mockResolvedValueOnce(makeRun({ totalCells: 5, completedCells: 5 }));
+      cellsRepo.count.mockResolvedValueOnce(5); // all 5 terminal → finalize
+
+      // Bulk UPDATE returns 4 sibling ids
+      const siblingIds = [
+        { id: 'cell-2' },
+        { id: 'cell-3' },
+        { id: 'cell-4' },
+        { id: 'cell-5' },
+      ];
+      cellsRepo.query = jest.fn().mockResolvedValueOnce(siblingIds);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(
+            new DriverError('PROVIDER_AUTH_FAIL', 'Invalid API key'),
+          ),
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // The run counter bump must use N=4, not four separate +1 calls.
+      const runQueryCalls = (runsRepo.query as jest.Mock).mock.calls;
+      const counterBump = runQueryCalls.find(
+        ([sql, params]: [string, unknown[]]) =>
+          typeof sql === 'string' &&
+          sql.includes('"erroredCells"') &&
+          Array.isArray(params) &&
+          params[0] === 4,
+      );
+      expect(counterBump).toBeDefined();
+
+      // SSE emitted for all 4 siblings (cell-1 was emitted in the catch path)
+      interface SseCall {
+        type: string;
+        data: { cellId: string };
+      }
+      const siblingSseIds = (sseEventBus.publish as jest.Mock).mock.calls
+        .map(([, ev]: [string, SseCall]) => ev)
+        .filter((ev) => ev.type === 'cell.completed')
+        .map((ev) => ev.data.cellId)
+        .filter((id) => id !== 'cell-1');
+      expect(siblingSseIds).toHaveLength(4);
     });
   });
 
