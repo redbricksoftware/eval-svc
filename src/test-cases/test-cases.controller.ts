@@ -26,6 +26,9 @@ import {
   CloneTestCaseDTO,
 } from '@kineticflux/shared-dto/eval/test-case.dto';
 import { TestCasesService } from './test-cases.service.js';
+import { UserIdHeaderPipe } from '../guards/user-id-header.pipe.js';
+
+const userIdPipe = new UserIdHeaderPipe();
 
 @ApiTags('test-cases')
 @ApiHeader({
@@ -42,9 +45,9 @@ export class TestCasesController {
   @ApiOkResponse({ type: TestCaseDTO })
   create(
     @Body() dto: CreateTestCaseDTO,
-    @Headers('x-user-id') userId: string | undefined,
+    @Headers('x-user-id') rawUserId: string | undefined,
   ) {
-    return this.service.create(dto, userId ?? null);
+    return this.service.create(dto, userIdPipe.transform(rawUserId));
   }
 
   @Get()
@@ -100,9 +103,9 @@ export class TestCasesController {
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateTestCaseDTO,
-    @Headers('x-user-id') userId: string | undefined,
+    @Headers('x-user-id') rawUserId: string | undefined,
   ) {
-    return this.service.update(id, dto, userId ?? null);
+    return this.service.update(id, dto, userIdPipe.transform(rawUserId));
   }
 
   @Post(':id/clone')
@@ -111,9 +114,9 @@ export class TestCasesController {
   clone(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: CloneTestCaseDTO,
-    @Headers('x-user-id') userId: string | undefined,
+    @Headers('x-user-id') rawUserId: string | undefined,
   ) {
-    return this.service.clone(id, dto.name, userId ?? null);
+    return this.service.clone(id, dto.name, userIdPipe.transform(rawUserId));
   }
 
   @Delete(':id')
