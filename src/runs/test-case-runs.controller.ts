@@ -17,6 +17,9 @@ import {
 } from '@nestjs/swagger';
 import { RunDTO } from '@kineticflux/shared-dto/eval/run.dto';
 import { RunsService } from './runs.service.js';
+import { UserIdHeaderPipe } from '../guards/user-id-header.pipe.js';
+
+const userIdPipe = new UserIdHeaderPipe();
 
 @ApiTags('test-cases')
 @ApiHeader({
@@ -33,9 +36,12 @@ export class TestCaseRunsController {
   @ApiOperation({ summary: 'Kick off a run for this test case' })
   async run(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Headers('x-user-id') userId: string | undefined,
+    @Headers('x-user-id') rawUserId: string | undefined,
   ): Promise<{ runId: string }> {
-    return this.runsService.createForTestCase(id, userId ?? null);
+    // IDs are UUID v7 (time-ordered). ParseUUIDPipe() with no version option
+    // accepts any RFC-4122 version including v7 — do NOT add { version: '4' }.
+    const userId = userIdPipe.transform(rawUserId);
+    return this.runsService.createForTestCase(id, userId);
   }
 
   @Get(':id/runs')
