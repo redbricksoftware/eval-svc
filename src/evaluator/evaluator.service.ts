@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalErrorCodeENUM } from '@kineticflux/shared-dto/enums/evalErrorCode.enum';
 import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
 import {
   DEFAULT_RUBRIC_PROMPT,
@@ -170,7 +171,7 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.unavailable ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
     };
   }
 
@@ -208,7 +209,7 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.unavailable ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
     };
   }
 
@@ -259,7 +260,7 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: null,
-      errorCode: verdict.unavailable ? 'JUDGE_UNAVAILABLE' : null,
+      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
     };
   }
 
