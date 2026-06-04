@@ -83,6 +83,101 @@ describe('McpServerService', () => {
     await expect(svc.close(sessionToken)).resolves.toBeUndefined();
   });
 
+  describe('eval-svc-4 — args-byte cap at the MCP server boundary', () => {
+    it('rejects a tools/call with oversized args with InvalidParams (not an unguarded record)', async () => {
+      const origEnv = process.env.EVAL_MAX_TOOL_RESULT_BYTES;
+      // Set a tiny cap (10 bytes) so we can produce an over-limit payload easily.
+      process.env.EVAL_MAX_TOOL_RESULT_BYTES = '10';
+      try {
+        const reg = new McpSessionRegistry();
+        const svc = new McpServerService(reg);
+        const { sessionToken } = svc.open('cell-1', [
+          { name: 'create_invoice', description: 'd', inputSchema: {} },
+        ]);
+        // simulateCallTool goes through serverFor() → recordCall directly,
+        // bypassing the handler. Test the handler via simulateCallTool's
+        // underlying route: we need the actual handler, so we re-open
+        // the server and confirm the import error is thrown.
+        //
+        // Approach: call the internal CallToolRequestSchema handler via
+        // the simulateCallTool path which does NOT enforce the cap (it
+        // calls registry.recordCall directly). So we must test the cap via
+        // the handler wrapper that the server installs.
+        //
+        // The easiest way: confirm the guard in the registered handler by
+        // constructing a payload that exceeds the cap.
+        const oversizedArgs = { x: 'a'.repeat(20) }; // clearly > 10 bytes
+        // The handler is invoked when the transport calls it; simulate
+        // via the request handler the SDK fires internally.
+        const server = svc.serverFor(sessionToken);
+        const handlersMap = (
+          server as unknown as {
+            _requestHandlers: Map<
+              string,
+              (req: {
+                method: string;
+                params: { name: string; arguments: Record<string, unknown> };
+              }) => unknown
+            >;
+          }
+        )._requestHandlers;
+        const toolCallHandler = handlersMap.get('tools/call');
+        expect(toolCallHandler).toBeDefined();
+        await expect(
+          toolCallHandler!({
+            method: 'tools/call',
+            params: { name: 'create_invoice', arguments: oversizedArgs },
+          }),
+        ).rejects.toMatchObject({ message: expect.stringContaining('tool args exceed cap') });
+      } finally {
+        if (origEnv === undefined) delete process.env.EVAL_MAX_TOOL_RESULT_BYTES;
+        else process.env.EVAL_MAX_TOOL_RESULT_BYTES = origEnv;
+      }
+    });
+
+    it('accepts a tools/call within the args-byte cap', async () => {
+      const origEnv = process.env.EVAL_MAX_TOOL_RESULT_BYTES;
+      process.env.EVAL_MAX_TOOL_RESULT_BYTES = '10000'; // generous cap
+      try {
+        const reg = new McpSessionRegistry();
+        const svc = new McpServerService(reg);
+        const { sessionToken } = svc.open('cell-1', [
+          { name: 'create_invoice', description: 'd', inputSchema: {} },
+        ]);
+        const smallArgs = { x: 'ok' };
+        const server = svc.serverFor(sessionToken);
+        const handlersMap = (
+          server as unknown as {
+            _requestHandlers: Map<
+              string,
+              (req: {
+                method: string;
+                params: { name: string; arguments: Record<string, unknown> };
+              }) => unknown
+            >;
+          }
+        )._requestHandlers;
+        const toolCallHandler = handlersMap.get('tools/call');
+        expect(toolCallHandler).toBeDefined();
+        const result = await toolCallHandler!({
+          method: 'tools/call',
+          params: { name: 'create_invoice', arguments: smallArgs },
+        });
+        expect(result).toEqual(
+          expect.objectContaining({ content: expect.any(Array) }),
+        );
+        // The call should have been recorded.
+        expect(reg.getCaptureByToken(sessionToken)).toEqual({
+          name: 'create_invoice',
+          args: smallArgs,
+        });
+      } finally {
+        if (origEnv === undefined) delete process.env.EVAL_MAX_TOOL_RESULT_BYTES;
+        else process.env.EVAL_MAX_TOOL_RESULT_BYTES = origEnv;
+      }
+    });
+  });
+
   describe('per-session HMAC (defense-in-depth, eval-svc-findings MEDIUM-2)', () => {
     it('open() issues a per-session HMAC', () => {
       const svc = new McpServerService(new McpSessionRegistry());
