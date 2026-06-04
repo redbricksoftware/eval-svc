@@ -23,8 +23,8 @@ const userIdPipe = new UserIdHeaderPipe();
 
 @ApiTags('test-cases')
 @ApiHeader({
-  name: 'x-user-id',
-  description: 'User ID forwarded by svc proxy from JWT',
+  name: 'X-Kf-User-Id',
+  description: 'Caller user ID set by svc proxy (svc no longer forwards Cookie; sends X-Kf-User-Id instead)',
   required: false,
 })
 @Controller('test-cases')
@@ -36,7 +36,7 @@ export class TestCaseRunsController {
   @ApiOperation({ summary: 'Kick off a run for this test case' })
   async run(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Headers('x-user-id') rawUserId: string | undefined,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
   ): Promise<{ runId: string }> {
     // IDs are UUID v7 (time-ordered). ParseUUIDPipe() with no version option
     // accepts any RFC-4122 version including v7 — do NOT add { version: '4' }.

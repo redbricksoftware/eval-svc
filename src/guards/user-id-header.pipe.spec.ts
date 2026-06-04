@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { UserIdHeaderPipe } from './user-id-header.pipe.js';
 
-describe('UserIdHeaderPipe (eval-svc-6)', () => {
+describe('UserIdHeaderPipe — reads X-Kf-User-Id (ASMISC-18-evalsvc)', () => {
   const pipe = new UserIdHeaderPipe();
 
   it('returns null for an undefined header (anonymous / no user context)', () => {
@@ -26,7 +26,7 @@ describe('UserIdHeaderPipe (eval-svc-6)', () => {
   it('throws 400 BadRequestException for a non-UUID non-empty value', () => {
     expect(() => pipe.transform('not-a-uuid')).toThrow(BadRequestException);
     expect(() => pipe.transform('not-a-uuid')).toThrow(
-      'x-user-id must be a valid UUID',
+      'X-Kf-User-Id must be a valid UUID',
     );
   });
 
