@@ -26,10 +26,12 @@ describe('EvalCellQueueService (H2 retention)', () => {
       EvalProviderENUM.ANTHROPIC,
     );
 
+    // eval-svc-17: enqueueCell now always passes a deterministic jobId to dedup
+    // a reconciler re-enqueue against an already-queued original.
     expect(anthropic.add).toHaveBeenCalledWith(
       'process',
       { cellId: 'c1', runId: 'r1' },
-      CELL_ADD_OPTIONS,
+      { ...CELL_ADD_OPTIONS, jobId: 'cell-c1' },
     );
     expect(CELL_ADD_OPTIONS.removeOnComplete).toEqual({
       age: 3600,

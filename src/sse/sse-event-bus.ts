@@ -15,6 +15,12 @@ export interface SseEvent {
 @Injectable()
 export class SseEventBus implements OnModuleDestroy {
   private readonly log = new Logger(SseEventBus.name);
+  // SCALE NOTE: this bus is per-process (in-memory Map). Horizontal scaling
+  // of eval-svc is NOT supported without replacing this with a Redis pub/sub
+  // bus (see runner/sse-gateway pattern). A late-connecting subscriber still
+  // gets the terminal state from the DB via the M4 snapshot-on-subscribe path,
+  // but live deltas are lost across instances. eval-svc is intentionally
+  // single-replica today.
   private readonly subjects = new Map<string, Subject<SseEvent>>();
   private readonly destroy$ = new Subject<void>();
 

@@ -109,6 +109,10 @@ export class TestCasesService {
     // When a search term is present, OR-expand across name + description using
     // ILIKE (Postgres case-insensitive LIKE). TypeORM represents an OR-where
     // as an array of FindOptionsWhere objects.
+    //
+    // Leading-wildcard ILIKE is unindexable; at large corpus size add a
+    // pg_trgm GIN index on name/description (or a tsvector column).
+    // Acceptable for the current ops-tool scale.
     let where:
       | FindOptionsWhere<TestCaseEntity>
       | FindOptionsWhere<TestCaseEntity>[];

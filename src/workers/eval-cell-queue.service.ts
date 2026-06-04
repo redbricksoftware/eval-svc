@@ -123,7 +123,15 @@ export class EvalCellQueueService {
     });
     const queue = this.getProviderQueue(provider);
     if (queue) {
-      await queue.add('process', payload, CELL_ADD_OPTIONS);
+      // eval-svc-17: deterministic jobId per cell so BullMQ dedups a still-queued
+      // original against a reconciler re-enqueue (the way finalize already does).
+      // Worst case without this: both the reconciler and the survivor's queued job
+      // fire concurrently; the second is a no-op at the markCellTerminal gate but
+      // still loads the cell row and may consume a retried driver slot.
+      await queue.add('process', payload, {
+        ...CELL_ADD_OPTIONS,
+        jobId: `cell-${payload.cellId}`,
+      });
     }
   }
 
