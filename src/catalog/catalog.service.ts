@@ -69,41 +69,37 @@ export class CatalogService {
     // lists. Ollama is NOT sourced here — it's discovered live from the Ollama
     // server below (token-svc can't reach a user's local Ollama box).
 
-    // Anthropic
+    // Fetch all four provider menus in parallel (eval-svc-7). Each branch is
+    // independently error-handled: cloudModels() returns the static fallback on
+    // any token-svc failure; getOllamaModels() catches errors and returns the
+    // last-known-good cache (or []). Promise.all propagates the first rejection,
+    // but neither branch should reject — they are both catch-guarded internally.
+    const ollamaBaseUrl = resolved.ollamaBaseUrl;
+    const [anthropicModels, openaiModels, geminiModels, ollamaModels] =
+      await Promise.all([
+        this.cloudModels(EvalProviderENUM.ANTHROPIC, STATIC_ANTHROPIC_MODELS),
+        this.cloudModels(EvalProviderENUM.OPENAI, STATIC_OPENAI_MODELS),
+        this.cloudModels(EvalProviderENUM.GEMINI, STATIC_GEMINI_MODELS),
+        ollamaBaseUrl
+          ? this.getOllamaModels(ollamaBaseUrl)
+          : Promise.resolve([]),
+      ]);
+
     providers.push({
       provider: EvalProviderENUM.ANTHROPIC,
       configured: Boolean(resolved.anthropicApiKey),
-      models: await this.cloudModels(
-        EvalProviderENUM.ANTHROPIC,
-        STATIC_ANTHROPIC_MODELS,
-      ),
+      models: anthropicModels,
     });
-
-    // OpenAI
     providers.push({
       provider: EvalProviderENUM.OPENAI,
       configured: Boolean(resolved.openaiApiKey),
-      models: await this.cloudModels(
-        EvalProviderENUM.OPENAI,
-        STATIC_OPENAI_MODELS,
-      ),
+      models: openaiModels,
     });
-
-    // Gemini
     providers.push({
       provider: EvalProviderENUM.GEMINI,
       configured: Boolean(resolved.geminiApiKey),
-      models: await this.cloudModels(
-        EvalProviderENUM.GEMINI,
-        STATIC_GEMINI_MODELS,
-      ),
+      models: geminiModels,
     });
-
-    // Ollama
-    const ollamaBaseUrl = resolved.ollamaBaseUrl;
-    const ollamaModels = ollamaBaseUrl
-      ? await this.getOllamaModels(ollamaBaseUrl)
-      : [];
     providers.push({
       provider: EvalProviderENUM.OLLAMA,
       configured: Boolean(ollamaBaseUrl),
