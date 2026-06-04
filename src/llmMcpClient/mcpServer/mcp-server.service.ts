@@ -2,10 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
+  ErrorCode,
   ListToolsRequestSchema,
+  McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { McpToolDef } from '../types.js';
 import { McpSessionRegistry } from './mcp-session.registry.js';
+import { maxToolArgsBytes } from '../cellLoop.js';
 
 export { MCP_SESSION_HMAC_HEADER } from '../types.js';
 
@@ -80,8 +83,17 @@ export class McpServerService {
     }));
 
     server.setRequestHandler(CallToolRequestSchema, (req) => {
+      // Capture-only: no tool is executed. The serialized args are persisted
+      // verbatim in run_cells.capturedToolArgs (jsonb). If a real tool executor
+      // is ever added here, enforce the args-byte cap (maxToolArgsBytes()) and
+      // an allow-list of session-registered tool names at THIS boundary, not
+      // only in the CellLoop.
       const name = req.params.name;
       const args = req.params.arguments ?? {};
+      const serialized = JSON.stringify(args);
+      if (Buffer.byteLength(serialized) > maxToolArgsBytes()) {
+        throw new McpError(ErrorCode.InvalidParams, 'tool args exceed cap');
+      }
       this.registry.recordCall(sessionToken, name, args);
       return STUB_SUCCESS;
     });
