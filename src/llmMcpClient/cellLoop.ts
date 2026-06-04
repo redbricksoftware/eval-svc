@@ -18,6 +18,7 @@ import type { LLMDriver, McpToolDef } from './types.js';
 import { McpServerService } from './mcpServer/mcp-server.service.js';
 import { McpSessionRegistry } from './mcpServer/mcp-session.registry.js';
 import { McpClientWrapper } from './mcpClient.js';
+import { EVAL_CELL_TIMEOUT_MS } from './cell-timeout.js';
 
 export interface CellInputSnapshot {
   testCaseId: string | null;
@@ -49,7 +50,8 @@ export interface CellExecuteOpts {
   clientFactory?: () => McpClientWrapper;
 }
 
-const DEFAULT_TIMEOUT_MS = 60_000;
+/** @deprecated Use EVAL_CELL_TIMEOUT_MS from cell-timeout.ts directly. */
+const DEFAULT_TIMEOUT_MS = EVAL_CELL_TIMEOUT_MS;
 
 /**
  * Hard cap on the serialized byte size of a single tool call's arguments before

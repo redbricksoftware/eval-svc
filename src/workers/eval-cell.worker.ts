@@ -34,6 +34,7 @@ import {
   EVAL_CELL_QUEUE_GEMINI,
   EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service.js';
+import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 
 // Retriable error codes per spec §13.1.
 // PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
@@ -199,9 +200,11 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         userPrompt: `${snapshot.userPrompt}\n\nInput Data:\n${snapshot.inputData}`,
         tools: [],
         modelId: cell.modelId,
-        timeoutMs: 60_000,
+        // eval-svc-8: env-configurable timeout shared with CellLoop.
+        // Override via EVAL_CELL_TIMEOUT_MS (default 60s).
+        timeoutMs: EVAL_CELL_TIMEOUT_MS,
         forceToolUse: 'AUTO',
-        // N9: the 60s wall-clock (via effectiveSignal in the driver) is the
+        // N9: the wall-clock timeout (via effectiveSignal in the driver) is the
         // cancellation source here; omit the decorative abortSignal.
         apiKey,
         baseUrl,
