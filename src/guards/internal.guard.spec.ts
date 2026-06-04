@@ -87,5 +87,28 @@ describe('InternalGuard', () => {
         UnauthorizedException,
       );
     });
+
+    // eval-svc-15: endsWith allows health paths even under a global prefix.
+    it('allows /api/health when a global prefix is added (eval-svc-15)', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(guard.canActivate(ctxWith({ url: '/api/health' }))).toBe(true);
+    });
+
+    it('allows /api/healthz under a prefix', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(guard.canActivate(ctxWith({ url: '/api/healthz' }))).toBe(true);
+    });
+
+    it('allows /api/readyz under a prefix', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(guard.canActivate(ctxWith({ url: '/api/readyz' }))).toBe(true);
+    });
+
+    it('still guards a non-health path like /not-health', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(() =>
+        guard.canActivate(ctxWith({ url: '/not-health' })),
+      ).toThrow(UnauthorizedException);
+    });
   });
 });

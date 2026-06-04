@@ -16,8 +16,17 @@ import { timingSafeEqual } from 'node:crypto';
  * board shows eval-svc "down" while it is running, and in production the pod
  * never reaches Ready. These routes expose no sensitive data (`{ status: 'ok' }`)
  * and mirror token-svc, whose `/healthz` + `/readyz` are public.
+ *
+ * /healthz, /health, /readyz are unauthenticated by design (liveness/readiness
+ * probes). /health echoes { service, timestamp } — trivial info disclosure,
+ * acceptable behind network isolation. /readyz correctly suppresses DB error
+ * detail.
  */
-const PUBLIC_HEALTH_PATHS = new Set(['/healthz', '/health', '/readyz']);
+// eval-svc-15: use endsWith rather than an exact-path Set so the match
+// survives a global route prefix (app.setGlobalPrefix) or a proxy that
+// forwards with a path prefix. Without this, adding a prefix silently breaks
+// all health probes (401, board shows eval-svc "down" while it's up).
+const PUBLIC_HEALTH_SUFFIXES = ['/healthz', '/health', '/readyz'] as const;
 
 /**
  * Guards all eval-svc endpoints except the public health probes above.
@@ -47,7 +56,7 @@ export class InternalGuard implements CanActivate {
     // so liveness/readiness still answer during a token rotation or a local
     // misconfiguration, rather than taking the whole service down with them.
     const path = (request.url ?? '').split('?')[0];
-    if (PUBLIC_HEALTH_PATHS.has(path)) return true;
+    if (PUBLIC_HEALTH_SUFFIXES.some((s) => path.endsWith(s))) return true;
 
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
 

@@ -33,9 +33,10 @@ export class TextEvalTypes1779700000000 implements MigrationInterface {
     await qr.query(
       `ALTER TYPE "eval_type_enum" RENAME VALUE 'RUBRIC' TO 'AGENT'`,
     );
-    // NOTE: Postgres has no `ALTER TYPE ... DROP VALUE`, so TEXT_CLOSE cannot be
-    // cleanly removed from the enum on the down path. It is left in the type —
-    // acceptable pre-launch (test DBs are disposable; no prod data depends on a
-    // clean down). A future squash-to-baseline would erase it entirely.
+    // DOWN IS IRREVERSIBLE: Postgres cannot drop enum values. Rows already using
+    // TEXT_CLOSE will reference a label that no longer maps to any TS enum value
+    // after this down runs. Acceptable pre-launch (test DBs are disposable).
+    // When squashing to a baseline migration, do NOT preserve this down path —
+    // omit it and start from the final schema state.
   }
 }

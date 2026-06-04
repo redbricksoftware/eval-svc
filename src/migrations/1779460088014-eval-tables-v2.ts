@@ -43,6 +43,9 @@ export class EvalTablesV21779460088014 implements MigrationInterface {
         "updatedAt" timestamptz NOT NULL DEFAULT now()
       )
     `);
+    // This partial GIN index only activates for ArrayOverlap(tags) queries.
+    // Unfiltered findAll (no tags) uses the PK; evalType/enabled filters scan.
+    // If the corpus grows, add: CREATE INDEX ON test_cases (enabled, "evalType").
     await queryRunner.query(
       `CREATE INDEX "idx_test_cases_enabled_tags" ON "test_cases" USING GIN ("tags") WHERE "enabled" = true`,
     );

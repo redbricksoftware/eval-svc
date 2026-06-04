@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.60",
+  "version": "0.0.61",
   "type": "module",
   "description": "",
   "author": "",
@@ -27,7 +27,7 @@
     "migration:generate": "npm run typeorm -- migration:generate",
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
-    "seed:dev": "ts-node-esm scripts/seed-dev-fixtures.ts"
+    "seed:dev": "tsx scripts/seed-dev-fixtures.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.100.1",
@@ -83,6 +83,7 @@
     "ts-loader": "^9.6.0",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.22.4",
     "typescript": "^5.9.3"
   }
 }

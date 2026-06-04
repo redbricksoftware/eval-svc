@@ -52,6 +52,8 @@ export class RunsController {
     return this.runsService.getLatestForTestCases(ids);
   }
 
+  // IDs are UUID v7 (time-ordered). ParseUUIDPipe() with no version option
+  // accepts any RFC-4122 version including v7 — do NOT add { version: '4' }.
   @Get(':id')
   @ApiOperation({ summary: 'Get a run by id' })
   getById(@Param('id', new ParseUUIDPipe()) id: string) {
