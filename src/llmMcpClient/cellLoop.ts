@@ -1,3 +1,15 @@
+/**
+ * DRY-RUN / EXPERIMENTAL ONLY — this loop is NOT used by the production
+ * cell worker (eval-cell.worker.ts). The live run path calls driver.invoke()
+ * directly with tools:[] and grades the raw JSON output via EvaluatorService.
+ * CellLoop and the MCP server+client machinery are exercised only by the
+ * dry-run e2e (cell-loop.e2e-spec.ts) and unit specs.
+ *
+ * To promote this to the production path: replace the direct driver.invoke()
+ * call in eval-cell.worker.ts with a CellLoop.execute() call and update the
+ * cell worker's constructor injections accordingly (tracked follow-up in
+ * todo_and_plans/eval-svc-3-cellloop-production-wiring.md).
+ */
 import { v7 as uuidv7 } from 'uuid';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import type { EvalRunCellDTO } from '@kineticflux/shared-dto/eval/eval-run-cell.dto';
