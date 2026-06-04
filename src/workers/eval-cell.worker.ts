@@ -398,13 +398,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
    * Returns true if this method enqueued the finalize job (so the caller can
    * skip its own finalize re-check and avoid double-enqueueing — H2 fix).
    *
-   * M1 — atomicity note: the find() below has a TOCTOU window: a sibling that
-   * transitions PENDING→RUNNING between the find and its per-row update will be
-   * missed by the bulk mark and complete one extra LLM call before it discovers
-   * the auth error itself. The impact is bounded (one wasted call per racing
-   * sibling); the window is tiny in practice. A fully atomic fix would use a
-   * single bulk UPDATE ... WHERE status IN ('PENDING','RUNNING') RETURNING id
-   * and drive SSE emits from the returned ids. Deferred as a follow-up.
+   * eval-svc-9 — atomicity fix: replaced the old find()+per-sibling-update loop
+   * with a single bulk UPDATE ... WHERE status IN ('PENDING','RUNNING') RETURNING id.
+   * This closes the TOCTOU window (a sibling that transitions PENDING→RUNNING
+   * between find and update was previously missed). The counter bump is a single
+   * UPDATE +N rather than N individual +1 increments. SSE is emitted for each
+   * returned id. The markCellTerminal guard in the main process path still
+   * prevents double-counting if a sibling was already marked before this UPDATE lands.
    */
   private async shortCircuitSlice(
     runId: string,
@@ -412,44 +412,39 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     modelId: string,
     excludeCellId: string,
   ): Promise<boolean> {
-    const siblings = await this.cells.find({
-      where: {
-        runId,
-        provider,
-        modelId,
-        status: In([
-          EvalRunCellStatusENUM.PENDING,
-          EvalRunCellStatusENUM.RUNNING,
-        ]),
-      },
-    });
-
-    const targets = siblings.filter((c) => c.id !== excludeCellId);
-    if (targets.length === 0) return false;
-
     const now = new Date();
-    let enqueuedFinalize = false;
-    for (const sibling of targets) {
-      await this.cells.update(sibling.id, {
-        status: EvalRunCellStatusENUM.ERRORED,
-        errorCode: 'PROVIDER_AUTH_FAIL',
-        errorMessage:
-          'Provider auth failed; sibling cell short-circuited the slice.',
-        completedAt: now,
-      });
+    const rows: Array<{ id: string }> = await this.cells.query(
+      `UPDATE run_cells SET
+         status = 'ERRORED'::eval_run_cell_status_enum,
+         "errorCode" = 'PROVIDER_AUTH_FAIL',
+         "errorMessage" = 'Provider auth failed; sibling cell short-circuited the slice.',
+         "completedAt" = $1
+       WHERE "runId" = $2
+         AND provider = $3::eval_provider_enum
+         AND "modelId" = $4
+         AND status IN ('PENDING','RUNNING')
+         AND id != $5
+       RETURNING id`,
+      [now, runId, provider, modelId, excludeCellId],
+    );
 
-      await this.runs.query(
-        `UPDATE runs SET
-          "completedCells" = "completedCells" + 1,
-          "erroredCells" = "erroredCells" + 1
-        WHERE id = $1`,
-        [runId],
-      );
+    if (rows.length === 0) return false;
 
+    // One counter bump for all siblings at once.
+    await this.runs.query(
+      `UPDATE runs SET
+         "completedCells" = "completedCells" + $1,
+         "erroredCells"   = "erroredCells"   + $1
+       WHERE id = $2`,
+      [rows.length, runId],
+    );
+
+    // Emit SSE for each transitioned sibling.
+    for (const { id: cellId } of rows) {
       this.sseEventBus.publish(runId, {
         type: SSE_EVENT.CELL_COMPLETED,
         data: {
-          cellId: sibling.id,
+          cellId,
           status: EvalRunCellStatusENUM.ERRORED,
           passedDelta: 0,
           failedDelta: 0,
@@ -457,16 +452,14 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           costDelta: 0,
         },
       });
-
-      // Re-check finalize gate after each sibling increment.
-      if (await this.isRunTerminal(runId)) {
-        await this.queueService.enqueueRunFinalize({ runId });
-        enqueuedFinalize = true;
-        // Stop checking; finalize is enqueued at most once.
-        break;
-      }
     }
-    return enqueuedFinalize;
+
+    // Re-check finalize gate once after all siblings are marked.
+    if (await this.isRunTerminal(runId)) {
+      await this.queueService.enqueueRunFinalize({ runId });
+      return true;
+    }
+    return false;
   }
 
   /**
