@@ -46,7 +46,9 @@ describe('TokenSvcCostCalculator', () => {
 
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.OPENAI,
-      modelId: 'gpt-4o-mini', // not in the static table
+      // Use a model ID that is genuinely absent from COST_RATES (eval-svc-1 added
+      // gpt-4o-mini; use a clearly fictional slug so the test stays stable).
+      modelId: 'gpt-99-unknown-model',
       tokens: { in: 1000, out: 1000 },
     });
 

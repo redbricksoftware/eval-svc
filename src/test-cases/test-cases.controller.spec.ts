@@ -51,10 +51,12 @@ describe('TestCasesController', () => {
 
   it('POST /test-cases delegates to service.create', async () => {
     service.create.mockResolvedValue({ id: 'abc' });
-    const result = await controller.create(dto(), 'user-1');
+    // UserIdHeaderPipe (eval-svc-6) validates the raw header — supply a real UUID.
+    const userId = '018f1234-5678-7abc-8def-000000000001';
+    const result = await controller.create(dto(), userId);
     expect(service.create).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'x' }),
-      'user-1',
+      userId,
     );
     expect(result).toEqual({ id: 'abc' });
   });
@@ -116,14 +118,16 @@ describe('TestCasesController', () => {
 
   it('PATCH /test-cases/:id delegates to service.update', async () => {
     service.update.mockResolvedValue({ id: 'abc' });
-    await controller.update('abc', { name: 'y' }, 'user-2');
-    expect(service.update).toHaveBeenCalledWith('abc', { name: 'y' }, 'user-2');
+    const userId = '018f1234-5678-7abc-8def-000000000002';
+    await controller.update('abc', { name: 'y' }, userId);
+    expect(service.update).toHaveBeenCalledWith('abc', { name: 'y' }, userId);
   });
 
   it('POST /test-cases/:id/clone delegates to service.clone', async () => {
     service.clone.mockResolvedValue({ id: 'new' });
-    await controller.clone('abc', { name: 'new' }, 'user-3');
-    expect(service.clone).toHaveBeenCalledWith('abc', 'new', 'user-3');
+    const userId = '018f1234-5678-7abc-8def-000000000003';
+    await controller.clone('abc', { name: 'new' }, userId);
+    expect(service.clone).toHaveBeenCalledWith('abc', 'new', userId);
   });
 
   it('DELETE /test-cases/:id delegates to service.delete', async () => {
