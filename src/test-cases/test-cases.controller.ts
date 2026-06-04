@@ -32,8 +32,8 @@ const userIdPipe = new UserIdHeaderPipe();
 
 @ApiTags('test-cases')
 @ApiHeader({
-  name: 'x-user-id',
-  description: 'User ID forwarded by svc proxy from JWT',
+  name: 'X-Kf-User-Id',
+  description: 'Caller user ID set by svc proxy (svc no longer forwards Cookie; sends X-Kf-User-Id instead)',
   required: false,
 })
 @Controller('test-cases')
@@ -45,7 +45,7 @@ export class TestCasesController {
   @ApiOkResponse({ type: TestCaseDTO })
   create(
     @Body() dto: CreateTestCaseDTO,
-    @Headers('x-user-id') rawUserId: string | undefined,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
   ) {
     return this.service.create(dto, userIdPipe.transform(rawUserId));
   }
@@ -105,7 +105,7 @@ export class TestCasesController {
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateTestCaseDTO,
-    @Headers('x-user-id') rawUserId: string | undefined,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
   ) {
     return this.service.update(id, dto, userIdPipe.transform(rawUserId));
   }
@@ -116,7 +116,7 @@ export class TestCasesController {
   clone(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: CloneTestCaseDTO,
-    @Headers('x-user-id') rawUserId: string | undefined,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
   ) {
     return this.service.clone(id, dto.name, userIdPipe.transform(rawUserId));
   }

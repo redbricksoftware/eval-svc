@@ -12,7 +12,7 @@ type MockedTestCasesService = Record<
   jest.Mock
 >;
 
-describe('TestCasesController', () => {
+describe('TestCasesController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', () => {
   let controller: TestCasesController;
   let service: MockedTestCasesService;
 
