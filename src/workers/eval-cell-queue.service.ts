@@ -16,9 +16,17 @@ export const CELL_ADD_OPTIONS = {
   removeOnFail: { age: 86400 },
 };
 
-// H2: finalize jobs run once (no retry) and should be reaped on the same
-// schedule as cell jobs.
+// H2: finalize jobs should be reaped on the same schedule as cell jobs.
+// eval-svc-06-F1 fix: give finalize a small retry budget (3 attempts, capped
+// exponential backoff) so a single transient DB error during finalize() or
+// getById() self-heals before the 24h removeOnFail window closes the dead jobId.
+// Without retries, a failed finalize job retains its deterministic jobId for 24h
+// (removeOnFail.age) and BullMQ dedupes any re-enqueue against it — leaving the
+// run stuck RUNNING indefinitely. With attempts:3 the transient error resolves
+// in seconds, keeping the dedup window short and self-healing the run.
 export const FINALIZE_ADD_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 2000 },
   removeOnComplete: { age: 3600, count: 1000 },
   removeOnFail: { age: 86400 },
 };
