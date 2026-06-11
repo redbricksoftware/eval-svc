@@ -8,6 +8,10 @@ interface PendingCellRow {
   id: string;
   runId: string;
   provider: EvalProviderENUM;
+  /** Current attempt counter — passed to enqueueCell so the BullMQ jobId is
+   * attempt-scoped and does not collide with a retained completed job from a
+   * prior run of this cell (H1 rerun-dedup fix). */
+  attempt: number;
 }
 
 /**
@@ -59,7 +63,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
         // can't be mutated by a racing worker between the read and commit; the
         // actual enqueue happens after commit.
         const pendingCells: PendingCellRow[] = await manager.query(`
-          SELECT id, "runId", provider
+          SELECT id, "runId", provider, attempt
           FROM run_cells
           WHERE status = 'PENDING'
         `);
@@ -91,7 +95,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
     // consistent and we never enqueue against a rolled-back row.
     for (const cell of requeuedCells) {
       await this.queueService.enqueueCell(
-        { cellId: cell.id, runId: cell.runId },
+        { cellId: cell.id, runId: cell.runId, attempt: cell.attempt },
         cell.provider,
       );
     }

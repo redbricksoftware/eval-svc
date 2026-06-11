@@ -39,11 +39,13 @@ describe('StartupReconciler (M3)', () => {
           id: 'cell-pending-1',
           runId: 'run-1',
           provider: EvalProviderENUM.ANTHROPIC,
+          attempt: 0,
         },
         {
           id: 'cell-pending-2',
           runId: 'run-1',
           provider: EvalProviderENUM.OPENAI,
+          attempt: 0,
         },
       ])
       // UPDATE run_cells RUNNING → ERRORED
@@ -65,11 +67,11 @@ describe('StartupReconciler (M3)', () => {
     // Both PENDING cells re-enqueued with their own provider.
     expect(enqueueCell).toHaveBeenCalledTimes(2);
     expect(enqueueCell).toHaveBeenCalledWith(
-      { cellId: 'cell-pending-1', runId: 'run-1' },
+      { cellId: 'cell-pending-1', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.ANTHROPIC,
     );
     expect(enqueueCell).toHaveBeenCalledWith(
-      { cellId: 'cell-pending-2', runId: 'run-1' },
+      { cellId: 'cell-pending-2', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.OPENAI,
     );
   });

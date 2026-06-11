@@ -22,16 +22,16 @@ describe('EvalCellQueueService (H2 retention)', () => {
     );
 
     await svc.enqueueCell(
-      { cellId: 'c1', runId: 'r1' },
+      { cellId: 'c1', runId: 'r1', attempt: 0 },
       EvalProviderENUM.ANTHROPIC,
     );
 
-    // eval-svc-17: enqueueCell now always passes a deterministic jobId to dedup
-    // a reconciler re-enqueue against an already-queued original.
+    // eval-svc-17 + H1 fix: jobId is attempt-scoped so reruns never collide
+    // with a retained completed job from the prior attempt.
     expect(anthropic.add).toHaveBeenCalledWith(
       'process',
-      { cellId: 'c1', runId: 'r1' },
-      { ...CELL_ADD_OPTIONS, jobId: 'cell-c1' },
+      { cellId: 'c1', runId: 'r1', attempt: 0 },
+      { ...CELL_ADD_OPTIONS, jobId: 'cell-c1-0' },
     );
     expect(CELL_ADD_OPTIONS.removeOnComplete).toEqual({
       age: 3600,
@@ -65,6 +65,45 @@ describe('EvalCellQueueService (H2 retention)', () => {
       count: 1000,
     });
     expect(FINALIZE_ADD_OPTIONS.removeOnFail).toEqual({ age: 86400 });
+  });
+
+  // H1 rerun dedup bug: when a cell is re-run within the removeOnComplete
+  // retention window (1h), BullMQ sees the old completed job still present under
+  // the deterministic jobId and silently no-ops the second add(). The run is left
+  // stuck RUNNING because resetForRerun() already marked it RUNNING.
+  //
+  // Fix: include the cell's `attempt` counter in the jobId so each rerun gets a
+  // unique jobId — attempt=0 produces `cell-${cellId}-0`, attempt=1 produces
+  // `cell-${cellId}-1`, etc.
+  it('uses attempt-scoped jobId so reruns (attempt > 0) are never deduped by BullMQ (H1)', async () => {
+    const anthropic = fakeQueue();
+    const svc = new EvalCellQueueService(
+      anthropic as unknown as Queue,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    );
+
+    // First run: attempt 0
+    await svc.enqueueCell(
+      { cellId: 'c-rerun', runId: 'r-rerun', attempt: 0 },
+      EvalProviderENUM.ANTHROPIC,
+    );
+    // Rerun: attempt 1 (cell was reset to PENDING with attempt=1 by rerun())
+    await svc.enqueueCell(
+      { cellId: 'c-rerun', runId: 'r-rerun', attempt: 1 },
+      EvalProviderENUM.ANTHROPIC,
+    );
+
+    expect(anthropic.add).toHaveBeenCalledTimes(2);
+    const jobIds = (
+      anthropic.add.mock.calls as [unknown, unknown, { jobId: string }][]
+    ).map((c) => c[2].jobId);
+    // The two jobIds MUST be different so BullMQ does not dedup the rerun.
+    expect(jobIds[0]).toBe('cell-c-rerun-0');
+    expect(jobIds[1]).toBe('cell-c-rerun-1');
+    expect(jobIds[0]).not.toBe(jobIds[1]);
   });
 
   it('dedups finalize via a deterministic jobId (M2)', async () => {

@@ -52,6 +52,10 @@ export const PROVIDER_QUEUE_NAME: Record<EvalProviderENUM, string> = {
 export interface CellJobPayload {
   cellId: string;
   runId: string;
+  /** Cell attempt index (0-based). Included in the BullMQ jobId so reruns
+   * within the removeOnComplete retention window (1h) get a fresh jobId and
+   * are not silently deduped (H1 rerun-dedup bug). */
+  attempt: number;
 }
 
 export interface RunFinalizePayload {
@@ -128,9 +132,17 @@ export class EvalCellQueueService {
       // Worst case without this: both the reconciler and the survivor's queued job
       // fire concurrently; the second is a no-op at the markCellTerminal gate but
       // still loads the cell row and may consume a retried driver slot.
+      // H1 rerun-dedup fix: suffix the jobId with the attempt counter so that
+      // a rerun (attempt=1, 2, …) never collides with a still-retained completed
+      // job from the previous attempt (retained up to 1h by removeOnComplete).
+      // Without the suffix, BullMQ sees the same jobId in the completed set and
+      // silently no-ops the add(), leaving the run stuck RUNNING.
+      // The reconciler dedup intent (eval-svc-17) is preserved: if the
+      // reconciler re-enqueues the same attempt, it produces the same
+      // cell-${cellId}-${attempt} jobId — still a no-op, still correct.
       await queue.add('process', payload, {
         ...CELL_ADD_OPTIONS,
-        jobId: `cell-${payload.cellId}`,
+        jobId: `cell-${payload.cellId}-${payload.attempt}`,
       });
     }
   }
