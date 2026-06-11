@@ -79,8 +79,13 @@ export function buildBullRootConfig(cfg: ConfigService) {
         name: EVAL_RUN_FINALIZE_QUEUE,
         // H2: same retention policy as cell jobs so the finalize queue's Redis
         // sets don't grow unbounded.
+        // eval-svc-06-F1: 3 attempts with exponential backoff so a transient DB
+        // error self-heals within seconds rather than leaving the run stuck
+        // RUNNING for up to 24h (the removeOnFail retention window that would
+        // keep the deterministic jobId alive and block re-enqueueing).
         defaultJobOptions: {
-          attempts: 1,
+          attempts: 3,
+          backoff: { type: 'exponential', delay: 2000 },
           removeOnComplete: { age: 3600, count: 1000 },
           removeOnFail: { age: 86400 },
         },

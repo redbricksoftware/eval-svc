@@ -68,6 +68,11 @@ describe('EvalCellQueueService (H2 retention)', () => {
       count: 1000,
     });
     expect(FINALIZE_ADD_OPTIONS.removeOnFail).toEqual({ age: 86400 });
+    // eval-svc-06-F1: finalize jobs must have a retry budget so a transient DB
+    // error self-heals within seconds rather than leaving the run stuck RUNNING
+    // for up to 24h (the removeOnFail retention window).
+    expect(FINALIZE_ADD_OPTIONS.attempts).toBeGreaterThanOrEqual(3);
+    expect(FINALIZE_ADD_OPTIONS.backoff).toBeDefined();
   });
 
   // H1 rerun dedup bug: when a cell is re-run within the removeOnComplete
