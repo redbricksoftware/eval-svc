@@ -23,6 +23,11 @@ interface ErrorBody {
   message: string | string[];
 }
 
+// Fixed UUIDs used as X-Kf-User-Id values throughout this suite.
+// UserIdHeaderPipe validates the header is a UUID (non-UUID non-empty → 400).
+const E2E_USER_UUID = '11111111-1111-7111-8111-111111111111';
+const E2E_USER_2_UUID = '22222222-2222-7222-8222-222222222222';
+
 describe('test-cases e2e', () => {
   let app: INestApplication;
 
@@ -66,7 +71,7 @@ describe('test-cases e2e', () => {
   it('full CRUD lifecycle', async () => {
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(sample)
       .expect(201);
     const createdBody = created.body as TestCaseBody;
@@ -82,12 +87,12 @@ describe('test-cases e2e', () => {
 
     const updated = await request(app.getHttpServer() as http.Server)
       .patch(`/test-cases/${id}`)
-      .set('X-User-Id', 'e2e-user-2')
+      .set('X-Kf-User-Id', E2E_USER_2_UUID)
       .send({ description: 'updated' })
       .expect(200);
     const updatedBody = updated.body as TestCaseBody;
     expect(updatedBody.description).toBe('updated');
-    expect(updatedBody.updatedBy).toBe('e2e-user-2');
+    expect(updatedBody.updatedBy).toBe(E2E_USER_2_UUID);
 
     const listed = await request(app.getHttpServer() as http.Server)
       .get('/test-cases')
@@ -99,7 +104,7 @@ describe('test-cases e2e', () => {
 
     const cloned = await request(app.getHttpServer() as http.Server)
       .post(`/test-cases/${id}/clone`)
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ name: 'e2e-1-clone' })
       .expect(201);
     const clonedBody = cloned.body as TestCaseBody;
@@ -135,12 +140,12 @@ describe('test-cases e2e', () => {
     // installed (`npm update @kineticflux/shared-dto`).
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: '' })
       .expect(400);
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: '   ' })
       .expect(400);
   });
@@ -149,7 +154,7 @@ describe('test-cases e2e', () => {
     // Seed a source case to clone from.
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: 'clone-source-h16' })
       .expect(201);
     const id = (created.body as TestCaseBody).id;
@@ -192,7 +197,7 @@ describe('test-cases e2e', () => {
     };
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(bad)
       .expect(400);
   });
@@ -214,7 +219,7 @@ describe('test-cases e2e', () => {
     };
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(textClose)
       .expect(201);
     const body = created.body as TestCaseBody & {
@@ -245,8 +250,18 @@ describe('test-cases e2e', () => {
     };
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
-      .set('X-User-Id', 'e2e-user')
+      .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(bad)
+      .expect(400);
+  });
+
+  it('rejects a non-UUID X-Kf-User-Id header with 400 (TS-eval-svc-F1)', async () => {
+    // UserIdHeaderPipe: a non-empty, non-UUID value must 400.
+    // Missing or empty header → null (allowed for anonymous/scheduled contexts).
+    await request(app.getHttpServer() as http.Server)
+      .post('/test-cases')
+      .set('X-Kf-User-Id', 'not-a-uuid')
+      .send(sample)
       .expect(400);
   });
 });
