@@ -131,6 +131,77 @@ describe('SseEventBus', () => {
     });
   });
 
+  describe('eval-svc-04-F1 — Subject map eviction on subscriber teardown', () => {
+    // Before the fix, a client disconnecting before a live run.completed left
+    // the Subject in the map forever. The run.completed cleanup() path was the
+    // only eviction path.
+
+    it('evicts the Subject when the last subscriber unsubscribes mid-run (no terminal event)', () => {
+      // Subscribe but never publish a run.completed.
+      const sub = bus.subscribe('run-leak').subscribe({ next: () => {} });
+
+      // Subject should exist while a subscriber is active.
+      expect(bus.subjectCount()).toBe(1);
+
+      // Simulate a client disconnecting (tab close, navigation).
+      sub.unsubscribe();
+
+      // After the last subscriber tears down, the Subject should be evicted.
+      expect(bus.subjectCount()).toBe(0);
+    });
+
+    it('evicts the Subject when the last subscriber disconnects after a terminal snapshot', () => {
+      // A late-connecting subscriber gets a terminal snapshot and auto-completes.
+      // The teardown function must also evict the Subject.
+      // The Observable teardown runs synchronously when subscriber.complete()
+      // triggers unsubscribe inside RxJS, so subjectCount() is 0 by the time
+      // subscribe() returns (it all happens within the subscribe() call).
+      bus
+        .subscribe('run-snap-done', {
+          type: 'run.completed',
+          data: { runId: 'run-snap-done', status: 'COMPLETED' },
+        })
+        .subscribe({ complete: () => {} });
+
+      // After subscribe() returns, the subscription has completed and the
+      // teardown has run — Subject must be evicted.
+      expect(bus.subjectCount()).toBe(0);
+    });
+
+    it('does not evict the Subject while multiple subscribers are active', () => {
+      const sub1 = bus.subscribe('run-multi').subscribe({ next: () => {} });
+      const sub2 = bus.subscribe('run-multi').subscribe({ next: () => {} });
+
+      expect(bus.subjectCount()).toBe(1);
+
+      // First subscriber leaves — Subject must stay because sub2 is still live.
+      sub1.unsubscribe();
+      expect(bus.subjectCount()).toBe(1);
+
+      // Last subscriber leaves — now the Subject is evicted.
+      sub2.unsubscribe();
+      expect(bus.subjectCount()).toBe(0);
+    });
+
+    it('evicts the Subject via the live run.completed event (existing path unaffected)', (done) => {
+      const sub = bus.subscribe('run-live-complete').subscribe({
+        complete: () => {
+          // The eviction happens before subscriber.complete() fires (evictMaps
+          // is called before calling subscriber.complete() in the event handler).
+          expect(bus.subjectCount()).toBe(0);
+          sub.unsubscribe();
+          done();
+        },
+      });
+
+      expect(bus.subjectCount()).toBe(1);
+      bus.publish('run-live-complete', {
+        type: 'run.completed',
+        data: { runId: 'run-live-complete', status: 'COMPLETED' },
+      });
+    });
+  });
+
   describe('toMessageEvent wire format', () => {
     // Regression: clients using fetch-event-source read the event type from
     // `JSON.parse(ev.data).type`, NOT from the SSE `event:` line. If `type` is

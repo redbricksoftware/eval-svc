@@ -22,7 +22,21 @@ export class SseEventBus implements OnModuleDestroy {
   // but live deltas are lost across instances. eval-svc is intentionally
   // single-replica today.
   private readonly subjects = new Map<string, Subject<SseEvent>>();
+  // eval-svc-04-F1: track active subscriber count per runId so the teardown
+  // function can evict the Subject when the last subscriber disconnects.
+  // Without this, a client closing a tab mid-run leaves the Subject in the Map
+  // forever — the only eviction path was the live run.completed event handler,
+  // meaning any run that never delivered a live terminal event leaked its Subject.
+  private readonly subscriberCount = new Map<string, number>();
   private readonly destroy$ = new Subject<void>();
+
+  /**
+   * Returns the number of distinct runIds that currently have a Subject in the
+   * map. Exposed for unit testing the eval-svc-04-F1 eviction logic.
+   */
+  subjectCount(): number {
+    return this.subjects.size;
+  }
 
   publish(runId: string, event: SseEvent): void {
     const subject = this.subjects.get(runId);
@@ -54,6 +68,7 @@ export class SseEventBus implements OnModuleDestroy {
     const isNew = !this.subjects.has(runId);
     if (isNew) {
       this.subjects.set(runId, new Subject<SseEvent>());
+      this.subscriberCount.set(runId, 0);
     }
     const subject = this.subjects.get(runId)!;
     this.log.debug(
@@ -66,6 +81,12 @@ export class SseEventBus implements OnModuleDestroy {
     );
 
     return new Observable<MessageEvent>((subscriber) => {
+      // eval-svc-04-F1: increment subscriber count on subscribe.
+      this.subscriberCount.set(
+        runId,
+        (this.subscriberCount.get(runId) ?? 0) + 1,
+      );
+
       // M4: deliver the current-state snapshot before wiring the live stream.
       // If the run is already terminal (run.completed), complete immediately —
       // there will be no further live events.
@@ -74,8 +95,11 @@ export class SseEventBus implements OnModuleDestroy {
         subscriber.next(this.toMessageEvent(snapshot));
         if (snapshot.type === SSE_EVENT.RUN_COMPLETED) {
           subscriber.complete();
+          // eval-svc-04-F1: evict on the snapshot-terminal path too. The cleanup
+          // call below decrements the counter and removes the Subject when zero.
           return () => {
             this.log.debug(`[SSE] teardown (snapshot-terminal) runId=${runId}`);
+            this.decrementAndMaybeCleanup(runId);
           };
         }
       }
@@ -86,13 +110,17 @@ export class SseEventBus implements OnModuleDestroy {
         next: (event) => {
           this.log.debug(`[SSE] deliver runId=${runId} type=${event.type}`);
           subscriber.next(this.toMessageEvent(event));
-          // Auto-complete and cleanup on run.completed
+          // Auto-complete and cleanup on run.completed.
+          // eval-svc-04-F1: evict from the maps BEFORE calling
+          // subscriber.complete() so the count is 0 when the teardown's
+          // decrementAndMaybeCleanup runs. The Subject itself is complete()d by
+          // cleanup(); then subscriber.complete() completes the outer stream.
           if (event.type === SSE_EVENT.RUN_COMPLETED) {
             this.log.debug(
               `[SSE] auto-complete runId=${runId} on run.completed`,
             );
+            this.evictMaps(runId);
             subscriber.complete();
-            this.cleanup(runId);
           }
         },
         error: (err) => subscriber.error(err),
@@ -109,18 +137,54 @@ export class SseEventBus implements OnModuleDestroy {
         this.log.debug(`[SSE] teardown runId=${runId}`);
         sub.unsubscribe();
         heartbeatSub.unsubscribe();
+        // eval-svc-04-F1: decrement subscriber count on teardown. When the
+        // last subscriber for a non-terminal run disconnects (tab close, browser
+        // navigation), evict the Subject so the map doesn't grow unbounded.
+        this.decrementAndMaybeCleanup(runId);
       };
     });
   }
 
+  /**
+   * Removes the Subject and subscriber-count entry from the maps and completes
+   * the Subject. Used by onModuleDestroy and by decrementAndMaybeCleanup.
+   */
   private cleanup(runId: string): void {
     const subject = this.subjects.get(runId);
     if (subject) {
       this.log.debug(
         `[SSE] cleanup runId=${runId} totalSubjectsBefore=${this.subjects.size}`,
       );
+      this.evictMaps(runId);
       subject.complete();
-      this.subjects.delete(runId);
+    }
+  }
+
+  /**
+   * eval-svc-04-F1: removes the runId from both maps WITHOUT completing the
+   * Subject (the Subject is still open during its own next() delivery). Used
+   * from the live run.completed event handler so that when subscriber.complete()
+   * triggers the Observable teardown synchronously, decrementAndMaybeCleanup
+   * sees an empty map entry and skips the second cleanup().
+   */
+  private evictMaps(runId: string): void {
+    this.subjects.delete(runId);
+    this.subscriberCount.delete(runId);
+  }
+
+  /**
+   * eval-svc-04-F1: decrement the subscriber count for a run. When the count
+   * reaches zero and the Subject has not already been cleaned up by a live
+   * run.completed event, evict the Subject from the Map so memory does not grow
+   * unbounded when clients disconnect before a terminal event fires.
+   */
+  private decrementAndMaybeCleanup(runId: string): void {
+    const current = this.subscriberCount.get(runId) ?? 0;
+    const next = Math.max(0, current - 1);
+    if (next === 0) {
+      this.cleanup(runId);
+    } else {
+      this.subscriberCount.set(runId, next);
     }
   }
 
@@ -131,6 +195,7 @@ export class SseEventBus implements OnModuleDestroy {
       subject.complete();
     }
     this.subjects.clear();
+    this.subscriberCount.clear();
   }
 
   private toMessageEvent(event: SseEvent): MessageEvent {
