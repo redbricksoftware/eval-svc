@@ -97,8 +97,12 @@ export class RunCellsService {
     // of this run (the counter-drift bug).
     await this.runsService.resetForRerun(cell.runId);
 
+    // H1 rerun-dedup fix: pass attempt=cell.attempt+1 (the new attempt that was
+    // just written to the DB) so the jobId is cell-${cellId}-${newAttempt}.
+    // This is different from the prior attempt's completed jobId and avoids BullMQ
+    // silently no-oping the add() within the removeOnComplete retention window.
     await this.queueService.enqueueCell(
-      { cellId, runId: cell.runId },
+      { cellId, runId: cell.runId, attempt: cell.attempt + 1 },
       cell.provider,
     );
 
@@ -198,8 +202,8 @@ export class RunCellsService {
     }
 
     // Enqueue AFTER the transaction commits so the worker never sees a missing
-    // cell row.
-    await this.queueService.enqueueCell({ cellId, runId }, provider);
+    // cell row. New cells start at attempt=0.
+    await this.queueService.enqueueCell({ cellId, runId, attempt: 0 }, provider);
 
     const saved = await this.cells.findOne({ where: { id: cellId } });
     return this.toDTO(saved!);

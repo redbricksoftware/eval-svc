@@ -90,8 +90,8 @@ describe('RunsService', () => {
     };
     cellsRepo = {
       find: jest.fn().mockResolvedValue([
-        { id: 'cell-1', runId: 'run-1' },
-        { id: 'cell-2', runId: 'run-1' },
+        { id: 'cell-1', runId: 'run-1', provider: EvalProviderENUM.ANTHROPIC, attempt: 0 },
+        { id: 'cell-2', runId: 'run-1', provider: EvalProviderENUM.OPENAI, attempt: 0 },
       ]),
       save: jest.fn(),
     };

@@ -104,7 +104,7 @@ export class RunsService {
     const savedCells = await this.cells.find({ where: { runId } });
     for (const cell of savedCells) {
       await this.queueService.enqueueCell(
-        { cellId: cell.id, runId },
+        { cellId: cell.id, runId, attempt: cell.attempt },
         cell.provider,
       );
     }

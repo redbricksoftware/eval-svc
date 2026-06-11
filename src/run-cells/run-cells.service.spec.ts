@@ -140,9 +140,9 @@ describe('RunCellsService', () => {
       // EntityManager update called to reset the run counters
       expect(emUpdate).toHaveBeenCalled();
 
-      // enqueueCell fires AFTER the transaction
+      // enqueueCell fires AFTER the transaction with attempt=0 for new cells (H1 fix)
       expect(queueService.enqueueCell).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: 'run-1' }),
+        expect.objectContaining({ runId: 'run-1', attempt: 0 }),
         EvalProviderENUM.OLLAMA,
       );
       expect(result.provider).toBe(EvalProviderENUM.OLLAMA);
@@ -291,6 +291,22 @@ describe('RunCellsService', () => {
       expect(cellsRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'cell-1', runId: 'other-run' },
       });
+    });
+
+    it('rerun passes attempt+1 to enqueueCell so the rerun is not deduped by BullMQ (H1)', async () => {
+      // Cell was previously completed at attempt=0; rerun should enqueue with attempt=1.
+      const completedCell = makeCell({ attempt: 0 });
+      cellsRepo.findOne
+        .mockResolvedValueOnce(completedCell) // initial lookup
+        .mockResolvedValueOnce(makeCell({ attempt: 1 })); // post-update fetch
+      cellsRepo.query.mockResolvedValue(undefined);
+
+      await service.rerun('cell-1', 'run-1');
+
+      expect(queueService.enqueueCell).toHaveBeenCalledWith(
+        expect.objectContaining({ cellId: 'cell-1', attempt: 1 }),
+        EvalProviderENUM.ANTHROPIC,
+      );
     });
 
     it('rerun scopes the lookup to the supplied runId and 404s on mismatch', async () => {
