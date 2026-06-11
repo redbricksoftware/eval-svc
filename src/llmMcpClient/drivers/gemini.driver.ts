@@ -90,11 +90,19 @@ function mapGeminiError(e: unknown): DriverError {
   const status = (e as { status?: number })?.status;
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
+  // eval-svc-02-F1: a non-401/403/429/5xx 4xx (e.g. 400 bad request,
+  // 404 model-not-found) is a client error — NOT retriable. Return
+  // PROVIDER_BAD_REQUEST. Mirrors the Ollama driver.
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return new DriverError('PROVIDER_BAD_REQUEST', msg, e);
+  }
   // Status-undefined fallback — some errors encode the status into msg only.
   if (/\b429\b|rate[ -]?limit/i.test(msg))
     return new DriverError('PROVIDER_RATE_LIMIT', msg, e);
   if (/\b401\b|\b403\b|API key|permission/i.test(msg))
     return new DriverError('PROVIDER_AUTH_FAIL', msg, e);
+  if (/\b4\d\d\b/.test(msg) && !/\b429\b/.test(msg))
+    return new DriverError('PROVIDER_BAD_REQUEST', msg, e);
   if (/\b5\d\d\b/.test(msg)) return new DriverError('PROVIDER_5XX', msg, e);
   if (/abort|timeout/i.test(msg))
     return new DriverError('PROVIDER_TIMEOUT', msg, e);

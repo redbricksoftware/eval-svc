@@ -105,4 +105,26 @@ describe('AnthropicDriver', () => {
       code: 'PROVIDER_AUTH_FAIL',
     });
   });
+
+  // eval-svc-02-F1: 400 and 404 were previously falling through to the
+  // PROVIDER_5XX catch-all and being retried by the cell loop, wasting paid
+  // Anthropic quota. They must be classified as PROVIDER_BAD_REQUEST (not
+  // retriable) to mirror the Ollama driver's behavior.
+  it('throws PROVIDER_BAD_REQUEST on 400 (bad request — eval-svc-02-F1)', async () => {
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(400, { error: { message: 'bad request' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_BAD_REQUEST',
+    });
+  });
+
+  it('throws PROVIDER_BAD_REQUEST on 404 (model-not-found — eval-svc-02-F1)', async () => {
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(404, { error: { message: 'model not found' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_BAD_REQUEST',
+    });
+  });
 });

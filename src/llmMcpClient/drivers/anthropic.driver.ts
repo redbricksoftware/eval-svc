@@ -86,6 +86,12 @@ function mapAnthropicError(e: unknown): DriverError {
   const msg = (e as { message?: string })?.message ?? 'unknown anthropic error';
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
+  // eval-svc-02-F1: a non-401/403/429/5xx 4xx is a client error (bad request,
+  // model-not-found, etc.) — NOT retriable. Return PROVIDER_BAD_REQUEST so the
+  // cell loop does not retry on paid Anthropic quota. Mirrors the Ollama driver.
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return new DriverError('PROVIDER_BAD_REQUEST', msg, e);
+  }
   // L6: classify timeout/abort via SDK error CLASS, not message text. The
   // composed effectiveSignal aborts on either the wall-clock timeout
   // (APIConnectionTimeoutError) or a caller abort (APIUserAbortError); both are

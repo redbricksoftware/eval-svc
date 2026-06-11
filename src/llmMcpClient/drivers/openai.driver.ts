@@ -71,6 +71,12 @@ function mapOpenAIError(e: unknown): DriverError {
   const msg = (e as { message?: string })?.message ?? 'unknown openai error';
   const code = driverErrorCodeForStatus(status);
   if (code) return new DriverError(code, msg, e);
+  // eval-svc-02-F1: a non-401/403/429/5xx 4xx (e.g. 400 bad request,
+  // 404 model-not-found) is a client error — NOT retriable. Return
+  // PROVIDER_BAD_REQUEST. Mirrors the Ollama driver.
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return new DriverError('PROVIDER_BAD_REQUEST', msg, e);
+  }
   // L6: classify timeout/abort via SDK error CLASS, not message/name text.
   // effectiveSignal aborts on the wall-clock timeout (APIConnectionTimeoutError)
   // or a caller abort (APIUserAbortError); both map to PROVIDER_TIMEOUT.
