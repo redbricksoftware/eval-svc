@@ -162,6 +162,23 @@ export class EvalCellQueueService {
     }
   }
 
+  /**
+   * Removes the retained completed finalize job for a run from Redis.
+   *
+   * H1 finalize-leg fix: `finalize-${runId}` is deterministic and retained for
+   * 1h by `removeOnComplete`. When a user reruns a cell within that window,
+   * `resetForRerun` marks the run RUNNING — but the retained completed finalize
+   * job still blocks the rerun's `enqueueRunFinalize` (BullMQ dedupes against
+   * it and silently no-ops the add). Calling this before the rerun proceeds
+   * clears the retained entry so the rerun can enqueue a fresh finalize job.
+   *
+   * `queue.remove` is a no-op when the job does not exist (first run, or
+   * retention already expired) — safe to call unconditionally.
+   */
+  async removeFinalizeJob(runId: string): Promise<void> {
+    await this.finalizeQueue?.remove(`finalize-${runId}`);
+  }
+
   private getProviderQueue(
     provider: EvalProviderENUM,
   ): Queue<CellJobPayload> | undefined {

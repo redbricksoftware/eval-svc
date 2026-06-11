@@ -6,8 +6,11 @@ import {
   FINALIZE_ADD_OPTIONS,
 } from './eval-cell-queue.service.js';
 
-function fakeQueue(): { add: jest.Mock } {
-  return { add: jest.fn().mockResolvedValue(undefined) };
+function fakeQueue(): { add: jest.Mock; remove: jest.Mock } {
+  return {
+    add: jest.fn().mockResolvedValue(undefined),
+    remove: jest.fn().mockResolvedValue(undefined),
+  };
 }
 
 describe('EvalCellQueueService (H2 retention)', () => {
@@ -104,6 +107,36 @@ describe('EvalCellQueueService (H2 retention)', () => {
     expect(jobIds[0]).toBe('cell-c-rerun-0');
     expect(jobIds[1]).toBe('cell-c-rerun-1');
     expect(jobIds[0]).not.toBe(jobIds[1]);
+  });
+
+  // H1 finalize-leg fix: resetForRerun calls removeFinalizeJob before the
+  // rerun proceeds so the retained completed finalize job cannot dedup the
+  // rerun's fresh enqueueRunFinalize call.
+  it('removeFinalizeJob calls queue.remove with the deterministic finalize jobId (H1 finalize leg)', async () => {
+    const finalize = fakeQueue();
+    const svc = new EvalCellQueueService(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      finalize as unknown as Queue,
+    );
+
+    await svc.removeFinalizeJob('run-xyz');
+
+    expect(finalize.remove).toHaveBeenCalledWith('finalize-run-xyz');
+  });
+
+  it('removeFinalizeJob is a no-op when no finalize queue is injected', async () => {
+    const svc = new EvalCellQueueService(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    );
+    // Must not throw — safe no-op when queue is absent (test environment).
+    await expect(svc.removeFinalizeJob('run-no-queue')).resolves.not.toThrow();
   });
 
   it('dedups finalize via a deterministic jobId (M2)', async () => {

@@ -64,7 +64,7 @@ describe('RunsService', () => {
   }>;
   let cellsRepo: jest.Mocked<{ find: jest.Mock; save: jest.Mock }>;
   let testCasesService: jest.Mocked<Pick<TestCasesService, 'findById'>>;
-  let queueService: jest.Mocked<Pick<EvalCellQueueService, 'enqueueCell'>>;
+  let queueService: jest.Mocked<Pick<EvalCellQueueService, 'enqueueCell' | 'removeFinalizeJob'>>;
   let costGuard: jest.Mocked<
     Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
   >;
@@ -98,7 +98,10 @@ describe('RunsService', () => {
     testCasesService = {
       findById: jest.fn().mockResolvedValue(makeTestCase()),
     };
-    queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
+    queueService = {
+      enqueueCell: jest.fn().mockResolvedValue(undefined),
+      removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
+    };
     costGuard = {
       assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
     };
@@ -320,6 +323,20 @@ describe('RunsService', () => {
         Record<string, unknown>,
       ];
       expect(updatePayload).not.toHaveProperty('totalCells');
+    });
+
+    // H1 finalize-leg rerun-dedup fix: when a run previously completed within
+    // the finalize job's removeOnComplete retention window (1h), BullMQ still
+    // holds `finalize-${runId}` in the completed set. The rerun's cell completes,
+    // calls enqueueRunFinalize, and BullMQ dedupes against the retained completed
+    // job → finalize NEVER re-runs → run stuck RUNNING indefinitely.
+    //
+    // Fix: resetForRerun must remove the stale retained finalize job before the
+    // rerun proceeds. queue.remove() on a non-existent job is a safe no-op.
+    it('removes the retained finalize job so the rerun completion can re-trigger finalize (H1 finalize leg)', async () => {
+      runsRepo.update.mockResolvedValue({ affected: 1 });
+      await service.resetForRerun('run-rerun');
+      expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-rerun');
     });
   });
 

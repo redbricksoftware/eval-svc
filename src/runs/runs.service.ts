@@ -231,6 +231,11 @@ export class RunsService {
       erroredCells: 0,
       completedAt: null,
     });
+    // H1 finalize-leg fix: remove the retained completed finalize job before
+    // re-enqueueing so the rerun's enqueueRunFinalize call is not silently
+    // deduped by BullMQ against the old completed entry (retained up to 1h).
+    // queue.remove() is a no-op when the job does not exist.
+    await this.queueService.removeFinalizeJob(id);
   }
 
   async finalize(id: string): Promise<void> {
