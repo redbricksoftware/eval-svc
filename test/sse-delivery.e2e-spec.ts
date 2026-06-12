@@ -43,6 +43,24 @@ function parseSseFrames(raw: string): ParsedFrame[] {
     });
 }
 
+/**
+ * eval-svc-06-F5: whether the accumulated SSE wire text contains a COMPLETE
+ * frame whose JSON `data.type` equals `type`. Replaces the old
+ * `raw.includes(<typeString>)` substring heuristic, which depended on the
+ * snapshot payload literally embedding the type string and on chunk boundaries
+ * not splitting that token — a flake/silent-stop risk if either changed.
+ */
+function hasFrameOfType(raw: string, type: string): boolean {
+  return parseSseFrames(raw).some((f) => {
+    if (!f.data) return false;
+    try {
+      return (JSON.parse(f.data) as { type?: string }).type === type;
+    } catch {
+      return false; // a partially-buffered (split) frame — wait for more chunks
+    }
+  });
+}
+
 async function insertRun(
   ds: DataSource,
   opts: { id: string; testCaseId: string; status: EvalRunStatusENUM },
@@ -114,6 +132,7 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
 
     // Open the SSE stream and collect frames until the server closes it (which
     // it does on run.completed) or a safety timeout fires.
+    let published = false;
     const frames = await new Promise<ParsedFrame[]>((resolve, reject) => {
       const req = http.get(
         `${baseUrl}/runs/${runId}/events`,
@@ -123,9 +142,10 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
           res.setEncoding('utf8');
           res.on('data', (chunk: string) => {
             raw += chunk;
-            // Once we've seen the snapshot frame, publish the live events. The
-            // snapshot ('run.snapshot') is delivered synchronously on subscribe.
-            if (raw.includes(SSE_EVENT.RUN_SNAPSHOT) && !published) {
+            // Once a COMPLETE run.snapshot frame has arrived (parsed, not a raw
+            // substring scan), publish the live events. The snapshot is delivered
+            // synchronously on subscribe.
+            if (!published && hasFrameOfType(raw, SSE_EVENT.RUN_SNAPSHOT)) {
               published = true;
               bus.publish(runId, {
                 type: SSE_EVENT.CELL_COMPLETED,
@@ -145,7 +165,6 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
           res.on('error', reject);
         },
       );
-      let published = false;
       req.on('error', reject);
       // Safety net: the server auto-completes on run.completed, but guard anyway.
       const timer = setTimeout(() => {
