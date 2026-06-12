@@ -10,10 +10,13 @@ function fakeConfig(values: Record<string, string | undefined>): ConfigService {
 
 describe('eval-queue BullMQ root config', () => {
   const ORIGINAL_PREFIX = process.env.BULL_PREFIX;
+  const ORIGINAL_TLS = process.env.REDIS_TLS;
 
   afterEach(() => {
     if (ORIGINAL_PREFIX === undefined) delete process.env.BULL_PREFIX;
     else process.env.BULL_PREFIX = ORIGINAL_PREFIX;
+    if (ORIGINAL_TLS === undefined) delete process.env.REDIS_TLS;
+    else process.env.REDIS_TLS = ORIGINAL_TLS;
   });
 
   it('namespaces queues with a default prefix of "eval-svc"', () => {
@@ -42,6 +45,18 @@ describe('eval-queue BullMQ root config', () => {
       port: 6380,
       password: 'secret',
     });
+  });
+
+  it('omits tls by default (plaintext localhost dev — eval-svc-06-F4)', () => {
+    delete process.env.REDIS_TLS;
+    const cfg = buildBullRootConfig(fakeConfig({}));
+    expect('tls' in cfg.connection).toBe(false);
+  });
+
+  it('enables tls when REDIS_TLS=true (eval-svc-06-F4)', () => {
+    process.env.REDIS_TLS = 'true';
+    const cfg = buildBullRootConfig(fakeConfig({}));
+    expect((cfg.connection as { tls?: unknown }).tls).toEqual({});
   });
 });
 
