@@ -171,7 +171,9 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
+      errorCode: verdict.unavailable
+        ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
+        : null,
     };
   }
 
@@ -209,7 +211,9 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
-      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
+      errorCode: verdict.unavailable
+        ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
+        : null,
     };
   }
 
@@ -260,7 +264,9 @@ export class EvaluatorService {
         : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: null,
-      errorCode: verdict.unavailable ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE : null,
+      errorCode: verdict.unavailable
+        ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
+        : null,
     };
   }
 

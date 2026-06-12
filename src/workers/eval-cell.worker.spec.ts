@@ -585,9 +585,11 @@ describe('EvalCellWorkerBase', () => {
       } as never);
 
       // The run counter bump must use N=4, not four separate +1 calls.
-      const runQueryCalls = (runsRepo.query as jest.Mock).mock.calls;
+      const runQueryCalls = (runsRepo.query as jest.Mock).mock.calls as Array<
+        [string, unknown[]]
+      >;
       const counterBump = runQueryCalls.find(
-        ([sql, params]: [string, unknown[]]) =>
+        ([sql, params]) =>
           typeof sql === 'string' &&
           sql.includes('"erroredCells"') &&
           Array.isArray(params) &&
