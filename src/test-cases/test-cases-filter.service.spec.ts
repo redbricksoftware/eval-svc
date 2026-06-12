@@ -3,7 +3,7 @@
  * Uses a mock Repository so no DB connection is required.
  * Verifies Issue 2 fix: `search` and `evalType` query params are applied.
  */
-import { FindOptionsWhere, ILike, Repository } from 'typeorm';
+import { FindOperator, FindOptionsWhere, Repository } from 'typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { TestCasesService } from './test-cases.service.js';
 import { TestCaseEntity } from './entities/test-case.entity.js';
@@ -59,14 +59,35 @@ describe('TestCasesService.findAll — filter wiring (unit)', () => {
     expect(where).toMatchObject({ evalType: EvalTypeENUM.JSON_EXACT });
   });
 
-  it('applies search as ILike on name and description', async () => {
+  it('applies an escaped ILIKE Raw matcher on name and description (XC-injection-sandbox-F9)', async () => {
     await service.findAll({ search: 'invoice' });
     const where = getWhereArg(repo) as FindOptionsWhere<TestCaseEntity>[];
     // with search, where is an array of two branches
     expect(Array.isArray(where)).toBe(true);
     const [nameBranch, descBranch] = where;
-    expect(nameBranch.name).toEqual(ILike('%invoice%'));
-    expect(descBranch.description).toEqual(ILike('%invoice%'));
+    // The matcher is now a Raw FindOperator that emits ILIKE ... ESCAPE '~'
+    // (ILike() has no ESCAPE clause, so a ~-escaped term needs Raw).
+    const nameOp = nameBranch.name as FindOperator<unknown>;
+    const descOp = descBranch.description as FindOperator<unknown>;
+    expect(nameOp).toBeInstanceOf(FindOperator);
+    expect(descOp).toBeInstanceOf(FindOperator);
+    // getSql renders the SQL fragment given the column alias; assert the ESCAPE
+    // clause is present so the ~ escape char is actually honored.
+    expect(nameOp.getSql).toBeDefined();
+    const nameSql = nameOp.getSql!('"name"');
+    expect(nameSql).toContain('ILIKE');
+    expect(nameSql).toContain("ESCAPE '~'");
+  });
+
+  it('escapes LIKE metacharacters in the search term (XC-injection-sandbox-F9)', async () => {
+    await service.findAll({ search: '50%_off' });
+    const where = getWhereArg(repo) as FindOptionsWhere<TestCaseEntity>[];
+    const nameOp = where[0].name as FindOperator<unknown>;
+    // The bound parameter wraps the term in %...% with `%` and `_` escaped as ~% / ~_.
+    const params = nameOp.objectLiteralParameters as Record<string, string>;
+    const term = Object.values(params)[0];
+    // `%` → `~%` and `_` → `~_`; the outer `%...%` wildcards are intentional.
+    expect(term).toBe('%50~%~_off%');
   });
 
   it('combines search and evalType — both branches carry evalType', async () => {
