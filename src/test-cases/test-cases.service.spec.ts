@@ -133,6 +133,27 @@ describe('TestCasesService', () => {
     expect(billing.items[0].name).toBe('a');
   });
 
+  it('treats LIKE wildcards in the search term literally (XC-injection-sandbox-F9)', async () => {
+    await service.create({ ...fixture(), name: '50% off promo' }, 'user-1');
+    await service.create({ ...fixture(), name: 'plain case' }, 'user-1');
+    await service.create({ ...fixture(), name: 'a_b underscore' }, 'user-1');
+
+    // A bare '%' must NOT match every row (escaped → literal percent).
+    const pct = await service.findAll({ search: '%' });
+    expect(pct.items).toHaveLength(1);
+    expect(pct.items[0].name).toBe('50% off promo');
+
+    // '_' must match a literal underscore, not any single char.
+    const underscore = await service.findAll({ search: 'a_b' });
+    expect(underscore.items).toHaveLength(1);
+    expect(underscore.items[0].name).toBe('a_b underscore');
+
+    // A normal term still matches case-insensitively across name/description.
+    const plain = await service.findAll({ search: 'PLAIN' });
+    expect(plain.items).toHaveLength(1);
+    expect(plain.items[0].name).toBe('plain case');
+  });
+
   it('updates a test case', async () => {
     const created = await service.create(fixture(), 'user-1');
     const updated = await service.update(

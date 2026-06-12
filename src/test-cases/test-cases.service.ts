@@ -8,8 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   ArrayOverlap,
   FindOptionsWhere,
-  ILike,
   MoreThan,
+  Raw,
   Repository,
 } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
@@ -117,10 +117,21 @@ export class TestCasesService {
       | FindOptionsWhere<TestCaseEntity>
       | FindOptionsWhere<TestCaseEntity>[];
     if (opts.search) {
-      const term = `%${opts.search}%`;
+      // XC-injection-sandbox-F9: escape LIKE metacharacters in the user term so
+      // a `%`/`_` does NOT over-match every row (and a `%` alone can't force a
+      // cheap full-table scan). `~` is the escape char; it must be escaped first.
+      // The value is still fully parameterized — this is wildcard correctness,
+      // not SQL injection. Uses Raw(...ESCAPE '~') because ILike() emits no
+      // ESCAPE clause, so a `~`-escaped term would otherwise be matched literally.
+      const escaped = opts.search.replace(/[~%_]/g, '~$&');
+      const term = `%${escaped}%`;
+      const ilikeEscaped = (paramName: string) =>
+        Raw((alias) => `${alias} ILIKE :${paramName} ESCAPE '~'`, {
+          [paramName]: term,
+        });
       where = [
-        { ...baseWhere, name: ILike(term) },
-        { ...baseWhere, description: ILike(term) },
+        { ...baseWhere, name: ilikeEscaped('searchName') },
+        { ...baseWhere, description: ilikeEscaped('searchDesc') },
       ];
     } else {
       where = baseWhere;
