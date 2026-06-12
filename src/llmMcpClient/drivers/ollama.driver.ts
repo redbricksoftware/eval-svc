@@ -107,7 +107,11 @@ export class OllamaDriver implements LLMDriver {
 
     const raw: unknown = await resp.json();
     // M11: validate the fields we read against a minimal Zod schema.
-    const { value: parsed } = safeParseResponse(OllamaResponseSchema, raw);
+    const { value: parsed } = safeParseResponse(
+      OllamaResponseSchema,
+      raw,
+      'ollama',
+    );
 
     const toolCalls = extractOpenAICompatibleToolCalls(raw);
     const message = parsed?.choices?.[0]?.message;

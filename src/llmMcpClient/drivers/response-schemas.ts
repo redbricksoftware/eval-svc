@@ -1,4 +1,11 @@
+import { Logger } from '@nestjs/common';
 import { z } from 'zod';
+
+// eval-svc-03-F4: a single static logger so a schema mismatch is surfaced
+// (the "fail loudly" goal) instead of every driver silently zeroing token
+// counts. Lives here, at the one parse seam, rather than threading the error
+// through four driver call sites that all currently ignore it.
+const schemaLog = new Logger('LlmResponseSchema');
 
 /**
  * Minimal Zod schemas for the provider response fields the drivers actually
@@ -93,19 +100,38 @@ export const OllamaResponseSchema = z.object({
 });
 export type OllamaResponse = z.infer<typeof OllamaResponseSchema>;
 
+/** Cap the logged issue text so a huge/adversarial response can't bloat logs. */
+const MAX_LOGGED_ISSUES_CHARS = 1000;
+
 /**
  * Parse a provider response against its minimal schema. On a schema mismatch we
  * do NOT throw (a single renamed sibling field shouldn't fail the whole run);
  * instead we return an empty parse so the consumer reads zeros/empties — but the
- * caller can log the issue. Tool-call extraction still runs against the raw
- * object via the translator, so a tool call is never lost to over-strict parsing.
+ * mismatch is WARN-logged here (eval-svc-03-F4) so a provider field rename that
+ * silently zeroes tokens/cost is surfaced rather than swallowed. Tool-call
+ * extraction still runs against the raw object via the translator, so a tool
+ * call is never lost to over-strict parsing.
+ *
+ * The optional `label` names the provider in the log line. Only the Zod issue
+ * paths/messages are logged (never the raw response body, which can contain the
+ * model's output), and they are length-bounded.
  */
 export function safeParseResponse<T>(
   schema: z.ZodType<T>,
   raw: unknown,
+  label?: string,
 ): { value: T | null; error: z.ZodError | null } {
   const result = schema.safeParse(raw);
-  return result.success
-    ? { value: result.data, error: null }
-    : { value: null, error: result.error };
+  if (result.success) {
+    return { value: result.data, error: null };
+  }
+  const issues = result.error.issues
+    .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+    .join('; ')
+    .slice(0, MAX_LOGGED_ISSUES_CHARS);
+  schemaLog.warn(
+    `${label ?? 'provider'} response did not match the expected schema — ` +
+      `reading zeros/empties for the affected fields (possible field rename): ${issues}`,
+  );
+  return { value: null, error: result.error };
 }

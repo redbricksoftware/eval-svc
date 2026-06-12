@@ -56,7 +56,7 @@ export class GeminiDriver implements LLMDriver {
     }
 
     // M11: validate the fields we read against a minimal Zod schema.
-    const { value: r } = safeParseResponse(GeminiResponseSchema, raw);
+    const { value: r } = safeParseResponse(GeminiResponseSchema, raw, 'gemini');
     const textPart = r?.candidates?.[0]?.content?.parts?.find(
       (p) => typeof p.text === 'string',
     );
