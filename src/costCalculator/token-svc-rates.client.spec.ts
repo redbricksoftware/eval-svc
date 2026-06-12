@@ -146,6 +146,67 @@ describe('TokenSvcRatesClient', () => {
     expect(await client.getRate(EvalProviderENUM.OPENAI, 'gpt-5')).toBeNull();
   });
 
+  it('treats a non-numeric price string as no rate (eval-svc-02-F3 — no NaN cost)', async () => {
+    configure();
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      catalogResponse([
+        {
+          slug: 'broken-price',
+          currentPrice: {
+            inputMicroCentsPerToken: 'not-a-number',
+            outputMicroCentsPerToken: '500',
+          },
+        },
+      ]),
+    );
+
+    const client = new TokenSvcRatesClient();
+    // A NaN rate must NOT be returned — it would silently no-op the hard cost
+    // ceiling (cost > max is always false for NaN). null → static fallback.
+    expect(
+      await client.getRate(EvalProviderENUM.OPENAI, 'broken-price'),
+    ).toBeNull();
+  });
+
+  it('drops a non-finite cache-read price but keeps in/out (eval-svc-02-F3)', async () => {
+    configure();
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      catalogResponse([
+        {
+          slug: 'partial-price',
+          currentPrice: {
+            inputMicroCentsPerToken: '100',
+            outputMicroCentsPerToken: '500',
+            cacheReadMicroCentsPerToken: '',
+          },
+        },
+      ]),
+    );
+
+    const client = new TokenSvcRatesClient();
+    expect(
+      await client.getRate(EvalProviderENUM.OPENAI, 'partial-price'),
+    ).toEqual({ inUsdPer1M: 1, outUsdPer1M: 5, cachedUsdPer1M: undefined });
+  });
+
+  it('dedupes concurrent cache misses for one provider into a single fetch (eval-svc-02-F6)', async () => {
+    configure();
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(ANTHROPIC_BODY.clone());
+
+    const client = new TokenSvcRatesClient();
+    // Two concurrent lookups race the cold cache; they must share one GET.
+    const [a, b] = await Promise.all([
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7'),
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-4-5'),
+    ]);
+
+    expect(a).not.toBeNull();
+    expect(b).not.toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('returns null on an HTTP error with no prior cache (→ static fallback)', async () => {
     configure();
     jest
