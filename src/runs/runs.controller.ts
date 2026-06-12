@@ -4,6 +4,7 @@ import {
   Get,
   Logger,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -13,6 +14,8 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable, finalize, from, switchMap, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/eval/create-cell-on-run.dto';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunsService } from './runs.service.js';
 import { RunCellsService } from '../run-cells/run-cells.service.js';
 import { SseEventBus, type SseEvent } from '../sse/sse-event-bus.js';
@@ -64,8 +67,17 @@ export class RunsController {
   @ApiOperation({ summary: 'Get cells for a run' })
   getCells(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Query('status') status: string | undefined,
-    @Query('provider') provider: string | undefined,
+    // eval-svc-04-F8: validate the filter params against their enums so an
+    // unknown value (?status=garbage) 400s rather than silently returning an
+    // empty result set and masking a client bug. `optional: true` keeps the
+    // params optional (absent = no filter).
+    @Query(
+      'status',
+      new ParseEnumPipe(EvalRunCellStatusENUM, { optional: true }),
+    )
+    status: EvalRunCellStatusENUM | undefined,
+    @Query('provider', new ParseEnumPipe(EvalProviderENUM, { optional: true }))
+    provider: EvalProviderENUM | undefined,
     @Query('modelId') modelId: string | undefined,
   ) {
     return this.runCellsService.listForRun(id, { status, provider, modelId });
@@ -108,7 +120,13 @@ export class RunsController {
 
   @Sse(':id/events')
   @ApiOperation({ summary: 'SSE stream for run events' })
-  events(@Param('id') id: string): Observable<MessageEvent> {
+  // eval-svc-04-F2: validate the run id like every other run route. Without it,
+  // an arbitrary string flowed into sseEventBus.subscribe() and created a
+  // Subject keyed by that string, amplifying the leak surface with an unbounded
+  // key space. A UUID shape bounds it.
+  events(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Observable<MessageEvent> {
     this.log.debug(`[SSE] @Sse endpoint hit runId=${id}`);
     // M4: read the current run row and emit it as the first SSE frame, so a
     // client connecting AFTER the run finished (the in-process Subject is gone
