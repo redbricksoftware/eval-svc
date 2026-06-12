@@ -34,12 +34,18 @@ export const CELL_JOB_DEFAULTS = {
  * environment with BULL_PREFIX.
  */
 export function buildBullRootConfig(cfg: ConfigService) {
+  // eval-svc-06-F4: enable TLS for a managed/remote Redis (rediss://) via
+  // REDIS_TLS=true so the REDIS_PASSWORD is not sent in cleartext. Off by default
+  // (the dev localhost Redis is plaintext); ioredis treats an empty `tls: {}` as
+  // "use TLS with default options".
+  const useTls = (process.env.REDIS_TLS ?? '').toLowerCase() === 'true';
   return {
     prefix: process.env.BULL_PREFIX ?? 'eval-svc',
     connection: {
       host: cfg.get<string>('REDIS_HOST') ?? 'localhost',
       port: Number(cfg.get<string>('REDIS_PORT') ?? 6379),
       password: cfg.get<string>('REDIS_PASSWORD'),
+      ...(useTls ? { tls: {} } : {}),
     },
   };
 }
