@@ -246,6 +246,13 @@ export class RunsService {
     // terminal status. The CASE expression: all cells errored → FAILED, otherwise
     // → COMPLETED. The WHERE id = $1 guard makes this a safe no-op if the run
     // doesn't exist.
+    //
+    // eval-svc-04-F3: the outer WHERE also requires that NO cell is still
+    // PENDING/RUNNING — defense-in-depth so a finalize invoked out of order (a
+    // worker ordering bug or a stray finalize job) cannot prematurely flip the
+    // run to a terminal status while in-flight cells are silently dropped from
+    // the totals. Mirrors the reconciler's NOT EXISTS guard. Correctness still
+    // primarily rests on the caller's batch-done gate; this is the safety net.
     await this.runs.query(
       `UPDATE runs r
        SET
@@ -270,7 +277,12 @@ export class RunsService {
          WHERE "runId" = $1
            AND status IN ('PASSED'::eval_run_cell_status_enum, 'FAILED'::eval_run_cell_status_enum, 'ERRORED'::eval_run_cell_status_enum)
        ) agg
-       WHERE r.id = $1`,
+       WHERE r.id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM run_cells c
+           WHERE c."runId" = $1
+             AND c.status IN ('PENDING'::eval_run_cell_status_enum, 'RUNNING'::eval_run_cell_status_enum)
+         )`,
       [id, EvalRunStatusENUM.FAILED, EvalRunStatusENUM.COMPLETED],
     );
   }
