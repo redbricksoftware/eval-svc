@@ -14,6 +14,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
 import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
+import { assertEvalInternalToken } from './config/assert-internal-token.js';
 
 /**
  * Apply security response headers via helmet. eval-svc is JSON-only behind the
@@ -78,6 +79,10 @@ async function bootstrap() {
   // Fail fast if the at-rest encryption key is missing/malformed, before we
   // accept any traffic that could read or write provider API keys.
   assertEvalEncryptionKey();
+  // XC-jwt-cors-cookies-F6: fail fast in a deployed env when the internal token
+  // is missing, so a misconfig surfaces at boot instead of as a silent
+  // 401-everything outage on first svc-proxied traffic.
+  assertEvalInternalToken();
 
   const app = await NestFactory.create(AppModule);
   applySecurityMiddleware(app);
