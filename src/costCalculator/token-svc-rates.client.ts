@@ -74,9 +74,41 @@ interface ProviderCatalogCache {
   fetchedAt: number;
 }
 
-/** micro-cents/token (string bigint) → USD per 1M tokens. */
-function microCentsToUsdPer1M(microCents: string): number {
-  return Number(microCents) / 100;
+/**
+ * micro-cents/token (string bigint) → USD per 1M tokens, or null if the price
+ * string is not a finite number. eval-svc-02-F3: token-svc only validates the
+ * price field as a string, so a malformed/empty value would otherwise yield NaN
+ * — and a NaN cost compared against EVAL_HARD_CEILING_MAX_USD is always false,
+ * silently no-opping the budget safety cap. Returning null here makes the whole
+ * rate fall back to the static table instead of producing NaN cost.
+ */
+function microCentsToUsdPer1M(microCents: string): number | null {
+  const usd = Number(microCents) / 100;
+  return Number.isFinite(usd) ? usd : null;
+}
+
+/**
+ * Build a RateRow from a token-svc price, or null if any required price field
+ * is non-finite (eval-svc-02-F3). A partially-bad price is treated as no rate
+ * so the caller's static-table fallback engages rather than persisting NaN cost.
+ */
+function rateRowFromPrice(price: {
+  inputMicroCentsPerToken: string;
+  outputMicroCentsPerToken: string;
+  cacheReadMicroCentsPerToken?: string;
+}): RateRow | null {
+  const inUsdPer1M = microCentsToUsdPer1M(price.inputMicroCentsPerToken);
+  const outUsdPer1M = microCentsToUsdPer1M(price.outputMicroCentsPerToken);
+  if (inUsdPer1M === null || outUsdPer1M === null) return null;
+  const cachedUsdPer1M = price.cacheReadMicroCentsPerToken
+    ? microCentsToUsdPer1M(price.cacheReadMicroCentsPerToken)
+    : undefined;
+  return {
+    inUsdPer1M,
+    outUsdPer1M,
+    // A bad cache-read price is non-fatal: drop it (undefined), keep in/out.
+    cachedUsdPer1M: cachedUsdPer1M ?? undefined,
+  };
 }
 
 @Injectable()
@@ -85,6 +117,16 @@ export class TokenSvcRatesClient {
   private readonly baseUrl: string;
   private readonly adminKey: string;
   private readonly cache = new Map<EvalProviderENUM, ProviderCatalogCache>();
+  /**
+   * eval-svc-02-F6: in-flight fetch dedupe. When several cells in a slice miss
+   * the cache for the same provider concurrently (cold start / TTL boundary),
+   * they share one token-svc GET instead of each firing an authenticated
+   * request (thundering herd of x-admin-key calls).
+   */
+  private readonly inFlight = new Map<
+    EvalProviderENUM,
+    Promise<Map<string, ModelEntry>>
+  >();
 
   constructor() {
     this.baseUrl = (process.env.TOKEN_SVC_BASE_URL ?? '').replace(/\/+$/, '');
@@ -133,10 +175,25 @@ export class TokenSvcRatesClient {
       return cached.models;
     }
 
+    // eval-svc-02-F6: if a fetch for this provider is already in flight, await
+    // it instead of issuing a second authenticated GET.
+    const pending = this.inFlight.get(provider);
+    if (pending) {
+      try {
+        return await pending;
+      } catch {
+        // The in-flight owner already logged + handles the fallback below;
+        // fall through to the shared cached-or-null path.
+        return cached?.models ?? null;
+      }
+    }
+
+    const fetchPromise = this.fetchProviderCatalog(
+      PROVIDER_TO_LLM_SLUG[provider],
+    );
+    this.inFlight.set(provider, fetchPromise);
     try {
-      const models = await this.fetchProviderCatalog(
-        PROVIDER_TO_LLM_SLUG[provider],
-      );
+      const models = await fetchPromise;
       this.cache.set(provider, { models, fetchedAt: Date.now() });
       return models;
     } catch (e) {
@@ -146,6 +203,8 @@ export class TokenSvcRatesClient {
         `token-svc catalog fetch failed for ${provider}: ${(e as Error).message}`,
       );
       return cached?.models ?? null;
+    } finally {
+      this.inFlight.delete(provider);
     }
   }
 
@@ -168,15 +227,7 @@ export class TokenSvcRatesClient {
       models.set(item.slug, {
         label: item.displayName ?? item.slug,
         isActive: item.isActive ?? true,
-        rate: price
-          ? {
-              inUsdPer1M: microCentsToUsdPer1M(price.inputMicroCentsPerToken),
-              outUsdPer1M: microCentsToUsdPer1M(price.outputMicroCentsPerToken),
-              cachedUsdPer1M: price.cacheReadMicroCentsPerToken
-                ? microCentsToUsdPer1M(price.cacheReadMicroCentsPerToken)
-                : undefined,
-            }
-          : null,
+        rate: price ? rateRowFromPrice(price) : null,
       });
     }
     return models;
