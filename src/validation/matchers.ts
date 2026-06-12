@@ -1,5 +1,44 @@
+import { runInNewContext } from 'node:vm';
 import { JSONPath } from 'jsonpath-plus';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
+
+// XC-dos-limits-F5 / eval-svc-05-F3: the REGEX matcher compiles + runs an
+// admin-authored pattern against a model-produced string. A catastrophically-
+// backtracking pattern (ReDoS) would otherwise pin the single-threaded
+// eval-cell worker's event loop indefinitely. Bound it the same way the runner's
+// data-mapper REGEX_REPLACE does: run inside a node:vm context that Node
+// hard-kills after REGEX_TIMEOUT_MS, plus an input-length cap and a flags
+// allowlist (the flags string is also admin-supplied and otherwise unvalidated).
+const REGEX_TIMEOUT_MS = 100;
+const REGEX_INPUT_MAX = 100_000;
+const ALLOWED_REGEX_FLAGS = new Set(['g', 'i', 'm', 's', 'u', 'y']);
+
+function isAllowedFlags(flags: string): boolean {
+  // No duplicates, all in the allowlist.
+  const seen = new Set<string>();
+  for (const ch of flags) {
+    if (!ALLOWED_REGEX_FLAGS.has(ch) || seen.has(ch)) return false;
+    seen.add(ch);
+  }
+  return true;
+}
+
+/**
+ * Run `new RegExp(pattern, flags).test(actual)` inside a timeout-bounded vm
+ * context. Throws on a timeout (treated as an invalid/abusive pattern by the
+ * caller) — never blocks the event loop past REGEX_TIMEOUT_MS.
+ */
+function boundedRegexTest(
+  pattern: string,
+  flags: string,
+  actual: string,
+): boolean {
+  return runInNewContext(
+    'new RegExp(pattern, flags).test(actual)',
+    { pattern, flags, actual },
+    { timeout: REGEX_TIMEOUT_MS },
+  ) as boolean;
+}
 
 export enum MatcherOutcome {
   STRICT = 'STRICT',
@@ -73,15 +112,38 @@ export function applyMatcher(input: MatcherInput): MatcherResult {
           reason: 'REGEX: missing pattern',
         };
       }
-      try {
-        const re = new RegExp(input.pattern, input.flags ?? '');
-        const ok = re.test(input.actual);
-        return passOrFail(ok, `REGEX /${input.pattern}/${input.flags ?? ''}`);
-      } catch (e) {
+      const flags = input.flags ?? '';
+      if (!isAllowedFlags(flags)) {
         return {
           outcome: MatcherOutcome.STRICT,
           passed: false,
-          reason: `REGEX: invalid pattern: ${(e as Error).message}`,
+          reason: `REGEX: invalid flags '${flags}'`,
+        };
+      }
+      if (input.actual.length > REGEX_INPUT_MAX) {
+        return {
+          outcome: MatcherOutcome.STRICT,
+          passed: false,
+          reason: `REGEX: actual exceeds ${REGEX_INPUT_MAX} chars`,
+        };
+      }
+      try {
+        // ReDoS-bounded: runs in a vm context Node hard-kills after the timeout.
+        const ok = boundedRegexTest(input.pattern, flags, input.actual);
+        return passOrFail(ok, `REGEX /${input.pattern}/${flags}`);
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (msg.includes('Script execution timed out')) {
+          return {
+            outcome: MatcherOutcome.STRICT,
+            passed: false,
+            reason: `REGEX: pattern timed out after ${REGEX_TIMEOUT_MS}ms (likely catastrophic backtracking)`,
+          };
+        }
+        return {
+          outcome: MatcherOutcome.STRICT,
+          passed: false,
+          reason: `REGEX: invalid pattern: ${msg}`,
         };
       }
     }
