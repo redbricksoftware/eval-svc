@@ -65,6 +65,15 @@ export class McpServerService {
     return this.registry.verifyHmac(sessionToken, presented);
   }
 
+  /**
+   * eval-svc-03-F2: whether a live registry session backs this token. The HMAC
+   * verify alone passes for a swept/closed token, so the controller also gates
+   * on this to avoid resurrecting an empty Server for a stale/replayed token.
+   */
+  hasSession(sessionToken: string): boolean {
+    return this.registry.hasSession(sessionToken);
+  }
+
   serverFor(sessionToken: string): Server {
     const existing = this.servers.get(sessionToken);
     if (existing) return existing;
