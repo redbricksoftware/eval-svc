@@ -94,9 +94,16 @@ export class JudgeService {
       });
       const call = result.toolCalls[0];
       if (!call || call.name !== 'record_verdict') {
+        // eval-svc-02-F2: a judge that emits no record_verdict call produced no
+        // real verdict — flag it unavailable (like the driver-error and
+        // malformed-args branches) so the evaluator maps it to
+        // JUDGE_UNAVAILABLE instead of scoring it as a genuine FAILED against
+        // the model under test.
         return {
           equivalent: false,
-          reasoning: 'judge did not call record_verdict',
+          unavailable: true,
+          reasoning:
+            'JUDGE_UNAVAILABLE (NO_VERDICT): judge did not call record_verdict',
         };
       }
       // L10: strictly validate the verdict args. A non-boolean `equivalent`
