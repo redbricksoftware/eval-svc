@@ -9,6 +9,7 @@ initTracing('kf-eval-svc');
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
@@ -40,23 +41,37 @@ export function applySecurityMiddleware(app: INestApplication): void {
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
-  app.use(
-    helmet({
-      contentSecurityPolicy: {
-        useDefaults: true,
-        directives: {
-          defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:'],
-          frameAncestors: ["'none'"],
-          objectSrc: ["'none'"],
-        },
+  // eval-svc-01-F2: in Express, BOTH the /docs-scoped relaxed helmet above AND
+  // this global strict helmet run for a /docs request, in registration order —
+  // and helmet sets the CSP header via res.setHeader (last writer wins). Since
+  // the global one is registered second, it previously clobbered the relaxed
+  // /docs policy and blocked Swagger UI's inline scripts (dev-only, but the
+  // exact opposite of the comment's claim). Skip the global strict helmet for
+  // /docs so the relaxed policy actually wins for that path.
+  const strictHelmet = helmet({
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'none'"],
       },
-      crossOriginEmbedderPolicy: false,
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
-    }),
-  );
+    },
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    // The /docs-scoped relaxed CSP already ran for this request; don't override
+    // it. `req.path` is the path without the query string.
+    if (req.path === '/docs' || req.path.startsWith('/docs/')) {
+      next();
+      return;
+    }
+    strictHelmet(req, res, next);
+  });
 }
 
 async function bootstrap() {
