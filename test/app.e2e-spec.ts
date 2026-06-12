@@ -69,4 +69,48 @@ describe('AppModule (e2e)', () => {
         }
       });
   });
+
+  it('serves a STRICT script-src CSP on non-/docs routes (no unsafe-inline)', () => {
+    return request(app.getHttpServer() as http.Server)
+      .get('/health')
+      .expect(200)
+      .expect((res) => {
+        const csp = String(res.headers['content-security-policy'] ?? '');
+        // The strict global policy: script-src 'self' WITHOUT 'unsafe-inline'.
+        const scriptSrc =
+          csp
+            .split(';')
+            .map((d) => d.trim())
+            .find((d) => d.startsWith('script-src')) ?? '';
+        if (scriptSrc.includes("'unsafe-inline'")) {
+          throw new Error(
+            `non-/docs route must use strict script-src, got: ${scriptSrc}`,
+          );
+        }
+      });
+  });
+
+  it('serves the RELAXED /docs CSP that the global strict helmet no longer clobbers (eval-svc-01-F2)', () => {
+    return (
+      request(app.getHttpServer() as http.Server)
+        .get('/docs')
+        // Swagger redirects /docs → /docs/ (301/302); we only care about the CSP
+        // header, which the path-scoped relaxed helmet sets on the response.
+        .expect((res) => {
+          const csp = String(res.headers['content-security-policy'] ?? '');
+          const scriptSrc =
+            csp
+              .split(';')
+              .map((d) => d.trim())
+              .find((d) => d.startsWith('script-src')) ?? '';
+          // The relaxed /docs policy MUST allow inline scripts for Swagger UI —
+          // before the fix the global strict helmet overrode it to 'self' only.
+          if (!scriptSrc.includes("'unsafe-inline'")) {
+            throw new Error(
+              `/docs must use the relaxed script-src with 'unsafe-inline', got: ${scriptSrc}`,
+            );
+          }
+        })
+    );
+  });
 });
