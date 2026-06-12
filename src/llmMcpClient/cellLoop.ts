@@ -100,95 +100,110 @@ export class CellLoop {
     let errorCode: string | null = null;
     let errorMessage: string | null = null;
     let driverResult: Awaited<ReturnType<LLMDriver['invoke']>> | null = null;
+    // eval-svc-02-F4: the captured tool call must be read off the registry
+    // BEFORE this.mcp.close() tears the session down. It is read inside the
+    // outer finally (right before close) so it survives even when connect()
+    // throws, instead of in the old post-finally body that connect() bypassed.
+    let captured: ReturnType<McpSessionRegistry['getCaptureByToken']> = null;
     const abort = new AbortController();
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const timer = setTimeout(() => abort.abort(), timeoutMs);
 
+    // eval-svc-02-F4: outer try/finally guarantees this.mcp.close(sessionToken)
+    // runs even when client.connect() (loopback HTTP, the most likely thrower)
+    // fails — previously the close lived after the inner finally and a connect
+    // error propagated past it, leaking the opened MCP Server + registry session
+    // + HTTP transport for the life of the process.
     try {
-      await client.connect(sessionUrl, mcpBaseUrl, sessionHmac);
-
       try {
-        driverResult = await opts.driver.invoke({
-          systemPrompt: snap.systemPrompt,
-          userPrompt: snap.userPrompt,
-          tools: snap.tools,
-          modelId: opts.modelId,
-          timeoutMs,
-          forceToolUse: opts.forceToolUse ?? 'ANY',
-          abortSignal: abort.signal,
-          apiKey: opts.apiKey,
-          baseUrl: opts.baseUrl,
-        });
-      } catch (e) {
-        if (e instanceof DriverError) {
-          errorCode = e.code;
-          errorMessage = e.message;
-          providerStatus = EvalRunCellStatusENUM.ERRORED;
-        } else {
-          errorCode = 'PROVIDER_5XX';
-          errorMessage = (e as Error).message ?? 'unknown driver failure';
-          providerStatus = EvalRunCellStatusENUM.ERRORED;
-        }
-      }
+        await client.connect(sessionUrl, mcpBaseUrl, sessionHmac);
 
-      if (driverResult && driverResult.toolCalls.length > 0) {
-        const call = driverResult.toolCalls[0];
-        const argsBytes = Buffer.byteLength(
-          JSON.stringify(call.args ?? {}),
-          'utf8',
-        );
-        const cap = maxToolArgsBytes();
-        if (call.malformed) {
-          // H7: the model emitted unparseable / non-object tool args. Flag it
-          // rather than scoring an empty-args call as a legitimate {} payload.
-          errorCode = 'MALFORMED_TOOL_ARGS';
-          errorMessage =
-            'tool call args were unparseable JSON or not a JSON object';
-          providerStatus = EvalRunCellStatusENUM.ERRORED;
-        } else if (argsBytes > cap) {
-          errorCode = 'TOOL_ARGS_TOO_LARGE';
-          errorMessage = `tool call args ${argsBytes} bytes exceed cap ${cap} bytes`;
-          providerStatus = EvalRunCellStatusENUM.ERRORED;
-        } else {
-          try {
-            // H6: pass the cell's abort signal so a wedged tool call is
-            // bounded by the same wall-clock timeout that aborts the driver.
-            await client.callTool(call, abort.signal);
-          } catch (e) {
-            errorCode = 'MCP_SESSION_LOST';
-            errorMessage = (e as Error).message;
+        try {
+          driverResult = await opts.driver.invoke({
+            systemPrompt: snap.systemPrompt,
+            userPrompt: snap.userPrompt,
+            tools: snap.tools,
+            modelId: opts.modelId,
+            timeoutMs,
+            forceToolUse: opts.forceToolUse ?? 'ANY',
+            abortSignal: abort.signal,
+            apiKey: opts.apiKey,
+            baseUrl: opts.baseUrl,
+          });
+        } catch (e) {
+          if (e instanceof DriverError) {
+            errorCode = e.code;
+            errorMessage = e.message;
+            providerStatus = EvalRunCellStatusENUM.ERRORED;
+          } else {
+            errorCode = 'PROVIDER_5XX';
+            errorMessage = (e as Error).message ?? 'unknown driver failure';
             providerStatus = EvalRunCellStatusENUM.ERRORED;
           }
         }
-      } else if (
-        driverResult &&
-        driverResult.toolCalls.length === 0 &&
-        errorCode === null
-      ) {
-        errorCode = 'NO_TOOL_CALL';
-        errorMessage = 'LLM responded but called no tool';
-        providerStatus = EvalRunCellStatusENUM.FAILED;
+
+        if (driverResult && driverResult.toolCalls.length > 0) {
+          const call = driverResult.toolCalls[0];
+          const argsBytes = Buffer.byteLength(
+            JSON.stringify(call.args ?? {}),
+            'utf8',
+          );
+          const cap = maxToolArgsBytes();
+          if (call.malformed) {
+            // H7: the model emitted unparseable / non-object tool args. Flag it
+            // rather than scoring an empty-args call as a legitimate {} payload.
+            errorCode = 'MALFORMED_TOOL_ARGS';
+            errorMessage =
+              'tool call args were unparseable JSON or not a JSON object';
+            providerStatus = EvalRunCellStatusENUM.ERRORED;
+          } else if (argsBytes > cap) {
+            errorCode = 'TOOL_ARGS_TOO_LARGE';
+            errorMessage = `tool call args ${argsBytes} bytes exceed cap ${cap} bytes`;
+            providerStatus = EvalRunCellStatusENUM.ERRORED;
+          } else {
+            try {
+              // H6: pass the cell's abort signal so a wedged tool call is
+              // bounded by the same wall-clock timeout that aborts the driver.
+              await client.callTool(call, abort.signal);
+            } catch (e) {
+              errorCode = 'MCP_SESSION_LOST';
+              errorMessage = (e as Error).message;
+              providerStatus = EvalRunCellStatusENUM.ERRORED;
+            }
+          }
+        } else if (
+          driverResult &&
+          driverResult.toolCalls.length === 0 &&
+          errorCode === null
+        ) {
+          errorCode = 'NO_TOOL_CALL';
+          errorMessage = 'LLM responded but called no tool';
+          providerStatus = EvalRunCellStatusENUM.FAILED;
+        }
+      } finally {
+        clearTimeout(timer);
+        try {
+          await client.close();
+        } catch {
+          // best-effort
+        }
       }
     } finally {
-      clearTimeout(timer);
+      // H19: look the capture up by the sessionToken we already hold — O(1) and
+      // unambiguous, vs the old O(n) cellId scan that could return another
+      // session's capture when a retry reused the cellId. Read here, in the
+      // outer finally, BEFORE close() drops the registry session.
+      captured = this.registry.getCaptureByToken(sessionToken);
+      // M1: close() is now async — it tears down the controller-owned HTTP
+      // transport before dropping the Server + registry session. Best-effort: a
+      // teardown failure must not mask the cell's actual result. eval-svc-02-F4:
+      // runs unconditionally so a connect() failure can no longer leak the
+      // session.
       try {
-        await client.close();
+        await this.mcp.close(sessionToken);
       } catch {
         // best-effort
       }
-    }
-
-    // H19: look the capture up by the sessionToken we already hold — O(1) and
-    // unambiguous, vs the old O(n) cellId scan that could return another
-    // session's capture when a retry reused the cellId.
-    const captured = this.registry.getCaptureByToken(sessionToken);
-    // M1: close() is now async — it tears down the controller-owned HTTP
-    // transport before dropping the Server + registry session. Best-effort: a
-    // teardown failure must not mask the cell's actual result.
-    try {
-      await this.mcp.close(sessionToken);
-    } catch {
-      // best-effort
     }
 
     const completedAt = Date.now();

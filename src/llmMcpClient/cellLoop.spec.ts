@@ -102,6 +102,38 @@ describe('CellLoop tool-args size cap', () => {
     expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
   });
 
+  it('closes the MCP session even when client.connect throws (eval-svc-02-F4)', async () => {
+    const { loop, mcp } = makeLoop();
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({
+      toolCalls: [{ name: 'capture', args: { ok: true } }],
+      tokens: { in: 1, out: 1 },
+    });
+
+    const connect = jest
+      .fn()
+      .mockRejectedValue(new Error('loopback connect refused'));
+    const callTool = jest.fn().mockResolvedValue(undefined);
+    const close = jest.fn().mockResolvedValue(undefined);
+    const clientFactory = () =>
+      ({ connect, callTool, close }) as unknown as McpClientWrapper;
+
+    // connect() rejection must propagate (the worker treats it as a failure),
+    // but the opened MCP session must still be torn down — not leaked.
+    await expect(
+      loop.execute(makeSnap(), {
+        driver,
+        modelId: 'claude-3',
+        clientFactory,
+      }),
+    ).rejects.toThrow('loopback connect refused');
+
+    expect(callTool).not.toHaveBeenCalled();
+    // The leak this test guards: mcp.close(sessionToken) must run in the outer
+    // finally regardless of the connect failure.
+    expect(mcp.close).toHaveBeenCalledWith('st');
+  });
+
   it('forwards a tool call within the cap', async () => {
     process.env.EVAL_MAX_TOOL_RESULT_BYTES = '100000';
     const { loop } = makeLoop();
