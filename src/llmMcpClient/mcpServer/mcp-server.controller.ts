@@ -81,6 +81,17 @@ export class McpServerController implements OnModuleInit {
       return;
     }
 
+    // eval-svc-03-F2: the HMAC verify only proves the registry would have signed
+    // this token — it still passes for a session already evicted by the TTL
+    // sweep or close(). Without this gate, serverFor() would lazily resurrect a
+    // fresh empty Server + transport for a swept/replayed token and hold it
+    // until process restart (an unbounded-growth handle leak). Reject a token
+    // with no live session.
+    if (!this.mcp.hasSession(sessionToken)) {
+      res.status(404).json({ message: 'no live MCP session for token' });
+      return;
+    }
+
     const server = this.mcp.serverFor(sessionToken);
 
     let transport = this.transports.get(sessionToken);

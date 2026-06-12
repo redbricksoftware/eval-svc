@@ -125,6 +125,17 @@ export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
     return timingSafeEqual(presentedBuf, expected);
   }
 
+  /**
+   * eval-svc-03-F2: whether a LIVE session exists for this token. verifyHmac
+   * only proves the registry would have signed the token — it returns true even
+   * for a session already evicted by the TTL sweep or close(), which would let a
+   * swept/replayed token resurrect an empty Server. Callers gate on this so a
+   * token with no live session is rejected before any server state is allocated.
+   */
+  hasSession(sessionToken: string): boolean {
+    return this.bySessionToken.has(sessionToken);
+  }
+
   tools(sessionToken: string): McpToolDef[] {
     return this.bySessionToken.get(sessionToken)?.tools ?? [];
   }
