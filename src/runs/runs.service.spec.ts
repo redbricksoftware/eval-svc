@@ -308,6 +308,17 @@ describe('RunsService', () => {
       runsRepo.query.mockResolvedValue([]);
       await expect(service.finalize('missing')).resolves.not.toThrow();
     });
+
+    it('guards the terminal transition behind a NOT EXISTS pending/running check (eval-svc-04-F3)', async () => {
+      runsRepo.query.mockResolvedValue([]);
+      await service.finalize('run-1');
+      const [sql] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      // Defense-in-depth: an out-of-order finalize must NOT flip a run terminal
+      // while a cell is still PENDING/RUNNING.
+      expect(sql).toContain('NOT EXISTS');
+      expect(sql).toContain('PENDING');
+      expect(sql).toContain('RUNNING');
+    });
   });
 
   describe('resetForRerun', () => {
