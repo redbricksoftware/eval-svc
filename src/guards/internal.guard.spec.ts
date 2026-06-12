@@ -25,6 +25,7 @@ function ctxWith(opts: {
 
 describe('InternalGuard', () => {
   const original = process.env.EVAL_INTERNAL_TOKEN;
+  const originalPrefix = process.env.EVAL_GLOBAL_PREFIX;
   let guard: InternalGuard;
 
   beforeEach(() => {
@@ -34,6 +35,8 @@ describe('InternalGuard', () => {
   afterEach(() => {
     if (original === undefined) delete process.env.EVAL_INTERNAL_TOKEN;
     else process.env.EVAL_INTERNAL_TOKEN = original;
+    if (originalPrefix === undefined) delete process.env.EVAL_GLOBAL_PREFIX;
+    else process.env.EVAL_GLOBAL_PREFIX = originalPrefix;
   });
 
   it('fails closed when EVAL_INTERNAL_TOKEN is unset (not open, even in dev)', () => {
@@ -88,20 +91,37 @@ describe('InternalGuard', () => {
       );
     });
 
-    // eval-svc-15: endsWith allows health paths even under a global prefix.
-    it('allows /api/health when a global prefix is added (eval-svc-15)', () => {
+    // eval-svc-01-F1: the bypass tolerates exactly one CONFIGURED global prefix
+    // (EVAL_GLOBAL_PREFIX), not arbitrary nesting via a free-form endsWith.
+    it('allows /api/health when EVAL_GLOBAL_PREFIX=api (eval-svc-15 intent preserved)', () => {
       process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      process.env.EVAL_GLOBAL_PREFIX = 'api';
       expect(guard.canActivate(ctxWith({ url: '/api/health' }))).toBe(true);
     });
 
-    it('allows /api/healthz under a prefix', () => {
+    it('allows /api/healthz and /api/readyz under the configured prefix', () => {
       process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      process.env.EVAL_GLOBAL_PREFIX = '/api/';
       expect(guard.canActivate(ctxWith({ url: '/api/healthz' }))).toBe(true);
+      expect(guard.canActivate(ctxWith({ url: '/api/readyz' }))).toBe(true);
     });
 
-    it('allows /api/readyz under a prefix', () => {
+    // eval-svc-01-F1: a DATA route ending in a health segment must NOT bypass
+    // auth — the old endsWith matched these and eroded the guard's safety margin.
+    it('GUARDS a data sub-resource ending in /health (eval-svc-01-F1)', () => {
       process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
-      expect(guard.canActivate(ctxWith({ url: '/api/readyz' }))).toBe(true);
+      delete process.env.EVAL_GLOBAL_PREFIX;
+      expect(() =>
+        guard.canActivate(ctxWith({ url: '/test-cases/health' })),
+      ).toThrow(UnauthorizedException);
+    });
+
+    it('GUARDS a prefixed health path when no prefix is configured (eval-svc-01-F1)', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      delete process.env.EVAL_GLOBAL_PREFIX;
+      expect(() => guard.canActivate(ctxWith({ url: '/api/health' }))).toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('still guards a non-health path like /not-health', () => {

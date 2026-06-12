@@ -22,11 +22,31 @@ import { timingSafeEqual } from 'node:crypto';
  * acceptable behind network isolation. /readyz correctly suppresses DB error
  * detail.
  */
-// eval-svc-15: use endsWith rather than an exact-path Set so the match
-// survives a global route prefix (app.setGlobalPrefix) or a proxy that
-// forwards with a path prefix. Without this, adding a prefix silently breaks
-// all health probes (401, board shows eval-svc "down" while it's up).
-const PUBLIC_HEALTH_SUFFIXES = ['/healthz', '/health', '/readyz'] as const;
+// The bare health route names (HealthController is mounted at `@Controller()`
+// so the live paths are exactly `/healthz`, `/health`, `/readyz`).
+const PUBLIC_HEALTH_NAMES = ['healthz', 'health', 'readyz'] as const;
+
+/**
+ * eval-svc-01-F1: anchor the auth bypass to the KNOWN health routes rather than
+ * a free-form `path.endsWith('/health')` over the whole URL. The old endsWith
+ * also matched any data route ending in those segments (e.g. `/test-cases/health`)
+ * and removed the guard's safety margin against a future sub-resource named
+ * `health`. We still tolerate a single configured global prefix (eval-svc-15's
+ * intent — `app.setGlobalPrefix` or a proxy path prefix) via EVAL_GLOBAL_PREFIX,
+ * but only that one explicit segment, not arbitrary nesting.
+ */
+function isPublicHealthPath(path: string): boolean {
+  // Normalize: strip a single trailing slash (but keep root "/").
+  const normalized =
+    path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  const prefix = (process.env.EVAL_GLOBAL_PREFIX ?? '')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  return PUBLIC_HEALTH_NAMES.some((name) => {
+    if (normalized === `/${name}`) return true;
+    return prefix !== '' && normalized === `/${prefix}/${name}`;
+  });
+}
 
 /**
  * Guards all eval-svc endpoints except the public health probes above.
@@ -56,7 +76,7 @@ export class InternalGuard implements CanActivate {
     // so liveness/readiness still answer during a token rotation or a local
     // misconfiguration, rather than taking the whole service down with them.
     const path = (request.url ?? '').split('?')[0];
-    if (PUBLIC_HEALTH_SUFFIXES.some((s) => path.endsWith(s))) return true;
+    if (isPublicHealthPath(path)) return true;
 
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
 
