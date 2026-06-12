@@ -104,7 +104,7 @@ export class CellLoop {
     // BEFORE this.mcp.close() tears the session down. It is read inside the
     // outer finally (right before close) so it survives even when connect()
     // throws, instead of in the old post-finally body that connect() bypassed.
-    let captured: ReturnType<McpSessionRegistry['getCaptureByToken']> = null;
+    let captured: ReturnType<McpSessionRegistry['getCaptureByToken']>;
     const abort = new AbortController();
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const timer = setTimeout(() => abort.abort(), timeoutMs);
