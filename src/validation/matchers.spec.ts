@@ -110,6 +110,51 @@ describe('applyMatcher', () => {
         }).passed,
       ).toBe(false);
     });
+
+    // XC-dos-limits-F5 / eval-svc-05-F3: a catastrophic-backtracking pattern is
+    // hard-killed by the vm timeout instead of pinning the event loop forever.
+    it('times out a catastrophic-backtracking (ReDoS) pattern rather than hanging', () => {
+      const result = applyMatcher({
+        ...base,
+        matcher: EvalMatcherENUM.REGEX,
+        actual: 'a'.repeat(40) + '!', // forces backtracking, never matches
+        pattern: '^(a+)+$',
+      });
+      expect(result.passed).toBe(false);
+      expect(result.reason).toMatch(/timed out/);
+    });
+
+    it('rejects an unknown/duplicate regex flag', () => {
+      expect(
+        applyMatcher({
+          ...base,
+          matcher: EvalMatcherENUM.REGEX,
+          actual: 'x',
+          pattern: 'x',
+          flags: 'z',
+        }).reason,
+      ).toMatch(/invalid flags/);
+      expect(
+        applyMatcher({
+          ...base,
+          matcher: EvalMatcherENUM.REGEX,
+          actual: 'x',
+          pattern: 'x',
+          flags: 'ii',
+        }).reason,
+      ).toMatch(/invalid flags/);
+    });
+
+    it('rejects an over-long actual instead of running the regex', () => {
+      const result = applyMatcher({
+        ...base,
+        matcher: EvalMatcherENUM.REGEX,
+        actual: 'a'.repeat(100_001),
+        pattern: 'a',
+      });
+      expect(result.passed).toBe(false);
+      expect(result.reason).toMatch(/exceeds/);
+    });
   });
 
   describe('ONE_OF', () => {
