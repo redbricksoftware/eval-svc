@@ -5,8 +5,17 @@
 # bump is respected and this hook does nothing. Bypass once with:
 #   git commit --no-verify
 #
+# eval-svc-01-F3: the auto-bump guarantees a package.json conflict whenever two
+# branches / concurrent autonomous sessions commit independently (the repo runs
+# a Sonnet /loop alongside interactive Opus). Opt out of the auto-bump — without
+# disabling the rest of the hook — by exporting EVAL_SKIP_VERSION_BUMP=1, e.g. for
+# a session that commits frequently and doesn't need a per-commit version.
+#
 # Activate after a fresh clone:  npm run hooks:install
 set -e
+case "$EVAL_SKIP_VERSION_BUMP" in
+  1 | true | TRUE | yes) exit 0 ;;
+esac
 PKG="package.json"
 [ -f "$PKG" ] || exit 0
 
