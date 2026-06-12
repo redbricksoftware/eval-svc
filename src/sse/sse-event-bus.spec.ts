@@ -36,7 +36,11 @@ describe('SseEventBus', () => {
     });
   });
 
-  it('does not deliver events to other runId subscribers', (done) => {
+  it('does not deliver events to other runId subscribers', () => {
+    // eval-svc-05-F5: delivery is synchronous via the in-process per-run Subject,
+    // so the isolation property can be asserted immediately after publish — no
+    // wall-clock setTimeout (which only proved nothing arrived within 10ms and
+    // flakes under CI load).
     const events: unknown[] = [];
     const sub = bus
       .subscribe('run-X')
@@ -44,11 +48,8 @@ describe('SseEventBus', () => {
 
     bus.publish('run-Y', { type: 'cell.status', data: {} });
 
-    setTimeout(() => {
-      expect(events).toHaveLength(0);
-      sub.unsubscribe();
-      done();
-    }, 10);
+    expect(events).toHaveLength(0);
+    sub.unsubscribe();
   });
 
   it('no-ops when publishing to a run with no subscribers', () => {
