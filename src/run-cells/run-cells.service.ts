@@ -106,7 +106,12 @@ export class RunCellsService {
       cell.provider,
     );
 
-    const updated = await this.cells.findOne({ where: { id: cellId } });
+    // eval-svc-04-F4: re-read with the same L2 runId scope as the existence
+    // check above. Benign today (cellId is the PK) but keeps the scoping
+    // invariant the surrounding code documents as load-bearing consistent.
+    const updated = await this.cells.findOne({
+      where: { id: cellId, runId: cell.runId },
+    });
     return this.toDTO(updated!);
   }
 
