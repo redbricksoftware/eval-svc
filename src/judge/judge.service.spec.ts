@@ -96,7 +96,7 @@ describe('JudgeService', () => {
     expect(verdict.reasoning).toMatch(/UNAVAILABLE/);
   });
 
-  it('returns equivalent=false when no tool call returned', async () => {
+  it('marks the verdict unavailable when no tool call returned (eval-svc-02-F2)', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueResponse({
       toolCalls: [],
     });
@@ -107,6 +107,10 @@ describe('JudgeService', () => {
       capturedToolName: 'noop',
     });
     expect(verdict.equivalent).toBe(false);
+    // A judge that emits no record_verdict call produced no real verdict — it
+    // must be JUDGE_UNAVAILABLE, not a genuine FAILED against the model.
+    expect(verdict.unavailable).toBe(true);
+    expect(verdict.reasoning).toContain('NO_VERDICT');
   });
 
   it('invokes the judge driver with temperature 0 for determinism (H10)', async () => {
