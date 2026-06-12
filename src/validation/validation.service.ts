@@ -9,6 +9,7 @@ import {
   EvalValidationRuleDTO,
 } from '@kineticflux/shared-dto/eval/eval-validation-rule.dto';
 import { EvalMatcherENUM } from '@kineticflux/shared-dto/enums/eval-matcher.enum';
+import { EvalJudgeInvokeWhenENUM } from '@kineticflux/shared-dto/enums/eval-judge-invoke-when.enum';
 import { evaluatePresence, PresenceOutcome } from './presence.js';
 import { applyMatcher, MatcherOutcome } from './matchers.js';
 // N6: JudgeRequest has a single canonical definition in judge.service.ts; import
@@ -69,8 +70,10 @@ export class ValidationService {
     // 3. Payload judge fallback
     if (input.rules.payloadJudge?.enabled) {
       const trigger =
-        input.rules.payloadJudge.invokeWhen === 'ALWAYS' ||
-        (input.rules.payloadJudge.invokeWhen === 'ANY_FIELD_FAIL' &&
+        input.rules.payloadJudge.invokeWhen ===
+          EvalJudgeInvokeWhenENUM.ALWAYS ||
+        (input.rules.payloadJudge.invokeWhen ===
+          EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL &&
           !fieldsPassed);
 
       if (trigger) {

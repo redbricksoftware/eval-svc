@@ -203,7 +203,10 @@ export class RunCellsService {
 
     // Enqueue AFTER the transaction commits so the worker never sees a missing
     // cell row. New cells start at attempt=0.
-    await this.queueService.enqueueCell({ cellId, runId, attempt: 0 }, provider);
+    await this.queueService.enqueueCell(
+      { cellId, runId, attempt: 0 },
+      provider,
+    );
 
     const saved = await this.cells.findOne({ where: { id: cellId } });
     return this.toDTO(saved!);

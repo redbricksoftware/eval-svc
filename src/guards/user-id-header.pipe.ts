@@ -20,9 +20,10 @@ import { validate as isUuid } from 'uuid';
  * - Non-UUID non-empty string → throws 400 BadRequestException.
  */
 @Injectable()
-export class UserIdHeaderPipe
-  implements PipeTransform<string | undefined, string | null>
-{
+export class UserIdHeaderPipe implements PipeTransform<
+  string | undefined,
+  string | null
+> {
   transform(value: string | undefined): string | null {
     if (value === undefined || value === '') return null;
     if (!isUuid(value))

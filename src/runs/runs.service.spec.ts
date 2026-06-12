@@ -64,7 +64,9 @@ describe('RunsService', () => {
   }>;
   let cellsRepo: jest.Mocked<{ find: jest.Mock; save: jest.Mock }>;
   let testCasesService: jest.Mocked<Pick<TestCasesService, 'findById'>>;
-  let queueService: jest.Mocked<Pick<EvalCellQueueService, 'enqueueCell' | 'removeFinalizeJob'>>;
+  let queueService: jest.Mocked<
+    Pick<EvalCellQueueService, 'enqueueCell' | 'removeFinalizeJob'>
+  >;
   let costGuard: jest.Mocked<
     Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
   >;
@@ -90,8 +92,18 @@ describe('RunsService', () => {
     };
     cellsRepo = {
       find: jest.fn().mockResolvedValue([
-        { id: 'cell-1', runId: 'run-1', provider: EvalProviderENUM.ANTHROPIC, attempt: 0 },
-        { id: 'cell-2', runId: 'run-1', provider: EvalProviderENUM.OPENAI, attempt: 0 },
+        {
+          id: 'cell-1',
+          runId: 'run-1',
+          provider: EvalProviderENUM.ANTHROPIC,
+          attempt: 0,
+        },
+        {
+          id: 'cell-2',
+          runId: 'run-1',
+          provider: EvalProviderENUM.OPENAI,
+          attempt: 0,
+        },
       ]),
       save: jest.fn(),
     };

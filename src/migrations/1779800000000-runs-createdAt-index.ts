@@ -20,18 +20,12 @@ export class RunsCreatedAtIndex1779800000000 implements MigrationInterface {
     );
     // The startedAt indexes cover no current query path — drop them to avoid
     // misleading future devs and reduce write overhead.
-    await queryRunner.query(
-      `DROP INDEX IF EXISTS "idx_runs_testcase_started"`,
-    );
-    await queryRunner.query(
-      `DROP INDEX IF EXISTS "idx_runs_status_started"`,
-    );
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_runs_testcase_started"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_runs_status_started"`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `DROP INDEX IF EXISTS "idx_runs_testcase_created"`,
-    );
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_runs_testcase_created"`);
     await queryRunner.query(
       `CREATE INDEX "idx_runs_testcase_started" ON "runs" ("testCaseId", "startedAt" DESC)`,
     );

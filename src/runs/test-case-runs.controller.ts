@@ -24,7 +24,8 @@ const userIdPipe = new UserIdHeaderPipe();
 @ApiTags('test-cases')
 @ApiHeader({
   name: 'X-Kf-User-Id',
-  description: 'Caller user ID set by svc proxy (svc no longer forwards Cookie; sends X-Kf-User-Id instead)',
+  description:
+    'Caller user ID set by svc proxy (svc no longer forwards Cookie; sends X-Kf-User-Id instead)',
   required: false,
 })
 @Controller('test-cases')

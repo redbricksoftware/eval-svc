@@ -17,9 +17,11 @@ function makeWorker(opts: {
   const runId = 'run-finalize-test';
 
   const runsService = {
-    finalize: jest.fn().mockImplementation(
-      opts.finalizeImpl ?? (() => Promise.resolve()),
-    ) as jest.Mock<Promise<void>>,
+    finalize: jest
+      .fn()
+      .mockImplementation(
+        opts.finalizeImpl ?? (() => Promise.resolve()),
+      ) as jest.Mock<Promise<void>>,
     getById: jest.fn().mockResolvedValue({
       id: runId,
       status: opts.runStatus ?? EvalRunStatusENUM.COMPLETED,
@@ -30,13 +32,14 @@ function makeWorker(opts: {
     }),
   } as unknown as RunsService;
 
+  const publishMock = jest.fn() as jest.Mock<void>;
   const sseEventBus = {
-    publish: jest.fn() as jest.Mock<void>,
+    publish: publishMock,
   } as unknown as SseEventBus;
 
   const worker = new EvalRunFinalizeWorker(runsService, sseEventBus);
 
-  return { worker, runsService, sseEventBus, runId };
+  return { worker, runsService, sseEventBus, publishMock, runId };
 }
 
 describe('EvalRunFinalizeWorker', () => {
@@ -68,25 +71,26 @@ describe('EvalRunFinalizeWorker', () => {
   //   3. Errors from finalize() propagate (so BullMQ retries are triggered).
   describe('process() (eval-svc-06-F2)', () => {
     it('calls finalize() then getById(), then publishes RUN_COMPLETED with run counters', async () => {
-      const { worker, runsService, sseEventBus, runId } = makeWorker({
+      const { worker, runsService, publishMock, runId } = makeWorker({
         runStatus: EvalRunStatusENUM.COMPLETED,
       });
 
       // Track call order to verify finalize happens before getById.
       const callOrder: string[] = [];
-      (runsService.finalize as jest.Mock).mockImplementationOnce(async () => {
+      (runsService.finalize as jest.Mock).mockImplementationOnce(() => {
         callOrder.push('finalize');
+        return Promise.resolve();
       });
-      (runsService.getById as jest.Mock).mockImplementationOnce(async () => {
+      (runsService.getById as jest.Mock).mockImplementationOnce(() => {
         callOrder.push('getById');
-        return {
+        return Promise.resolve({
           id: runId,
           status: EvalRunStatusENUM.COMPLETED,
           passedCells: 3,
           failedCells: 1,
           erroredCells: 0,
           totalCostUsd: 0.05,
-        };
+        });
       });
 
       const job = { data: { runId } } as Job<RunFinalizePayload>;
@@ -97,10 +101,11 @@ describe('EvalRunFinalizeWorker', () => {
 
       // sseEventBus.publish fires exactly once with RUN_COMPLETED and the run's
       // counters from the post-finalize getById() read.
-      expect(sseEventBus.publish).toHaveBeenCalledTimes(1);
-      const [publishedRunId, publishedEvent] = (
-        sseEventBus.publish as jest.Mock
-      ).mock.calls[0] as [string, { type: string; data: Record<string, unknown> }];
+      expect(publishMock).toHaveBeenCalledTimes(1);
+      const [publishedRunId, publishedEvent] = publishMock.mock.calls[0] as [
+        string,
+        { type: string; data: Record<string, unknown> },
+      ];
       expect(publishedRunId).toBe(runId);
       expect(publishedEvent.type).toBe(SSE_EVENT.RUN_COMPLETED);
       expect(publishedEvent.data).toMatchObject({
@@ -114,13 +119,10 @@ describe('EvalRunFinalizeWorker', () => {
     });
 
     it('publishes RUN_COMPLETED with FAILED status when all cells errored', async () => {
-      const { worker, sseEventBus, runId } = makeWorker({
+      const { worker, runsService, publishMock, runId } = makeWorker({
         runStatus: EvalRunStatusENUM.FAILED,
       });
-      (
-        (worker as unknown as { runsService: RunsService })
-          .runsService as unknown as { getById: jest.Mock }
-      ).getById.mockResolvedValueOnce({
+      (runsService.getById as jest.Mock).mockResolvedValueOnce({
         id: runId,
         status: EvalRunStatusENUM.FAILED,
         passedCells: 0,
@@ -132,24 +134,28 @@ describe('EvalRunFinalizeWorker', () => {
       const job = { data: { runId } } as Job<RunFinalizePayload>;
       await worker.process(job);
 
-      const publishedEvent = (sseEventBus.publish as jest.Mock).mock
-        .calls[0][1] as { type: string; data: { status: string } };
+      const [, publishedEvent] = publishMock.mock.calls[0] as [
+        string,
+        { type: string; data: { status: string } },
+      ];
       expect(publishedEvent.type).toBe(SSE_EVENT.RUN_COMPLETED);
       expect(publishedEvent.data.status).toBe(EvalRunStatusENUM.FAILED);
     });
 
     it('propagates errors from finalize() so BullMQ can retry (eval-svc-06-F1)', async () => {
       const transientError = new Error('DB connection timeout');
-      const { worker, sseEventBus } = makeWorker({
+      const { worker, publishMock } = makeWorker({
         finalizeImpl: () => Promise.reject(transientError),
       });
 
       const job = { data: { runId: 'run-err' } } as Job<RunFinalizePayload>;
-      await expect(worker.process(job)).rejects.toThrow('DB connection timeout');
+      await expect(worker.process(job)).rejects.toThrow(
+        'DB connection timeout',
+      );
 
       // publish should NOT fire when finalize() throws — the run was not
       // successfully finalized and no terminal SSE frame should go out.
-      expect(sseEventBus.publish).not.toHaveBeenCalled();
+      expect(publishMock).not.toHaveBeenCalled();
     });
   });
 });

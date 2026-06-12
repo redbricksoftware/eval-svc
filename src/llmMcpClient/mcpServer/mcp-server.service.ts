@@ -82,24 +82,36 @@ export class McpServerService {
       })),
     }));
 
-    server.setRequestHandler(CallToolRequestSchema, (req) => {
-      // Capture-only: no tool is executed. The serialized args are persisted
-      // verbatim in run_cells.capturedToolArgs (jsonb). If a real tool executor
-      // is ever added here, enforce the args-byte cap (maxToolArgsBytes()) and
-      // an allow-list of session-registered tool names at THIS boundary, not
-      // only in the CellLoop.
-      const name = req.params.name;
-      const args = req.params.arguments ?? {};
-      const serialized = JSON.stringify(args);
-      if (Buffer.byteLength(serialized) > maxToolArgsBytes()) {
-        throw new McpError(ErrorCode.InvalidParams, 'tool args exceed cap');
-      }
-      this.registry.recordCall(sessionToken, name, args);
-      return STUB_SUCCESS;
-    });
+    server.setRequestHandler(CallToolRequestSchema, (req) =>
+      this.enforceCapAndRecord(
+        sessionToken,
+        req.params.name,
+        req.params.arguments ?? {},
+      ),
+    );
 
     this.servers.set(sessionToken, server);
     return server;
+  }
+
+  /**
+   * The exact byte-cap + capture logic the registered `tools/call` handler runs.
+   * Extracted so the args-byte-cap (a DoS abuse control) can be exercised through
+   * a stable public seam instead of reflecting into the SDK's private
+   * `_requestHandlers` map (eval-svc-03-F5). Capture-only: no tool is executed;
+   * the serialized args are persisted verbatim in run_cells.capturedToolArgs.
+   */
+  enforceCapAndRecord(
+    sessionToken: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): typeof STUB_SUCCESS {
+    const serialized = JSON.stringify(args);
+    if (Buffer.byteLength(serialized) > maxToolArgsBytes()) {
+      throw new McpError(ErrorCode.InvalidParams, 'tool args exceed cap');
+    }
+    this.registry.recordCall(sessionToken, name, args);
+    return STUB_SUCCESS;
   }
 
   hasServer(sessionToken: string): boolean {

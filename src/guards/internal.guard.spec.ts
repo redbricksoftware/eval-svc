@@ -106,9 +106,9 @@ describe('InternalGuard', () => {
 
     it('still guards a non-health path like /not-health', () => {
       process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
-      expect(() =>
-        guard.canActivate(ctxWith({ url: '/not-health' })),
-      ).toThrow(UnauthorizedException);
+      expect(() => guard.canActivate(ctxWith({ url: '/not-health' }))).toThrow(
+        UnauthorizedException,
+      );
     });
   });
 });

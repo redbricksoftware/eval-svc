@@ -145,7 +145,10 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS },
+        payloadJudge: {
+          enabled: true,
+          invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS,
+        },
       },
     });
     expect(called).toBe(1);
@@ -171,7 +174,10 @@ describe('ValidationService', () => {
             expected: '1',
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL },
+        payloadJudge: {
+          enabled: true,
+          invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL,
+        },
       },
     });
     expect(r.passed).toBe(true);
@@ -196,7 +202,10 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS },
+        payloadJudge: {
+          enabled: true,
+          invokeWhen: EvalJudgeInvokeWhenENUM.ALWAYS,
+        },
       },
     });
     expect(r.passed).toBe(false);
@@ -225,7 +234,10 @@ describe('ValidationService', () => {
             expected: 1,
           },
         ],
-        payloadJudge: { enabled: true, invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL },
+        payloadJudge: {
+          enabled: true,
+          invokeWhen: EvalJudgeInvokeWhenENUM.ANY_FIELD_FAIL,
+        },
       },
     });
     expect(called).toBe(0);

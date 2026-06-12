@@ -41,13 +41,13 @@ export const COST_RATES: Record<EvalProviderENUM, Record<string, RateRow>> = {
   },
   OPENAI: {
     'gpt-4o': { inUsdPer1M: 5, outUsdPer1M: 15 },
-    'gpt-4o-mini': { inUsdPer1M: 0.15, outUsdPer1M: 0.60 },
+    'gpt-4o-mini': { inUsdPer1M: 0.15, outUsdPer1M: 0.6 },
     'gpt-4-turbo': { inUsdPer1M: 10, outUsdPer1M: 30 },
   },
   GEMINI: {
     'gemini-1.5-pro': { inUsdPer1M: 3.5, outUsdPer1M: 10.5 },
-    'gemini-2.0-flash': { inUsdPer1M: 0.10, outUsdPer1M: 0.40 },
-    'gemini-1.5-flash': { inUsdPer1M: 0.075, outUsdPer1M: 0.30 },
+    'gemini-2.0-flash': { inUsdPer1M: 0.1, outUsdPer1M: 0.4 },
+    'gemini-1.5-flash': { inUsdPer1M: 0.075, outUsdPer1M: 0.3 },
   },
   OLLAMA: {
     // Local models — always free (see OLLAMA_FREE_RATE in rateFor).
