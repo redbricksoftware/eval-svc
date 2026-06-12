@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   AnthropicResponseSchema,
   OpenAIResponseSchema,
@@ -29,6 +30,37 @@ describe('response-schemas', () => {
     });
     expect(value).toBeNull();
     expect(error).not.toBeNull();
+  });
+
+  it('WARN-logs the schema mismatch so a field rename is not silently swallowed (eval-svc-03-F4)', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    try {
+      safeParseResponse(
+        OpenAIResponseSchema,
+        { usage: { input_tokens: 'not-a-number' } },
+        'openai',
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+      const [msg] = warn.mock.calls[0] as [string];
+      expect(msg).toContain('openai');
+      expect(msg).toContain('did not match the expected schema');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does NOT log on a successful parse', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    try {
+      safeParseResponse(
+        AnthropicResponseSchema,
+        { content: [{ type: 'text', text: 'ok' }] },
+        'anthropic',
+      );
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('parses Anthropic content + usage', () => {

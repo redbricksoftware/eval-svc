@@ -51,7 +51,7 @@ export class OpenAIDriver implements LLMDriver {
     // API usage shape is input_tokens / output_tokens /
     // input_tokens_details.cached_tokens (NOT the Chat-Completions
     // prompt_tokens/completion_tokens names — using those zeroed all cost, C1).
-    const { value: r } = safeParseResponse(OpenAIResponseSchema, raw);
+    const { value: r } = safeParseResponse(OpenAIResponseSchema, raw, 'openai');
     return {
       rawResponse: raw,
       toolCalls: extractOpenAIToolCalls(raw),

@@ -62,7 +62,11 @@ export class AnthropicDriver implements LLMDriver {
 
     // M11: validate the fields we read against a minimal Zod schema so a future
     // field rename fails loudly rather than silently zeroing tokens (cf. C1).
-    const { value: r } = safeParseResponse(AnthropicResponseSchema, raw);
+    const { value: r } = safeParseResponse(
+      AnthropicResponseSchema,
+      raw,
+      'anthropic',
+    );
     const content = r?.content ?? [];
     const textBlock = content.find((b) => b.type === 'text');
     return {
