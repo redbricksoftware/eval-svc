@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.99",
+  "version": "0.0.100",
   "type": "module",
   "description": "",
   "author": "",
@@ -11,7 +11,7 @@
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
-    "start:dev": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} OTEL_ENABLED=true nest start --watch",
+    "start:dev": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} nest start --watch",
     "start:debug": "EVAL_INTERNAL_TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token} nest start --debug --watch",
     "start:prod": "node dist/main.js",
     "lint": "eslint \"{src,test}/**/*.ts\"",
