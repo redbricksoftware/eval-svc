@@ -15,6 +15,7 @@ import { AppModule } from './app.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
 import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
 import { assertEvalInternalToken } from './config/assert-internal-token.js';
+import { installProcessGuards } from './process-guards.js';
 
 /**
  * Apply security response headers via helmet. eval-svc is JSON-only behind the
@@ -126,5 +127,6 @@ async function bootstrap() {
 // second NestJS app that races the test's own `beforeAll` DB teardown and
 // causes `relation "eval_settings" does not exist` failures.
 if (process.env.NODE_ENV !== 'test') {
+  installProcessGuards();
   void bootstrap();
 }

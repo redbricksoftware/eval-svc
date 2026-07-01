@@ -1,0 +1,46 @@
+/**
+ * Last-gasp process-level guards.
+ *
+ * A stray unhandled rejection — e.g. an OTLP exporter promise that escapes the
+ * OTEL SDK's own handling — would otherwise crash Node with a raw multi-line
+ * trace (Node >= 15 default). Funnel unhandledRejection AND uncaughtException
+ * through a single one-line log, then exit non-zero so the orchestrator restarts
+ * cleanly. Uses console (not KFLogger) on purpose: during a fatal crash the
+ * logger's worker-thread transport may already be gone.
+ *
+ * `exit`/`log` are injectable for unit testing; the handler factories are
+ * exported so tests can invoke them directly without registering real
+ * process-level listeners.
+ */
+type ExitFn = (code: number) => void;
+type LogFn = (message: string, meta: Record<string, unknown>) => void;
+
+const defaultExit: ExitFn = (code) => process.exit(code);
+const defaultLog: LogFn = (message, meta) => console.error(message, meta);
+
+export function makeUnhandledRejectionHandler(log: LogFn, exit: ExitFn) {
+  return (reason: unknown): void => {
+    const e = reason as { code?: unknown; message?: unknown };
+    log('FATAL unhandledRejection — exiting(1) for orchestrator restart', {
+      code: e?.code,
+      detail: e?.message ?? String(reason),
+    });
+    exit(1);
+  };
+}
+
+export function makeUncaughtExceptionHandler(log: LogFn, exit: ExitFn) {
+  return (err: Error): void => {
+    log('FATAL uncaughtException — exiting(1) for orchestrator restart', {
+      detail: err.message,
+    });
+    exit(1);
+  };
+}
+
+export function installProcessGuards(opts?: { exit?: ExitFn; log?: LogFn }): void {
+  const exit = opts?.exit ?? defaultExit;
+  const log = opts?.log ?? defaultLog;
+  process.on('unhandledRejection', makeUnhandledRejectionHandler(log, exit));
+  process.on('uncaughtException', makeUncaughtExceptionHandler(log, exit));
+}
