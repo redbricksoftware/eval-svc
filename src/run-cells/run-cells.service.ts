@@ -206,6 +206,15 @@ export class RunCellsService {
       throw err;
     }
 
+    // EVALSVC-BUG-001 / H1 finalize-leg fix (same root cause as
+    // resetForRerun, see runs.service.ts:238): this transaction just flipped
+    // the run back to RUNNING, but `finalize-${runId}` is deterministic and
+    // retained for 1h by removeOnComplete. If the run had already finalized
+    // recently, the retained completed job would silently dedup the new
+    // cell's enqueueRunFinalize call and the run would stay RUNNING forever.
+    // Clear it before enqueueing so the new cell's own finalize can land.
+    await this.queueService.removeFinalizeJob(runId);
+
     // Enqueue AFTER the transaction commits so the worker never sees a missing
     // cell row. New cells start at attempt=0.
     await this.queueService.enqueueCell(

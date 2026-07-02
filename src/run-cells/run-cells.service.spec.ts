@@ -43,7 +43,7 @@ describe('RunCellsService', () => {
     create: jest.Mock;
     manager: { transaction: jest.Mock };
   };
-  let queueService: { enqueueCell: jest.Mock };
+  let queueService: { enqueueCell: jest.Mock; removeFinalizeJob: jest.Mock };
   let runsService: {
     getById: jest.Mock;
     resetForRerun: jest.Mock;
@@ -60,7 +60,10 @@ describe('RunCellsService', () => {
       create: jest.fn((data: unknown) => data),
       manager: { transaction: jest.fn() },
     };
-    queueService = { enqueueCell: jest.fn().mockResolvedValue(undefined) };
+    queueService = {
+      enqueueCell: jest.fn().mockResolvedValue(undefined),
+      removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
+    };
     runsService = {
       getById: jest.fn(),
       resetForRerun: jest.fn().mockResolvedValue(undefined),
@@ -147,7 +150,15 @@ describe('RunCellsService', () => {
       );
       expect(result.provider).toBe(EvalProviderENUM.OLLAMA);
 
-      // Call ORDER: save → query → update, then enqueueCell after transaction
+      // EVALSVC-BUG-001: removeFinalizeJob must fire for the same reason
+      // resetForRerun calls it (runs.service.ts:238) — this transaction just
+      // flipped the run back to RUNNING, so the retained completed
+      // finalize-<runId> job must be cleared before the new cell's own
+      // finalize can land.
+      expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-1');
+
+      // Call ORDER: save → query → update, then removeFinalizeJob/enqueueCell
+      // after the transaction commits.
       expect(emSave.mock.invocationCallOrder[0]).toBeLessThan(
         emQuery.mock.invocationCallOrder[0],
       );
@@ -155,7 +166,62 @@ describe('RunCellsService', () => {
         emUpdate.mock.invocationCallOrder[0],
       );
       expect(emUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+        queueService.removeFinalizeJob.mock.invocationCallOrder[0],
+      );
+      expect(queueService.removeFinalizeJob.mock.invocationCallOrder[0]).toBeLessThan(
         queueService.enqueueCell.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('removes the retained completed finalize job so a cell added to a just-completed run can re-finalize (EVALSVC-BUG-001)', async () => {
+      // Reproduces the production bug: a run finished (finalize-<runId> is
+      // retained as 'completed' in Redis for up to 1h). A new cell is then
+      // added for a model not yet covered. Without clearing the retained
+      // finalize job, the worker's later enqueueRunFinalize for THIS cell
+      // would be silently deduped by BullMQ against the stale completed
+      // entry, and the run would stay RUNNING forever.
+      runsService.getById.mockResolvedValue({
+        id: 'run-1',
+        testCaseId: 'tc-1',
+      });
+      testCasesService.findById.mockResolvedValue({
+        id: 'tc-1',
+        models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
+      });
+      cellsRepo.findOne.mockResolvedValueOnce(null); // no existing cell
+
+      const emSave = jest
+        .fn()
+        .mockImplementation((_: unknown, data: unknown) =>
+          Promise.resolve(data),
+        );
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: emSave,
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(makeCell());
+
+      await service.addCellAndRun(
+        'run-1',
+        EvalProviderENUM.ANTHROPIC,
+        'claude-3',
+      );
+
+      // The stale finalize-<runId> jobId is explicitly cleared (queue.remove
+      // is itself a no-op if it was already reaped — see
+      // eval-cell-queue.service.spec.ts) so the worker's next
+      // enqueueRunFinalize for this run is NOT deduped and the run can reach
+      // a terminal status again.
+      expect(queueService.removeFinalizeJob).toHaveBeenCalledTimes(1);
+      expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-1');
+      expect(queueService.enqueueCell).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: 'run-1', attempt: 0 }),
+        EvalProviderENUM.ANTHROPIC,
       );
     });
 
@@ -186,6 +252,7 @@ describe('RunCellsService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
       expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      expect(queueService.removeFinalizeJob).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException when (provider, modelId) is not in testCase.models', async () => {
@@ -240,6 +307,7 @@ describe('RunCellsService', () => {
       ).rejects.toBeInstanceOf(DryRunCostGuardError);
       expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      expect(queueService.removeFinalizeJob).not.toHaveBeenCalled();
     });
 
     it('translates Postgres 23505 (unique_violation) to ConflictException', async () => {
@@ -270,6 +338,7 @@ describe('RunCellsService', () => {
         ),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      expect(queueService.removeFinalizeJob).not.toHaveBeenCalled();
     });
   });
 
