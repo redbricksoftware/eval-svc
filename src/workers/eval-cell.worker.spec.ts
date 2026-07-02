@@ -611,13 +611,12 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
-  describe('M3 — retriable errors re-throw so BullMQ retries', () => {
-    it('re-throws PROVIDER_5XX so BullMQ retries', async () => {
+  describe('M3/EVALSVC-BUG-002 — retriable errors re-throw so BullMQ retries', () => {
+    it('re-throws PROVIDER_5XX on the first attempt WITHOUT marking the cell terminal (attempts remain)', async () => {
       cellsRepo.findOne.mockResolvedValue(makeCell());
-      runsRepo.findOne
-        .mockResolvedValueOnce(makeRun()) // initial run load
-        // Finalize gate re-check in catch block (completedCells < totalCells → no finalize)
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      // Only the initial run load happens — attemptsRemain short-circuits
+      // before the finalize-gate re-check (this.runs.findOne) is ever reached.
+      runsRepo.findOne.mockResolvedValueOnce(makeRun());
       runsRepo.query.mockResolvedValue(undefined);
 
       driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
@@ -628,11 +627,120 @@ describe('EvalCellWorkerBase', () => {
       });
 
       await expect(
-        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+        worker.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+          attemptsMade: 0,
+          opts: { attempts: 3 },
+        } as never),
       ).rejects.toThrow('Upstream 503');
 
-      // Cell must be persisted as ERRORED BEFORE the re-throw so the UI shows
-      // the error state even while BullMQ is mid-retry.
+      // EVALSVC-BUG-002: the cell must NOT be persisted ERRORED while attempts
+      // remain — doing so would trip the terminal-status guard at the top of
+      // process() on the retried attempt and turn the retry into a no-op. The
+      // only cells.update call on this path is the earlier RUNNING transition.
+      expect(cellsRepo.update).toHaveBeenCalledTimes(1);
+      expect(cellsRepo.update).toHaveBeenCalledWith('cell-1', {
+        status: EvalRunCellStatusENUM.RUNNING,
+      });
+      expect(cellsRepo.update).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ status: EvalRunCellStatusENUM.ERRORED }),
+      );
+
+      // No counter increment, no cell.completed SSE, no finalize check —
+      // this attempt did not produce a real terminal outcome.
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      const completedEvents = (
+        sseEventBus.publish as jest.Mock
+      ).mock.calls.filter(
+        ([, ev]: [string, { type: string }]) => ev.type === 'cell.completed',
+      );
+      expect(completedEvents).toHaveLength(0);
+      expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+    });
+
+    it('a retried attempt actually re-invokes the model and can succeed', async () => {
+      // Cell stays non-terminal (PENDING here — status is irrelevant to the
+      // guard as long as it's not PASSED/FAILED/ERRORED) across both calls,
+      // simulating BullMQ handing the same job back to process() again.
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun()) // attempt 1 initial load
+        .mockResolvedValueOnce(makeRun()) // attempt 2 initial load
+        // attempt 2 success path: isRunTerminal re-check
+        .mockResolvedValueOnce(makeRun({ totalCells: 1, completedCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      runsRepo.query.mockResolvedValue(undefined);
+
+      const invoke = jest
+        .fn()
+        .mockRejectedValueOnce(new DriverError('PROVIDER_5XX', 'Upstream 503'))
+        .mockResolvedValueOnce({
+          toolCalls: [],
+          textContent: JSON.stringify({ amount: 2400 }),
+          tokens: { in: 10, out: 5 },
+        });
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke,
+      });
+
+      // Attempt 1 (attemptsMade=0 of 3): fails, attempts remain → re-thrown,
+      // cell left non-terminal.
+      await expect(
+        worker.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+          attemptsMade: 0,
+          opts: { attempts: 3 },
+        } as never),
+      ).rejects.toThrow('Upstream 503');
+
+      // Attempt 2 (attemptsMade=1 of 3, as BullMQ would report on retry):
+      // the model is actually re-invoked and this time succeeds.
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+        attemptsMade: 1,
+        opts: { attempts: 3 },
+      } as never);
+
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({ status: EvalRunCellStatusENUM.PASSED }),
+      );
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+    });
+
+    it('marks the cell ERRORED and still re-throws once retries are exhausted (final attempt)', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun()) // initial run load
+        // Finalize gate re-check in catch block (completedCells < totalCells → no finalize)
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      runsRepo.query.mockResolvedValue(undefined);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(new DriverError('PROVIDER_5XX', 'Upstream 503')),
+      });
+
+      // attemptsMade=2 of opts.attempts=3 → this IS the final attempt
+      // (attemptsMade + 1 >= opts.attempts), mirroring BullMQ's own
+      // shouldRetryJob check — no more retries are coming.
+      await expect(
+        worker.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+          attemptsMade: 2,
+          opts: { attempts: 3 },
+        } as never),
+      ).rejects.toThrow('Upstream 503');
+
+      // This IS the cell's real terminal outcome, so it's persisted...
       expect(cellsRepo.update).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'cell-1' }),
         expect.objectContaining({
@@ -640,14 +748,19 @@ describe('EvalCellWorkerBase', () => {
           errorCode: 'PROVIDER_5XX',
         }),
       );
+      // ...counters are incremented for it...
+      expect(runsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('"erroredCells"'),
+        ['run-1'],
+      );
+      // ...and the re-throw still happens so BullMQ's own bookkeeping (which
+      // independently derives the same "no attempts left" conclusion) moves
+      // the job to `failed` rather than `completed`.
     });
 
-    it('re-throws PROVIDER_RATE_LIMIT so BullMQ retries', async () => {
+    it('re-throws PROVIDER_RATE_LIMIT on the first attempt WITHOUT marking the cell terminal', async () => {
       cellsRepo.findOne.mockResolvedValue(makeCell());
-      runsRepo.findOne
-        .mockResolvedValueOnce(makeRun()) // initial run load
-        // Finalize gate re-check in catch block (completedCells < totalCells → no finalize)
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      runsRepo.findOne.mockResolvedValueOnce(makeRun());
       runsRepo.query.mockResolvedValue(undefined);
 
       driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
@@ -660,15 +773,16 @@ describe('EvalCellWorkerBase', () => {
       });
 
       await expect(
-        worker.process({ data: { cellId: 'cell-1', runId: 'run-1' } } as never),
+        worker.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+          attemptsMade: 0,
+          opts: { attempts: 3 },
+        } as never),
       ).rejects.toThrow('Rate limit exceeded');
 
-      expect(cellsRepo.update).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'cell-1' }),
-        expect.objectContaining({
-          status: EvalRunCellStatusENUM.ERRORED,
-          errorCode: 'PROVIDER_RATE_LIMIT',
-        }),
+      expect(cellsRepo.update).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ status: EvalRunCellStatusENUM.ERRORED }),
       );
     });
 

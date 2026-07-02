@@ -29,6 +29,7 @@ import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dt
 import {
   EvalCellQueueService,
   CellJobPayload,
+  CELL_ADD_OPTIONS,
   EVAL_CELL_QUEUE_ANTHROPIC,
   EVAL_CELL_QUEUE_OPENAI,
   EVAL_CELL_QUEUE_GEMINI,
@@ -325,7 +326,33 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     } catch (e) {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
       const errorMessage = (e as Error).message;
+      const isRetriable = RETRIABLE_CODES.has(errorCode);
 
+      // EVALSVC-BUG-002: mirror BullMQ's own Job#shouldRetryJob check
+      // (attemptsMade + 1 < opts.attempts) so our terminal-write decision
+      // always agrees with whether BullMQ is actually about to retry. While
+      // attempts remain, leave the cell (and run) in their current
+      // non-terminal RUNNING state and re-throw — marking the cell terminal
+      // here would trip the terminal-status guard at the top of process()
+      // on the retried attempt (lines 112-123) and turn the retry into a
+      // silent no-op, which made the attempts/backoff config dead code.
+      const maxAttempts = job.opts?.attempts ?? CELL_ADD_OPTIONS.attempts;
+      const attemptsRemain = (job.attemptsMade ?? 0) + 1 < maxAttempts;
+
+      if (isRetriable && attemptsRemain) {
+        this.log.warn('Retriable driver error, deferring to BullMQ retry', {
+          cellId,
+          runId,
+          errorCode,
+          attemptsMade: job.attemptsMade,
+          maxAttempts,
+        });
+        throw e;
+      }
+
+      // Non-retriable, or retriable with no attempts left: this IS the
+      // cell's terminal outcome.
+      //
       // M2: same status-transition gate as the success path. If the success
       // path already marked this cell terminal and then threw (e.g. SSE publish
       // failed), the cell is no longer PENDING/RUNNING, `affected` is 0, and we
@@ -382,8 +409,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         await this.queueService.enqueueRunFinalize({ runId });
       }
 
-      // Re-throw so BullMQ retries retriable errors; suppress non-retriable ones.
-      if (RETRIABLE_CODES.has(errorCode)) {
+      // Reaching here means attempts are exhausted (or the error was never
+      // retriable), and the cell's terminal ERRORED status is already
+      // persisted above. Re-throw retriable codes anyway so BullMQ's own
+      // shouldRetryJob (which independently re-derives "no attempts left"
+      // from the same job.attemptsMade/opts.attempts) moves the job to
+      // `failed` instead of `completed`, matching the cell's real outcome.
+      if (isRetriable) {
         throw e;
       }
     }
