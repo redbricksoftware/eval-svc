@@ -11,7 +11,7 @@
   "transform": {
     "^.+\\.tsx?$": ["ts-jest", { "useESM": true, "tsconfig": "<rootDir>/../tsconfig.test.json" }]
   },
-  "transformIgnorePatterns": ["/node_modules/(?!(uuid|@modelcontextprotocol/sdk|jsonpath-plus)/)"],
+  "transformIgnorePatterns": ["/node_modules/(?!(uuid|@modelcontextprotocol/sdk)/)"],
   "moduleNameMapper": {
     "^(\\.{1,2}/.*)\\.js$": "$1",
     "^class-transformer$": "<rootDir>/../node_modules/class-transformer",

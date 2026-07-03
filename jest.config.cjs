@@ -16,9 +16,9 @@ module.exports = {
   transform: {
     '^.+\\.tsx?$': ['ts-jest', { useESM: true, tsconfig: '<rootDir>/../tsconfig.test.json' }],
   },
-  // uuid (v14, ESM-only) + the MCP SDK + jsonpath-plus must NOT be ignored so
-  // jest loads them as real ESM under --experimental-vm-modules.
-  transformIgnorePatterns: ['/node_modules/(?!(uuid|@modelcontextprotocol/sdk|jsonpath-plus)/)'],
+  // uuid (v14, ESM-only) + the MCP SDK must NOT be ignored so jest loads them
+  // as real ESM under --experimental-vm-modules.
+  transformIgnorePatterns: ['/node_modules/(?!(uuid|@modelcontextprotocol/sdk)/)'],
   setupFiles: ['reflect-metadata'],
   setupFilesAfterEnv: ['<rootDir>/../test-support/jest-esm-globals.ts'],
   collectCoverageFrom: ['**/*.(t|j)s'],
