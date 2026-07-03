@@ -219,6 +219,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     try {
       // 2. Invoke model under test
       const driver = this.driverRegistry.get(cell.provider);
+      // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys —
+      // never log it (or a caught error's `cause`) raw; see the warning on
+      // EvalSettingsService.getResolved().
       const resolved = await this.settingsService.getResolved();
       const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
       const baseUrl =

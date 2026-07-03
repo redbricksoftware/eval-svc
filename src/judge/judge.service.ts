@@ -59,6 +59,9 @@ export class JudgeService {
   ) {}
 
   async judge(req: JudgeRequest): Promise<JudgeVerdict> {
+    // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys — never
+    // log it (or a caught error's `cause`) raw; see the warning on
+    // EvalSettingsService.getResolved().
     const resolved = await this.settings.getResolved();
     const provider = resolved.judgeModelProvider;
     const driver = this.registry.get(provider);
