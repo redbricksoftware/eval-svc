@@ -687,11 +687,21 @@ describe('EvalCellWorkerBase', () => {
       // EVALSVC-BUG-002: the cell must NOT be persisted ERRORED while attempts
       // remain — doing so would trip the terminal-status guard at the top of
       // process() on the retried attempt and turn the retry into a no-op. The
-      // only cells.update call on this path is the earlier RUNNING transition.
+      // only cells.update call on this path is the earlier RUNNING transition
+      // (EVALSVC-PERF-003: gated on status IN (PENDING, RUNNING), not a bare
+      // update-by-id, so a concurrent sibling short-circuit can't be
+      // resurrected back to RUNNING).
       expect(cellsRepo.update).toHaveBeenCalledTimes(1);
-      expect(cellsRepo.update).toHaveBeenCalledWith('cell-1', {
-        status: EvalRunCellStatusENUM.RUNNING,
-      });
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        {
+          id: 'cell-1',
+          status: In([
+            EvalRunCellStatusENUM.PENDING,
+            EvalRunCellStatusENUM.RUNNING,
+          ]),
+        },
+        { status: EvalRunCellStatusENUM.RUNNING },
+      );
       expect(cellsRepo.update).not.toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ status: EvalRunCellStatusENUM.ERRORED }),
@@ -923,6 +933,56 @@ describe('EvalCellWorkerBase', () => {
           typeof sql === 'string' && sql.includes('"completedCells"'),
       );
       expect(incrementCalls).toHaveLength(1);
+    });
+  });
+
+  describe('EVALSVC-PERF-003 — RUNNING transition is gated, not an unconditional update-by-id', () => {
+    it('bails out without invoking the driver when a concurrent short-circuit already claimed the cell', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValueOnce(makeRun());
+      // Simulate the race: a sibling's shortCircuitSlice bulk-UPDATE marked
+      // this cell ERRORED between the terminal-status guard's read (line 104)
+      // and this write, so the gated `WHERE status IN (PENDING, RUNNING)`
+      // update affects zero rows. Pre-fix, this write was an unconditional
+      // `update(cellId, {status: RUNNING})` that always succeeded and would
+      // have resurrected the cell, letting the LLM call the short-circuit
+      // existed to prevent fire anyway.
+      cellsRepo.update.mockResolvedValueOnce({ affected: 0 });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(mockDriver.invocations).toHaveLength(0);
+      // Only the one gated RUNNING-transition write happened; no terminal
+      // write, no run status flip, no SSE.
+      expect(cellsRepo.update).toHaveBeenCalledTimes(1);
+      expect(runsRepo.update).not.toHaveBeenCalled();
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      expect(sseEventBus.publish).not.toHaveBeenCalled();
+    });
+
+    it('proceeds normally when the RUNNING transition succeeds', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(mockDriver.invocations).toHaveLength(1);
+      expect(runsRepo.update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({ status: EvalRunStatusENUM.RUNNING }),
+      );
     });
   });
 
