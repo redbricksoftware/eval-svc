@@ -41,7 +41,9 @@ function isDevLikeEnv(): boolean {
 }
 
 function isLoopbackAddress(address: string): boolean {
-  return address === '::1' || address === '127.0.0.1' || address.startsWith('127.');
+  return (
+    address === '::1' || address === '127.0.0.1' || address.startsWith('127.')
+  );
 }
 
 interface PinnedTarget {
@@ -79,7 +81,10 @@ async function resolvePinnedOllamaTarget(
   if (net.isIP(hostname) !== 0) {
     // Literal IP: nothing to resolve or pin. Validate directly; the
     // dev-loopback carve-out allows 127.0.0.0/8 and ::1 outside prod/staging.
-    if (isBlockedIp(hostname) && !(isDevLikeEnv() && isLoopbackAddress(hostname))) {
+    if (
+      isBlockedIp(hostname) &&
+      !(isDevLikeEnv() && isLoopbackAddress(hostname))
+    ) {
       throw new OllamaSsrfBlockedError(`${field}: host not allowed`);
     }
     return null;
@@ -165,7 +170,9 @@ export async function fetchOllamaPinned(
   if (!headers.has('host')) {
     headers.set(
       'host',
-      original.port ? `${original.hostname}:${original.port}` : original.hostname,
+      original.port
+        ? `${original.hostname}:${original.port}`
+        : original.hostname,
     );
   }
   return fetch(url.toString(), { ...init, headers, redirect: 'error' });

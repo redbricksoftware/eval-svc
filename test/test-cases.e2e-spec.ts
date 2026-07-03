@@ -3,6 +3,7 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { evalDataSource } from '../src/data-source.js';
 import { bootstrapTestApp } from './bootstrap-test-app.js';
+import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
@@ -62,6 +63,7 @@ describe('test-cases e2e', () => {
   it('GET /health returns ok', async () => {
     const res = await request(app.getHttpServer() as http.Server)
       .get('/health')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(200);
     const body = res.body as { status: string; service: string };
     expect(body.status).toBe('ok');
@@ -71,6 +73,7 @@ describe('test-cases e2e', () => {
   it('full CRUD lifecycle', async () => {
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(sample)
       .expect(201);
@@ -80,6 +83,7 @@ describe('test-cases e2e', () => {
 
     const fetched = await request(app.getHttpServer() as http.Server)
       .get(`/test-cases/${id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(200);
     const fetchedBody = fetched.body as TestCaseBody;
     expect(fetchedBody.name).toBe('e2e-1');
@@ -87,6 +91,7 @@ describe('test-cases e2e', () => {
 
     const updated = await request(app.getHttpServer() as http.Server)
       .patch(`/test-cases/${id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_2_UUID)
       .send({ description: 'updated' })
       .expect(200);
@@ -96,6 +101,7 @@ describe('test-cases e2e', () => {
 
     const listed = await request(app.getHttpServer() as http.Server)
       .get('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(200);
     const listedBody = listed.body as ListBody;
     // Assert THIS test's row is present rather than a brittle length floor that
@@ -104,6 +110,7 @@ describe('test-cases e2e', () => {
 
     const cloned = await request(app.getHttpServer() as http.Server)
       .post(`/test-cases/${id}/clone`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ name: 'e2e-1-clone' })
       .expect(201);
@@ -114,19 +121,23 @@ describe('test-cases e2e', () => {
     // Clean up the clone so it doesn't leak into sibling tests' list views.
     await request(app.getHttpServer() as http.Server)
       .delete(`/test-cases/${clonedBody.id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(204);
 
     await request(app.getHttpServer() as http.Server)
       .delete(`/test-cases/${id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(204);
     await request(app.getHttpServer() as http.Server)
       .get(`/test-cases/${id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(404);
   });
 
   it('rejects invalid create payload via class-validator', async () => {
     const res = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({ name: '', evalType: 'BOGUS' })
       .expect(400);
     const body = res.body as ErrorBody;
@@ -140,11 +151,13 @@ describe('test-cases e2e', () => {
     // installed (`npm update @kineticflux/shared-dto`).
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: '' })
       .expect(400);
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: '   ' })
       .expect(400);
@@ -154,6 +167,7 @@ describe('test-cases e2e', () => {
     // Seed a source case to clone from.
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send({ ...sample, name: 'clone-source-h16' })
       .expect(201);
@@ -163,26 +177,31 @@ describe('test-cases e2e', () => {
       // Empty name → 400 (was silently persisted before CloneTestCaseDTO).
       await request(app.getHttpServer() as http.Server)
         .post(`/test-cases/${id}/clone`)
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         .send({ name: '' })
         .expect(400);
       // Whitespace-only name → 400 (@IsNotEmpty trims).
       await request(app.getHttpServer() as http.Server)
         .post(`/test-cases/${id}/clone`)
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         .send({ name: '   ' })
         .expect(400);
       // Non-string name → 400 (was a 500 from the inline `{name: string}`).
       await request(app.getHttpServer() as http.Server)
         .post(`/test-cases/${id}/clone`)
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         .send({ name: 123 })
         .expect(400);
       // Missing body → 400.
       await request(app.getHttpServer() as http.Server)
         .post(`/test-cases/${id}/clone`)
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         .send({})
         .expect(400);
     } finally {
       await request(app.getHttpServer() as http.Server)
         .delete(`/test-cases/${id}`)
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         .expect(204);
     }
   });
@@ -197,6 +216,7 @@ describe('test-cases e2e', () => {
     };
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(bad)
       .expect(400);
@@ -219,6 +239,7 @@ describe('test-cases e2e', () => {
     };
     const created = await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(textClose)
       .expect(201);
@@ -234,6 +255,7 @@ describe('test-cases e2e', () => {
     // Clean up so it doesn't leak into sibling list assertions.
     await request(app.getHttpServer() as http.Server)
       .delete(`/test-cases/${body.id}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .expect(204);
   });
 
@@ -250,6 +272,7 @@ describe('test-cases e2e', () => {
     };
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', E2E_USER_UUID)
       .send(bad)
       .expect(400);
@@ -260,6 +283,7 @@ describe('test-cases e2e', () => {
     // Missing or empty header → null (allowed for anonymous/scheduled contexts).
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .set('X-Kf-User-Id', 'not-a-uuid')
       .send(sample)
       .expect(400);

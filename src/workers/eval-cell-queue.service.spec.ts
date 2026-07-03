@@ -183,9 +183,9 @@ describe('EvalCellQueueService (H2 retention)', () => {
         undefined,
       );
 
-      await expect(
-        svc.enqueueRunFinalize({ runId: 'r1' }),
-      ).rejects.toThrow(/DI wiring is broken/);
+      await expect(svc.enqueueRunFinalize({ runId: 'r1' })).rejects.toThrow(
+        /DI wiring is broken/,
+      );
     });
 
     it('enqueueCell stays a silent no-op when NODE_ENV=test (unit-test convenience)', async () => {

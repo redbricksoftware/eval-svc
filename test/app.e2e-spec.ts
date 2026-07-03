@@ -5,6 +5,7 @@ import * as http from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { applySecurityMiddleware } from './../src/main.js';
 import { evalDataSource } from './../src/data-source.js';
+import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 
 describe('AppModule (e2e)', () => {
   let app: INestApplication;
@@ -94,6 +95,7 @@ describe('AppModule (e2e)', () => {
     return (
       request(app.getHttpServer() as http.Server)
         .get('/docs')
+        .set('Authorization', INTERNAL_AUTH_HEADER)
         // Swagger redirects /docs → /docs/ (301/302); we only care about the CSP
         // header, which the path-scoped relaxed helmet sets on the response.
         .expect((res) => {
@@ -112,5 +114,32 @@ describe('AppModule (e2e)', () => {
           }
         })
     );
+  });
+
+  describe('EVALSVC-ARCH-003/TEST-003 — InternalGuard enforced as an APP_GUARD', () => {
+    it('401s a data route with no Authorization header', () => {
+      return request(app.getHttpServer() as http.Server)
+        .get('/test-cases')
+        .expect(401);
+    });
+
+    it('200s the same route with the correct bearer token', () => {
+      return request(app.getHttpServer() as http.Server)
+        .get('/test-cases')
+        .set('Authorization', INTERNAL_AUTH_HEADER)
+        .expect(200);
+    });
+
+    it('/health, /healthz, /readyz stay open with no Authorization header', async () => {
+      await request(app.getHttpServer() as http.Server)
+        .get('/health')
+        .expect(200);
+      await request(app.getHttpServer() as http.Server)
+        .get('/healthz')
+        .expect(200);
+      await request(app.getHttpServer() as http.Server)
+        .get('/readyz')
+        .expect(200);
+    });
   });
 });

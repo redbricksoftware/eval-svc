@@ -37,7 +37,9 @@ function diff(
         }
       } else {
         result.extraKeys.push(path);
-        for (const nestedKey of Object.keys(actual[k] as Record<string, unknown>)) {
+        for (const nestedKey of Object.keys(
+          actual[k] as Record<string, unknown>,
+        )) {
           result.extraKeys.push(`${path}.${nestedKey}`);
         }
       }

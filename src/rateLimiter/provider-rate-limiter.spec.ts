@@ -31,9 +31,11 @@ describe('ProviderRateLimiter', () => {
     }
 
     let resolved = false;
-    const acquirePromise = limiter.acquire(EvalProviderENUM.ANTHROPIC).then(() => {
-      resolved = true;
-    });
+    const acquirePromise = limiter
+      .acquire(EvalProviderENUM.ANTHROPIC)
+      .then(() => {
+        resolved = true;
+      });
 
     // Not yet — the 51st call must wait for the window to advance.
     await Promise.resolve();

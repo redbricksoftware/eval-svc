@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
+import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
@@ -121,9 +122,9 @@ describe('GET /runs/latest (batch latest-run-per-test-case, e2e)', () => {
       createdAt: new Date('2026-05-21T10:00:00Z'),
     });
 
-    const res = await request(app.getHttpServer() as http.Server).get(
-      `/runs/latest?testCaseIds=${tcA},${tcB},${tcNoRuns}`,
-    );
+    const res = await request(app.getHttpServer() as http.Server)
+      .get(`/runs/latest?testCaseIds=${tcA},${tcB},${tcNoRuns}`)
+      .set('Authorization', INTERNAL_AUTH_HEADER);
 
     expect(res.status).toBe(200);
     const body = res.body as Array<{
@@ -143,9 +144,9 @@ describe('GET /runs/latest (batch latest-run-per-test-case, e2e)', () => {
   });
 
   it('returns [] for an empty testCaseIds param', async () => {
-    const res = await request(app.getHttpServer() as http.Server).get(
-      `/runs/latest?testCaseIds=`,
-    );
+    const res = await request(app.getHttpServer() as http.Server)
+      .get(`/runs/latest?testCaseIds=`)
+      .set('Authorization', INTERNAL_AUTH_HEADER);
     expect(res.status).toBe(200);
     expect(res.body).toEqual([]);
   });
@@ -153,9 +154,9 @@ describe('GET /runs/latest (batch latest-run-per-test-case, e2e)', () => {
   it('does NOT collide with GET /runs/:id (latest is a static segment)', async () => {
     // A bare /runs/latest with no ids resolves to the batch route (→ []),
     // NOT the :id route (which would 400 on the non-UUID "latest").
-    const res = await request(app.getHttpServer() as http.Server).get(
-      `/runs/latest`,
-    );
+    const res = await request(app.getHttpServer() as http.Server)
+      .get(`/runs/latest`)
+      .set('Authorization', INTERNAL_AUTH_HEADER);
     expect(res.status).toBe(200);
     expect(res.body).toEqual([]);
   });

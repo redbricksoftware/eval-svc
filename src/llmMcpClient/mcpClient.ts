@@ -20,10 +20,19 @@ export class McpClientWrapper {
     sessionHmac?: string,
   ): Promise<void> {
     const url = new URL(sessionUrl, baseUrl);
+    const headers: Record<string, string> = {};
+    if (sessionHmac) headers[MCP_SESSION_HMAC_HEADER] = sessionHmac;
+    // EVALSVC-ARCH-003/TEST-003: this is a loopback call into this SAME
+    // process's own HTTP server. InternalGuard is now an APP_GUARD provider
+    // applied to every AppModule composition (not just the production
+    // bootstrap() path), so this request needs the shared internal bearer
+    // token like every other non-health route — the per-session HMAC above
+    // is a SEPARATE, additional check (McpServerController's own authz).
+    if (process.env.EVAL_INTERNAL_TOKEN) {
+      headers['Authorization'] = `Bearer ${process.env.EVAL_INTERNAL_TOKEN}`;
+    }
     this.transport = new StreamableHTTPClientTransport(url, {
-      requestInit: sessionHmac
-        ? { headers: { [MCP_SESSION_HMAC_HEADER]: sessionHmac } }
-        : undefined,
+      requestInit: Object.keys(headers).length > 0 ? { headers } : undefined,
     });
     this.client = new Client(
       { name: 'eval-svc-cell', version: '0.1.0' },

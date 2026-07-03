@@ -57,8 +57,7 @@ export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
    * lightweight Session object here. Null in unit tests that construct the
    * registry directly without a McpServerService.
    */
-  private fullTeardown: ((sessionToken: string) => Promise<void>) | null =
-    null;
+  private fullTeardown: ((sessionToken: string) => Promise<void>) | null = null;
   /**
    * Per-process HMAC signing secret. Random at construction, never logged,
    * never leaves the process — there is no env knob because the secret only

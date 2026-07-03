@@ -190,7 +190,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // succeed as a no-op-equivalent reaffirmation, not be mistaken for a
     // short-circuit.
     const runningUpdate = await this.cells.update(
-      { id: cellId, status: In([EvalRunCellStatusENUM.PENDING, EvalRunCellStatusENUM.RUNNING]) },
+      {
+        id: cellId,
+        status: In([
+          EvalRunCellStatusENUM.PENDING,
+          EvalRunCellStatusENUM.RUNNING,
+        ]),
+      },
       { status: EvalRunCellStatusENUM.RUNNING },
     );
     if ((runningUpdate.affected ?? 0) === 0) {

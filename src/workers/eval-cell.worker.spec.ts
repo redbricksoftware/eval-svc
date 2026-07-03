@@ -206,18 +206,18 @@ describe('EvalCellWorkerBase', () => {
       expect.stringContaining('"erroredCells" = "erroredCells" + $3'),
       [0, 0, 1, expect.any(Number), 'run-1'],
     );
-    expect(sseEventBus.publish).toHaveBeenCalledWith(
-      'run-1',
-      expect.objectContaining({
-        type: 'cell.completed',
-        data: expect.objectContaining({
-          status: EvalRunCellStatusENUM.ERRORED,
-          passedDelta: 0,
-          failedDelta: 0,
-          erroredDelta: 1,
-        }),
-      }),
-    );
+    const completedCall = (sseEventBus.publish as jest.Mock).mock.calls.find(
+      ([, ev]: [string, { type: string }]) => ev.type === 'cell.completed',
+    ) as [string, { type: string; data: Record<string, unknown> }] | undefined;
+    expect(completedCall).toBeDefined();
+    expect(completedCall![1].data).toEqual({
+      cellId: 'cell-1',
+      status: EvalRunCellStatusENUM.ERRORED,
+      passedDelta: 0,
+      failedDelta: 0,
+      erroredDelta: 1,
+      costDelta: 0.001, // costCalc mock default (see beforeEach)
+    });
   });
 
   it('errors the cell with INVALID_SNAPSHOT when testCaseSnapshot fails validation (M7)', async () => {
