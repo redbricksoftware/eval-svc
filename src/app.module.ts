@@ -37,12 +37,12 @@ import { InternalGuard } from './guards/internal.guard.js';
     JudgeModule,
     EvaluatorModule,
     CatalogModule,
+    EvalSettingsModule,
     // EvalQueueModule (@Global) must come before WorkersModule so the BullMQ
     // connection and queue registrations are available when WorkersModule and
     // its worker processors initialize. The @Global flag means RunsService and
     // RunCellsService receive the correctly wired EvalCellQueueService without
     // needing an explicit import in RunsModule or RunCellsModule.
-    EvalSettingsModule,
     EvalQueueModule,
     WorkersModule,
     ReconcilerModule,
