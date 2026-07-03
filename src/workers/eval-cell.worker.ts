@@ -590,7 +590,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 }
 
 // Shared concurrency derived from EVAL_CELL_CONCURRENCY env (spec §10/§15).
-const CELL_CONCURRENCY = Number(process.env.EVAL_CELL_CONCURRENCY ?? 4);
+// Guard non-finite / non-positive values (mirrors cell-timeout.ts) so a typo
+// like `EVAL_CELL_CONCURRENCY=four` falls back to 4 instead of feeding NaN into
+// every @Processor concurrency option.
+const CELL_CONCURRENCY = (() => {
+  const n = Number(process.env.EVAL_CELL_CONCURRENCY ?? 4);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 4;
+})();
 
 /**
  * Per-provider worker subclasses.
