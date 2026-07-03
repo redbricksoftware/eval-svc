@@ -5,10 +5,13 @@ import {
 } from '../llmMcpClient/drivers/index.js';
 import { JudgeService } from './judge.service.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
+import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
+import { ProviderRateLimiterModule } from '../rateLimiter/provider-rate-limiter.module.js';
 
 export const DRIVER_REGISTRY_TOKEN = Symbol('DRIVER_REGISTRY');
 
 @Module({
+  imports: [ProviderRateLimiterModule],
   providers: [
     {
       provide: DRIVER_REGISTRY_TOKEN,
@@ -16,9 +19,12 @@ export const DRIVER_REGISTRY_TOKEN = Symbol('DRIVER_REGISTRY');
     },
     {
       provide: JudgeService,
-      inject: [DRIVER_REGISTRY_TOKEN, EvalSettingsService],
-      useFactory: (registry: DriverRegistry, settings: EvalSettingsService) =>
-        new JudgeService(registry, settings),
+      inject: [DRIVER_REGISTRY_TOKEN, EvalSettingsService, ProviderRateLimiter],
+      useFactory: (
+        registry: DriverRegistry,
+        settings: EvalSettingsService,
+        rateLimiter: ProviderRateLimiter,
+      ) => new JudgeService(registry, settings, rateLimiter),
     },
   ],
   exports: [JudgeService, DRIVER_REGISTRY_TOKEN],

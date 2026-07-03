@@ -8,6 +8,7 @@ import { JudgeModule, DRIVER_REGISTRY_TOKEN } from '../judge/judge.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { EvalQueueModule } from './eval-queue.module.js';
+import { ProviderRateLimiterModule } from '../rateLimiter/provider-rate-limiter.module.js';
 import {
   EvalCellAnthropicWorker,
   EvalCellOpenAIWorker,
@@ -36,6 +37,9 @@ const WORKER_PROCESSORS = [
     // and provides EvalCellQueueService as a global provider. WorkersModule
     // consumes it here so the worker processors can reference the queues.
     EvalQueueModule,
+    // @Global — same singleton JudgeModule's JudgeService consumes, so the
+    // model-under-test and judge call sites share one budget (EVALSVC-PERF-001).
+    ProviderRateLimiterModule,
     TypeOrmModule.forFeature([RunCellEntity, RunEntity]),
     EvaluatorModule,
     CostCalculatorModule,

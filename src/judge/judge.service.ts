@@ -5,6 +5,7 @@ import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dt
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError } from '../llmMcpClient/errors.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
+import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 import {
   DEFAULT_JUDGE_PROMPT,
   VERDICT_TOOL,
@@ -54,6 +55,7 @@ export class JudgeService {
   constructor(
     private readonly registry: DriverRegistry,
     private readonly settings: EvalSettingsService,
+    private readonly rateLimiter: ProviderRateLimiter,
   ) {}
 
   async judge(req: JudgeRequest): Promise<JudgeVerdict> {
@@ -76,6 +78,13 @@ export class JudgeService {
     );
 
     try {
+      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
+      // worker's model-under-test call, fired synchronously inside the same
+      // job for judge-based eval types — without this, they were entirely
+      // unthrottled and could push real provider volume to ~2x the configured
+      // per-provider cap when judge provider == model provider. Shared with
+      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
+      await this.rateLimiter.acquire(provider);
       const result = await driver.invoke({
         systemPrompt:
           'You are an evaluation judge. Always call record_verdict with your decision.',
