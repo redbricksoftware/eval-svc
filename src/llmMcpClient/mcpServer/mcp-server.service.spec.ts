@@ -83,6 +83,28 @@ describe('McpServerService', () => {
     await expect(svc.close(sessionToken)).resolves.toBeUndefined();
   });
 
+  it('EVALSVC-PERF-002: onModuleInit registers close() as the registry TTL-sweep full-teardown callback', async () => {
+    const reg = new McpSessionRegistry();
+    const registerSpy = jest.spyOn(reg, 'registerFullTeardown');
+    const svc = new McpServerService(reg);
+
+    svc.onModuleInit();
+
+    expect(registerSpy).toHaveBeenCalledTimes(1);
+    const teardown = registerSpy.mock.calls[0][0];
+
+    // The registered callback must actually drive the SAME close() a caller
+    // would use directly — dropping the Server instance, not just returning.
+    const { sessionToken } = svc.open('cell-leaked', []);
+    svc.serverFor(sessionToken);
+    expect(svc.hasServer(sessionToken)).toBe(true);
+
+    await teardown(sessionToken);
+
+    expect(svc.hasServer(sessionToken)).toBe(false);
+    expect(reg.hasSession(sessionToken)).toBe(false);
+  });
+
   describe('eval-svc-4 — args-byte cap at the MCP server boundary', () => {
     // eval-svc-03-F5: exercise the cap through the public enforceCapAndRecord
     // seam — the exact byte-check + capture the registered tools/call handler

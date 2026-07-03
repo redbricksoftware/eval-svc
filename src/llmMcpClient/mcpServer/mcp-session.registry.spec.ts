@@ -119,5 +119,65 @@ describe('McpSessionRegistry', () => {
       );
       expect(reg.cellIdOf(sessionToken)).toBe('cell-x');
     });
+
+    describe('EVALSVC-PERF-002 — sweep routes through full teardown, not just the Map entry', () => {
+      it('calls the registered full-teardown callback for each expired session', () => {
+        const reg = new McpSessionRegistry();
+        reg.onModuleInit();
+        const teardown = jest.fn().mockResolvedValue(undefined);
+        reg.registerFullTeardown(teardown);
+        try {
+          const { sessionToken } = reg.open('cell-stale', []);
+
+          jest.advanceTimersByTime(
+            McpSessionRegistry.SESSION_TTL_MS +
+              McpSessionRegistry.SWEEP_INTERVAL_MS,
+          );
+
+          // Pre-fix, sweepExpired() only ever did bySessionToken.delete(token)
+          // directly — no callback existed to call, so a registered teardown
+          // (which McpServerService.close() supplies) would never fire and
+          // the Server + HTTP transport it owns would leak.
+          expect(teardown).toHaveBeenCalledWith(sessionToken);
+        } finally {
+          reg.onModuleDestroy();
+        }
+      });
+
+      it('falls back to a direct Map eviction when no teardown is registered (unit-test seam)', () => {
+        const reg = new McpSessionRegistry();
+        reg.onModuleInit();
+        try {
+          const { sessionToken } = reg.open('cell-stale-2', []);
+          jest.advanceTimersByTime(
+            McpSessionRegistry.SESSION_TTL_MS +
+              McpSessionRegistry.SWEEP_INTERVAL_MS,
+          );
+          expect(reg.cellIdOf(sessionToken)).toBeNull();
+        } finally {
+          reg.onModuleDestroy();
+        }
+      });
+
+      it('evicts the registry entry directly if the teardown callback rejects (best-effort)', async () => {
+        const reg = new McpSessionRegistry();
+        reg.onModuleInit();
+        const teardown = jest.fn().mockRejectedValue(new Error('boom'));
+        reg.registerFullTeardown(teardown);
+        try {
+          const { sessionToken } = reg.open('cell-fail', []);
+          jest.advanceTimersByTime(
+            McpSessionRegistry.SESSION_TTL_MS +
+              McpSessionRegistry.SWEEP_INTERVAL_MS,
+          );
+          // Let the rejected teardown promise's .catch() handler run.
+          await Promise.resolve();
+          await Promise.resolve();
+          expect(reg.cellIdOf(sessionToken)).toBeNull();
+        } finally {
+          reg.onModuleDestroy();
+        }
+      });
+    });
   });
 });
