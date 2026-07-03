@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   CallToolRequestSchema,
@@ -22,7 +22,7 @@ export interface OpenServerResult {
 const STUB_SUCCESS = { content: [{ type: 'text' as const, text: 'ok' }] };
 
 @Injectable()
-export class McpServerService {
+export class McpServerService implements OnModuleInit {
   private servers = new Map<string, Server>();
 
   /**
@@ -39,6 +39,21 @@ export class McpServerService {
     null;
 
   constructor(private readonly registry: McpSessionRegistry) {}
+
+  /**
+   * EVALSVC-PERF-002: registers this service's own close() as the registry's
+   * TTL-sweep full-teardown callback, so a leaked session (crashed/wedged
+   * client that never calls close()) is torn down completely by the sweep —
+   * Server + controller-owned HTTP transport + registry entry — instead of
+   * only the lightweight registry Map entry. Registered here (not in the
+   * registry's constructor) to avoid a circular constructor dependency —
+   * this service already depends on the registry.
+   */
+  onModuleInit(): void {
+    this.registry.registerFullTeardown((sessionToken) =>
+      this.close(sessionToken),
+    );
+  }
 
   /**
    * M1: the controller registers its transport-eviction function here so the

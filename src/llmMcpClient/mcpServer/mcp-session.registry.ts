@@ -48,6 +48,18 @@ export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
   private bySessionToken = new Map<string, Session>();
   private sweepTimer: NodeJS.Timeout | null = null;
   /**
+   * EVALSVC-PERF-002: full-teardown callback registered by McpServerService
+   * (mirrors the transportEvictor pattern one layer up — McpServerService
+   * already depends on this registry, so it registers itself here instead of
+   * the registry importing the service, avoiding a circular dependency). When
+   * set, the TTL sweep routes eviction through this callback so a leaked
+   * session's Server + HTTP transport are torn down too, not just the
+   * lightweight Session object here. Null in unit tests that construct the
+   * registry directly without a McpServerService.
+   */
+  private fullTeardown: ((sessionToken: string) => Promise<void>) | null =
+    null;
+  /**
    * Per-process HMAC signing secret. Random at construction, never logged,
    * never leaves the process — there is no env knob because the secret only
    * ever needs to round-trip between this registry and the in-process client
@@ -72,20 +84,49 @@ export class McpSessionRegistry implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Evict every session whose age exceeds SESSION_TTL_MS. */
+  /**
+   * EVALSVC-PERF-002: registers the callback that routes sweep eviction
+   * through full teardown (Server + HTTP transport + registry session), not
+   * just this registry's own Map entry. Called by McpServerService.
+   */
+  registerFullTeardown(
+    teardown: (sessionToken: string) => Promise<void>,
+  ): void {
+    this.fullTeardown = teardown;
+  }
+
+  /**
+   * Evict every session whose age exceeds SESSION_TTL_MS. The sweep exists
+   * precisely for crashed/wedged clients that never call close() — the exact
+   * case where routing through the full teardown callback matters most,
+   * since close() is what tears down the McpServerService Server instance and
+   * the controller-owned HTTP transport, not just this Map entry.
+   */
   private sweepExpired(): void {
     const cutoff = Date.now() - McpSessionRegistry.SESSION_TTL_MS;
-    let evicted = 0;
+    const expired: string[] = [];
     for (const [token, session] of this.bySessionToken) {
-      if (session.openedAt <= cutoff) {
-        this.bySessionToken.delete(token);
-        evicted++;
-      }
+      if (session.openedAt <= cutoff) expired.push(token);
     }
-    if (evicted > 0) {
-      this.log.warn(
-        `Evicted ${evicted} stale MCP session(s) (TTL ${McpSessionRegistry.SESSION_TTL_MS}ms exceeded — leaked client?)`,
-      );
+    if (expired.length === 0) return;
+
+    this.log.warn(
+      `Evicting ${expired.length} stale MCP session(s) (TTL ${McpSessionRegistry.SESSION_TTL_MS}ms exceeded — leaked client?)`,
+    );
+    for (const token of expired) {
+      if (this.fullTeardown) {
+        // Best-effort: a teardown failure must not stop the sweep from
+        // reclaiming the rest, nor leave this entry un-evicted forever.
+        this.fullTeardown(token).catch((e) => {
+          this.log.warn(
+            `Full teardown failed for stale session ${token}; evicting the registry entry anyway`,
+            e as Error,
+          );
+          this.bySessionToken.delete(token);
+        });
+      } else {
+        this.bySessionToken.delete(token);
+      }
     }
   }
 
