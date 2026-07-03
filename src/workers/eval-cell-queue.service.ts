@@ -134,40 +134,68 @@ export class EvalCellQueueService {
       provider,
     });
     const queue = this.getProviderQueue(provider);
-    if (queue) {
-      // eval-svc-17: deterministic jobId per cell so BullMQ dedups a still-queued
-      // original against a reconciler re-enqueue (the way finalize already does).
-      // Worst case without this: both the reconciler and the survivor's queued job
-      // fire concurrently; the second is a no-op at the markCellTerminal gate but
-      // still loads the cell row and may consume a retried driver slot.
-      // H1 rerun-dedup fix: suffix the jobId with the attempt counter so that
-      // a rerun (attempt=1, 2, …) never collides with a still-retained completed
-      // job from the previous attempt (retained up to 1h by removeOnComplete).
-      // Without the suffix, BullMQ sees the same jobId in the completed set and
-      // silently no-ops the add(), leaving the run stuck RUNNING.
-      // The reconciler dedup intent (eval-svc-17) is preserved: if the
-      // reconciler re-enqueues the same attempt, it produces the same
-      // cell-${cellId}-${attempt} jobId — still a no-op, still correct.
-      await queue.add('process', payload, {
-        ...CELL_ADD_OPTIONS,
-        jobId: `cell-${payload.cellId}-${payload.attempt}`,
-      });
+    if (!queue) {
+      // EVALSVC-ARCH-006: a resolved-undefined queue outside a unit test is a
+      // DI wiring failure, not a normal condition to silently swallow — this
+      // exact failure mode already shipped once (a duplicate provider
+      // registration resolved @InjectQueue params to undefined, making this a
+      // silent no-op and stalling every run at PENDING with a misleading
+      // "Enqueuing…" log line as the only trace). @Optional() stays so unit
+      // tests can construct this service without the full BullMQ DI graph.
+      this.assertTestEnvOrThrow(
+        `EvalCellQueueService.enqueueCell: no BullMQ queue resolved for provider ${provider} — DI wiring is broken`,
+      );
+      return;
     }
+    // eval-svc-17: deterministic jobId per cell so BullMQ dedups a still-queued
+    // original against a reconciler re-enqueue (the way finalize already does).
+    // Worst case without this: both the reconciler and the survivor's queued job
+    // fire concurrently; the second is a no-op at the markCellTerminal gate but
+    // still loads the cell row and may consume a retried driver slot.
+    // H1 rerun-dedup fix: suffix the jobId with the attempt counter so that
+    // a rerun (attempt=1, 2, …) never collides with a still-retained completed
+    // job from the previous attempt (retained up to 1h by removeOnComplete).
+    // Without the suffix, BullMQ sees the same jobId in the completed set and
+    // silently no-ops the add(), leaving the run stuck RUNNING.
+    // The reconciler dedup intent (eval-svc-17) is preserved: if the
+    // reconciler re-enqueues the same attempt, it produces the same
+    // cell-${cellId}-${attempt} jobId — still a no-op, still correct.
+    await queue.add('process', payload, {
+      ...CELL_ADD_OPTIONS,
+      jobId: `cell-${payload.cellId}-${payload.attempt}`,
+    });
   }
 
   async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
     this.log.log('Enqueuing eval-run-finalize job', { runId: payload.runId });
-    if (this.finalizeQueue) {
-      // M2: deterministic jobId so two cells finishing concurrently can't enqueue
-      // two finalize jobs for the same run. BullMQ ignores an add() whose jobId
-      // already exists (queued or active), so the run finalizes exactly once and
-      // the first run.completed doesn't get a redundant sibling that re-tears the
-      // SSE stream.
-      await this.finalizeQueue.add('finalize', payload, {
-        ...FINALIZE_ADD_OPTIONS,
-        jobId: `finalize-${payload.runId}`,
-      });
+    if (!this.finalizeQueue) {
+      this.assertTestEnvOrThrow(
+        'EvalCellQueueService.enqueueRunFinalize: no BullMQ finalize queue resolved — DI wiring is broken',
+      );
+      return;
     }
+    // M2: deterministic jobId so two cells finishing concurrently can't enqueue
+    // two finalize jobs for the same run. BullMQ ignores an add() whose jobId
+    // already exists (queued or active), so the run finalizes exactly once and
+    // the first run.completed doesn't get a redundant sibling that re-tears the
+    // SSE stream.
+    await this.finalizeQueue.add('finalize', payload, {
+      ...FINALIZE_ADD_OPTIONS,
+      jobId: `finalize-${payload.runId}`,
+    });
+  }
+
+  /**
+   * EVALSVC-ARCH-006: throws unless NODE_ENV is the unit-test environment,
+   * where a queue is legitimately absent (the service is constructed directly
+   * with some/all @Optional() params undefined, with no BullMQ DI graph at
+   * all). e2e always registers the real BullMQ queues (EvalQueueModule is not
+   * gated by EVAL_DISABLE_WORKERS — only the worker PROCESSORS are), so this
+   * only ever fires for a genuine production/dev DI misconfiguration.
+   */
+  private assertTestEnvOrThrow(message: string): void {
+    if (process.env.NODE_ENV === 'test') return;
+    throw new Error(message);
   }
 
   /**

@@ -144,6 +144,69 @@ describe('EvalCellQueueService (H2 retention)', () => {
     await expect(svc.removeFinalizeJob('run-no-queue')).resolves.not.toThrow();
   });
 
+  describe('EVALSVC-ARCH-006 — missing queue throws outside the unit-test environment', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    afterEach(() => {
+      process.env.NODE_ENV = prevNodeEnv;
+    });
+
+    it('enqueueCell throws when the provider queue is unresolved and NODE_ENV is not test', async () => {
+      process.env.NODE_ENV = 'production';
+      // No queue injected for ANTHROPIC at all (all @Optional() params undefined).
+      const svc = new EvalCellQueueService(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      // Pre-fix, this resolved successfully (silent no-op) in every
+      // environment — the exact "Enqueuing…" log line with no real enqueue
+      // that the eval-queue.module.ts comment describes as having already
+      // caused a production stuck-at-PENDING outage.
+      await expect(
+        svc.enqueueCell(
+          { cellId: 'c1', runId: 'r1', attempt: 0 },
+          EvalProviderENUM.ANTHROPIC,
+        ),
+      ).rejects.toThrow(/DI wiring is broken/);
+    });
+
+    it('enqueueRunFinalize throws when the finalize queue is unresolved and NODE_ENV is not test', async () => {
+      process.env.NODE_ENV = 'development';
+      const svc = new EvalCellQueueService(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      await expect(
+        svc.enqueueRunFinalize({ runId: 'r1' }),
+      ).rejects.toThrow(/DI wiring is broken/);
+    });
+
+    it('enqueueCell stays a silent no-op when NODE_ENV=test (unit-test convenience)', async () => {
+      process.env.NODE_ENV = 'test';
+      const svc = new EvalCellQueueService(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      await expect(
+        svc.enqueueCell(
+          { cellId: 'c1', runId: 'r1', attempt: 0 },
+          EvalProviderENUM.ANTHROPIC,
+        ),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   it('dedups finalize via a deterministic jobId (M2)', async () => {
     const finalize = fakeQueue();
     const svc = new EvalCellQueueService(
