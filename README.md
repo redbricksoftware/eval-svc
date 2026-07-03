@@ -1,9 +1,9 @@
 # @kineticflux/eval-svc
 
 LLM **mapping-accuracy evaluation** service for kineticflux. It runs ops-authored
-test cases against multiple LLM providers/models through a real MCP server + MCP
-client loop, scores each model's tool call (or text output) against an expected
-result, and persists per-cell results, token usage, and cost.
+test cases against multiple LLM providers/models, scores each model's JSON or
+text output against an expected result, and persists per-cell results, token
+usage, and cost.
 
 - **NestJS 11**, native ESM (`"type": "module"`, `module: nodenext` — every
   relative import ends in `.js`).
@@ -26,9 +26,18 @@ Design spec: `meta/docs/superpowers/specs/2026-05-10-eval-svc-design.md`.
 - **Providers (drivers):** `@anthropic-ai/sdk` (Anthropic), `openai` Responses
   API (OpenAI), `@google/genai` (Gemini), and HTTP `fetch` (Ollama). One driver
   per `EvalProviderENUM`.
-- **MCP loop:** the cell loop spins up an in-process MCP server + client per
-  cell so the model under test actually performs a tool call; the captured call
-  is scored by the `evaluator` + `judge` + `validation` services.
+- **Live run path:** the cell worker (`src/workers/eval-cell.worker.ts`) calls
+  `driver.invoke()` directly with `tools: []` — the model is never given a tool
+  to call. It parses the raw JSON/text output and grades it with the
+  `evaluator` (+ `judge` for close-match/rubric eval types). Per-cell cost and
+  token usage are computed alongside the grade.
+- **MCP server + client loop (`src/llmMcpClient/cellLoop.ts`, dry-run/experimental
+  only):** spins up an in-process MCP server + client per cell so a model can
+  actually perform a tool call, captured and scored the same way. This is
+  **not** wired into the production cell worker — it is exercised only by
+  `test/cell-loop.e2e-spec.ts` and unit tests, pending a future promotion to the
+  live run path. Its captured tool call is graded by `evaluator`/`judge` alone
+  — there is no separate field-rule validation service.
 - **Crypto:** provider API keys are encrypted at rest with AES-256-GCM
   (`src/settings/crypto/eval-key-crypto.ts`), wire format `iv:tag:ct` (base64
   segments). They are never returned over the wire — the settings DTO exposes
@@ -96,7 +105,7 @@ createdb kineticflux_eval_test
 npm run migration:run        # against DB_NAME=kineticflux_eval_test
 
 npm test            # unit tests
-npm run test:e2e    # e2e (boots AppModule, MCP server+client loop, real DB)
+npm run test:e2e    # e2e (boots AppModule against a real DB; workers disabled)
 npm run test:cov    # unit coverage
 ```
 
@@ -107,59 +116,56 @@ can never wipe the dev DB.
 
 ## Manual smoke test (Ollama)
 
-The recipe below exercises MCP server + client + Ollama driver + validation +
-persistence in one round-trip.
+The recipe below exercises the live run path — direct `driver.invoke()` +
+`evaluator` grading (no MCP tool-calling; see "Live run path" above) — against
+the Ollama driver, end to end through persistence.
 
-Prereqs: eval-svc running on `:3002`, Postgres + Redis up, a tool-capable
-Ollama model pulled locally.
+Prereqs: eval-svc running on `:3002` with `EVAL_INTERNAL_TOKEN` set (`npm run
+start:dev` exports `dev-eval-internal-token` if you don't set one), Postgres +
+Redis up, an Ollama model pulled locally.
 
 ```bash
 ollama pull llama3.1:8b
 curl -s http://localhost:11434/api/tags | jq '.models[].name'  # confirm
+
+TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token}
 ```
 
-Create a test case. **Every entry in `tools[]` must have a non-empty
-`description`** — class-validator rejects empty/missing descriptions with
-`tools.0.description must be longer than or equal to 1 characters`.
+Create a test case. `evalType: JSON_EXACT` requires the model's raw JSON output
+to deep-equal `expectedJson`.
 
 ```bash
 TC_ID=$(curl -s -X POST http://localhost:3002/test-cases \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'X-User-Id: smoke' \
   -d '{
     "name": "smoke-ollama-1",
-    "inputType": "TEXT",
-    "inputs": {"text": "Bill Acme $100"},
-    "expectedToolName": "create_invoice",
-    "expectedArgs": {"customer_name": "Acme", "amount_usd": 100},
-    "validationRules": {
-      "fields": [
-        {"path": "$.customer_name", "presence": "REQUIRED", "matcher": "EQUALS", "expected": "Acme"},
-        {"path": "$.amount_usd", "presence": "REQUIRED", "matcher": "EQUALS", "expected": 100}
-      ]
-    },
-    "tools": [{
-      "name": "create_invoice",
-      "description": "Create an invoice for a customer with a USD amount.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "customer_name": {"type": "string"},
-          "amount_usd": {"type": "number"}
-        },
-        "required": ["customer_name", "amount_usd"]
-      }
-    }]
+    "systemPrompt": "Extract the customer name and USD amount from the input as JSON: {\"customer_name\": string, \"amount_usd\": number}. Respond with ONLY the JSON object, no other text.",
+    "userPrompt": "Bill Acme $100",
+    "inputData": "{}",
+    "evalType": "JSON_EXACT",
+    "expectedJson": {"customer_name": "Acme", "amount_usd": 100},
+    "models": [{"provider": "OLLAMA", "modelId": "llama3.1:8b"}]
   }' | jq -r .id)
 
-curl -s -X POST http://localhost:3002/test-cases/$TC_ID/dry-run \
-  -H 'Content-Type: application/json' \
-  -d '{"provider": "OLLAMA", "modelId": "llama3.1:8b"}' \
-  | jq '{status, capturedToolName, capturedToolArgs, tokensIn, tokensOut, costUsd, errorCode, validationPassed: .validationDetail.passed}'
+# Kick off a run (202 Accepted; one cell per model in models[]).
+RUN_ID=$(curl -s -X POST http://localhost:3002/test-cases/$TC_ID/run \
+  -H "Authorization: Bearer $TOKEN" | jq -r .runId)
 
-curl -s -X DELETE http://localhost:3002/test-cases/$TC_ID -H 'X-User-Id: smoke'
+# Poll until status is COMPLETED/FAILED (or watch GET /runs/:id/events via SSE).
+curl -s http://localhost:3002/runs/$RUN_ID \
+  -H "Authorization: Bearer $TOKEN" \
+  | jq '{status, totalCells, completedCells, passedCells, failedCells, erroredCells, totalCostUsd}'
+
+# Per-cell detail (captured output, tokens, cost, errorCode).
+curl -s http://localhost:3002/runs/$RUN_ID/cells \
+  -H "Authorization: Bearer $TOKEN" \
+  | jq '.items[] | {status, capturedOutput, tokensIn, tokensOut, costUsd, errorCode}'
+
+curl -s -X DELETE http://localhost:3002/test-cases/$TC_ID -H "Authorization: Bearer $TOKEN"
 ```
 
-Expected: `status` is `PASSED` (or `FAILED` if the model maps but values don't
-match — both prove the stack worked end-to-end), `costUsd` is `0`, `errorCode`
-is `null`. `errorCode=MODEL_TOOL_UNSUPPORTED` means the chosen model can't tool-call.
+Expected: the run's `status` reaches `COMPLETED` (a cell can still be
+individually `FAILED` if the model's JSON doesn't match — both prove the stack
+worked end-to-end) with `errorCode` `null` on the cell. `MODEL_OUTPUT_INVALID_JSON`
+means the model didn't return parseable JSON for this prompt.
