@@ -31,9 +31,9 @@ export const FINALIZE_ADD_OPTIONS = {
   removeOnFail: { age: 86400 },
 };
 
-// Main queue names. BullMQ disallows `:` in queue names (it reserves the
-// colon for its own Redis key separator), so we use `-`.
-export const EVAL_CELL_QUEUE = 'eval-cell';
+// Main queue name. BullMQ disallows `:` in queue names (it reserves the
+// colon for its own Redis key separator), so we use `-`. (The per-provider
+// cell sub-queues below superseded the single `eval-cell` queue.)
 export const EVAL_RUN_FINALIZE_QUEUE = 'eval-run-finalize';
 
 /**
