@@ -36,6 +36,7 @@ import {
   EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
+import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 
 // Retriable error codes per spec §13.1.
 // PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
@@ -81,6 +82,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     protected readonly sseEventBus: SseEventBus,
     protected readonly queueService: EvalCellQueueService,
     protected readonly settingsService: EvalSettingsService,
+    protected readonly rateLimiter: ProviderRateLimiter,
   ) {
     super();
   }
@@ -217,6 +219,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         cell.provider === EvalProviderENUM.OLLAMA
           ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
           : undefined;
+
+      // EVALSVC-PERF-001: acquire a slot from the SAME shared budget
+      // JudgeService.judge() consumes from, so real provider request volume
+      // (model call + any judge call this cell also triggers) never exceeds
+      // the configured per-provider cap. Additive to (not a replacement for)
+      // the BullMQ queue's own job-start limiter above.
+      await this.rateLimiter.acquire(cell.provider);
 
       const startMs = Date.now();
       const result = await driver.invoke({
@@ -602,6 +611,7 @@ export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
     settingsService: EvalSettingsService,
+    rateLimiter: ProviderRateLimiter,
   ) {
     super(
       cells,
@@ -612,6 +622,7 @@ export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
       sseEventBus,
       queueService,
       settingsService,
+      rateLimiter,
     );
   }
 }
@@ -631,6 +642,7 @@ export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
     settingsService: EvalSettingsService,
+    rateLimiter: ProviderRateLimiter,
   ) {
     super(
       cells,
@@ -641,6 +653,7 @@ export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
       sseEventBus,
       queueService,
       settingsService,
+      rateLimiter,
     );
   }
 }
@@ -660,6 +673,7 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
     settingsService: EvalSettingsService,
+    rateLimiter: ProviderRateLimiter,
   ) {
     super(
       cells,
@@ -670,6 +684,7 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {
       sseEventBus,
       queueService,
       settingsService,
+      rateLimiter,
     );
   }
 }
@@ -689,6 +704,7 @@ export class EvalCellOllamaWorker extends EvalCellWorkerBase {
     sseEventBus: SseEventBus,
     queueService: EvalCellQueueService,
     settingsService: EvalSettingsService,
+    rateLimiter: ProviderRateLimiter,
   ) {
     super(
       cells,
@@ -699,6 +715,7 @@ export class EvalCellOllamaWorker extends EvalCellWorkerBase {
       sseEventBus,
       queueService,
       settingsService,
+      rateLimiter,
     );
   }
 }

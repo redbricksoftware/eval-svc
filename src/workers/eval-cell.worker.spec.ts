@@ -11,6 +11,7 @@ import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';
 import { DriverError } from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { EvalCellQueueService } from './eval-cell-queue.service.js';
+import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 
 function makeCell(overrides = {}) {
   return {
@@ -127,6 +128,9 @@ describe('EvalCellWorkerBase', () => {
       sseEventBus as never,
       queueService as never,
       settingsService as never,
+      // Real ProviderRateLimiter is cheap/side-effect-free for these tests —
+      // a single acquire() per test never contends for a slot.
+      new ProviderRateLimiter(),
     );
   });
 

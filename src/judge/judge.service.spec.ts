@@ -3,6 +3,7 @@ import { JudgeService } from './judge.service.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';
 import { DriverError } from '../llmMcpClient/errors.js';
+import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 
 describe('JudgeService', () => {
   function build(driver: MockLLMDriver) {
@@ -21,8 +22,10 @@ describe('JudgeService', () => {
       },
     };
     // EvalSettingsService is duck-typed via a structural Pick — tests only
-    // need getResolved().
-    return new JudgeService(registry, settings as never);
+    // need getResolved(). Real ProviderRateLimiter is cheap and side-effect
+    // free for a single acquire() call (first call in an empty window never
+    // waits).
+    return new JudgeService(registry, settings as never, new ProviderRateLimiter());
   }
 
   it('extracts equivalent + reasoning from a record_verdict tool call', async () => {
