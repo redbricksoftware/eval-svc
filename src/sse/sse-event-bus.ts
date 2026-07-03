@@ -28,7 +28,6 @@ export class SseEventBus implements OnModuleDestroy {
   // forever — the only eviction path was the live run.completed event handler,
   // meaning any run that never delivered a live terminal event leaked its Subject.
   private readonly subscriberCount = new Map<string, number>();
-  private readonly destroy$ = new Subject<void>();
 
   /**
    * Returns the number of distinct runIds that currently have a Subject in the
@@ -235,8 +234,6 @@ export class SseEventBus implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
     for (const subject of this.subjects.values()) {
       subject.complete();
     }

@@ -50,9 +50,6 @@ export interface CellExecuteOpts {
   clientFactory?: () => McpClientWrapper;
 }
 
-/** @deprecated Use EVAL_CELL_TIMEOUT_MS from cell-timeout.ts directly. */
-const DEFAULT_TIMEOUT_MS = EVAL_CELL_TIMEOUT_MS;
-
 /**
  * Hard cap on the serialized byte size of a single tool call's arguments before
  * we forward them to the MCP server. A model that emits a multi-megabyte tool
@@ -106,7 +103,7 @@ export class CellLoop {
     // throws, instead of in the old post-finally body that connect() bypassed.
     let captured: ReturnType<McpSessionRegistry['getCaptureByToken']>;
     const abort = new AbortController();
-    const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? EVAL_CELL_TIMEOUT_MS;
     const timer = setTimeout(() => abort.abort(), timeoutMs);
 
     // eval-svc-02-F4: outer try/finally guarantees this.mcp.close(sessionToken)
