@@ -19,6 +19,7 @@ type ExitFn = (code: number) => void;
 type LogFn = (message: string, meta: Record<string, unknown>) => void;
 
 const defaultExit: ExitFn = (code) => process.exit(code);
+// eslint-disable-next-line no-console -- deliberate: last-gasp fatal-crash output; a structured logger's transport may already be torn down (see file header).
 const defaultLog: LogFn = (message, meta) => console.error(message, meta);
 
 export function makeUnhandledRejectionHandler(log: LogFn, exit: ExitFn) {
@@ -41,7 +42,10 @@ export function makeUncaughtExceptionHandler(log: LogFn, exit: ExitFn) {
   };
 }
 
-export function installProcessGuards(opts?: { exit?: ExitFn; log?: LogFn }): void {
+export function installProcessGuards(opts?: {
+  exit?: ExitFn;
+  log?: LogFn;
+}): void {
   const exit = opts?.exit ?? defaultExit;
   const log = opts?.log ?? defaultLog;
   process.on('unhandledRejection', makeUnhandledRejectionHandler(log, exit));
