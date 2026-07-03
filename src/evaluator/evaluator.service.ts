@@ -20,7 +20,14 @@ export interface EvaluatorInput {
 }
 
 export interface EvaluatorResult {
-  status: EvalRunCellStatusENUM.PASSED | EvalRunCellStatusENUM.FAILED;
+  // EVALSVC-BUG-003: ERRORED is a distinct outcome from a genuine FAILED
+  // verdict — it means the JUDGE itself couldn't produce an answer (driver
+  // error, no record_verdict call, malformed args), not that the model under
+  // test got graded and lost.
+  status:
+    | EvalRunCellStatusENUM.PASSED
+    | EvalRunCellStatusENUM.FAILED
+    | EvalRunCellStatusENUM.ERRORED;
   judgeVerdict: JudgeVerdict | null;
   diffSummary: ShapeDiffResult | null;
   errorCode: string | null;
@@ -166,9 +173,13 @@ export class EvaluatorService {
       evalPrompt,
     );
     return {
-      status: verdict.equivalent
-        ? EvalRunCellStatusENUM.PASSED
-        : EvalRunCellStatusENUM.FAILED,
+      // EVALSVC-BUG-003: an unavailable judge is an infrastructure error, not
+      // a genuine FAILED verdict against the model under test.
+      status: verdict.unavailable
+        ? EvalRunCellStatusENUM.ERRORED
+        : verdict.equivalent
+          ? EvalRunCellStatusENUM.PASSED
+          : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
       errorCode: verdict.unavailable
@@ -206,9 +217,11 @@ export class EvaluatorService {
       evalPrompt,
     );
     return {
-      status: verdict.equivalent
-        ? EvalRunCellStatusENUM.PASSED
-        : EvalRunCellStatusENUM.FAILED,
+      status: verdict.unavailable
+        ? EvalRunCellStatusENUM.ERRORED
+        : verdict.equivalent
+          ? EvalRunCellStatusENUM.PASSED
+          : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: diff,
       errorCode: verdict.unavailable
@@ -259,9 +272,11 @@ export class EvaluatorService {
 
   private verdictResult(verdict: JudgeVerdict): EvaluatorResult {
     return {
-      status: verdict.equivalent
-        ? EvalRunCellStatusENUM.PASSED
-        : EvalRunCellStatusENUM.FAILED,
+      status: verdict.unavailable
+        ? EvalRunCellStatusENUM.ERRORED
+        : verdict.equivalent
+          ? EvalRunCellStatusENUM.PASSED
+          : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
       diffSummary: null,
       errorCode: verdict.unavailable

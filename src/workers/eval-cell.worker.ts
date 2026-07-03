@@ -286,6 +286,10 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
       const passedDelta = status === EvalRunCellStatusENUM.PASSED ? 1 : 0;
       const failedDelta = status === EvalRunCellStatusENUM.FAILED ? 1 : 0;
+      // EVALSVC-BUG-003: the evaluator can now return ERRORED (a JUDGE_UNAVAILABLE
+      // infrastructure error, not a genuine model failure) from this success path
+      // — count it against erroredCells, not passedCells/failedCells.
+      const erroredDelta = status === EvalRunCellStatusENUM.ERRORED ? 1 : 0;
       const costDelta = costUsd ?? 0;
 
       if (transitioned) {
@@ -295,9 +299,10 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
             "completedCells" = "completedCells" + 1,
             "passedCells" = "passedCells" + $1,
             "failedCells" = "failedCells" + $2,
-            "totalCostUsd" = "totalCostUsd" + $3
-          WHERE id = $4`,
-          [passedDelta, failedDelta, costDelta, runId],
+            "erroredCells" = "erroredCells" + $3,
+            "totalCostUsd" = "totalCostUsd" + $4
+          WHERE id = $5`,
+          [passedDelta, failedDelta, erroredDelta, costDelta, runId],
         );
 
         // 7. Emit SSE event
@@ -308,7 +313,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
             status,
             passedDelta,
             failedDelta,
-            erroredDelta: 0,
+            erroredDelta,
             costDelta,
           },
         });
