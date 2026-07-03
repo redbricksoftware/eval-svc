@@ -10,7 +10,9 @@ describe('createOtelShutdownHandler', () => {
   });
 
   it('logs a single one-line warning (code + message) when the flush rejects', async () => {
-    const err = Object.assign(new Error('No connection established'), { code: 14 });
+    const err = Object.assign(new Error('No connection established'), {
+      code: 14,
+    });
     const shutdownFn = jest.fn().mockRejectedValue(err);
     const warn = jest.fn();
     const handler = createOtelShutdownHandler(shutdownFn, warn);

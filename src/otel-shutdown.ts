@@ -12,10 +12,12 @@
  */
 
 /** Per-export timeout (ms) for the OTLP exporters' force-flush. */
-export const OTLP_TIMEOUT_MS = Number(process.env.OTEL_EXPORTER_OTLP_TIMEOUT) || 5000;
+export const OTLP_TIMEOUT_MS =
+  Number(process.env.OTEL_EXPORTER_OTLP_TIMEOUT) || 5000;
 
 type WarnFn = (message: string, meta: Record<string, unknown>) => void;
 
+// eslint-disable-next-line no-console -- deliberate: best-effort shutdown-path warn while the OTEL SDK is torn down; eval-svc has no structured logger and the transport may already be gone (see file header).
 const defaultWarn: WarnFn = (message, meta) => console.warn(message, meta);
 
 export function createOtelShutdownHandler(
