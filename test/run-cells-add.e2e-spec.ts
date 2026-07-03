@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
+import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
@@ -111,9 +112,27 @@ describe('POST /runs/:id/cells (e2e)', () => {
     await evalDataSource.dropDatabase();
     await evalDataSource.runMigrations();
 
+    // EVALSVC-TEST-008: stub the queue exactly like dry-run.e2e — the 201
+    // happy-path test below adds an OLLAMA cell via addCellAndRun(), which
+    // enqueues a real job into the `eval-cell-ollama` queue through the real
+    // EvalCellQueueService. With no processor draining it (EVAL_DISABLE_WORKERS
+    // only strips WORKER_PROCESSORS, not the queue registrations themselves)
+    // the job persists in the shared dev Redis namespace, where a locally
+    // running eval-svc dev instance sharing that Redis can pick it up later
+    // and execute it against a DB whose rows this suite's next run drops —
+    // the exact cross-suite/cross-process contamination test/e2e-setup.ts
+    // warns about. This suite only asserts the synchronous HTTP/DB contract,
+    // not worker execution, so a no-op stub is correct here.
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(EvalCellQueueService)
+      .useValue({
+        enqueueCell: jest.fn().mockResolvedValue(undefined),
+        enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
+        removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(
