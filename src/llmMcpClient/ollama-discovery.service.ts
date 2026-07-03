@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { assertOllamaUrlSafe } from './ollama-ssrf.guard.js';
+import { fetchOllamaPinned } from './ollama-ssrf.guard.js';
 
 export interface OllamaModel {
   modelId: string;
@@ -21,8 +21,7 @@ export class OllamaDiscoveryService {
 
   async refresh(): Promise<OllamaModel[]> {
     try {
-      await assertOllamaUrlSafe(this.baseUrl);
-      const r = await fetch(`${this.baseUrl}/api/tags`);
+      const r = await fetchOllamaPinned(this.baseUrl, '/api/tags');
       if (!r.ok) {
         this.lastReachable = false;
         return this.cache;

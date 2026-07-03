@@ -5,7 +5,7 @@ import {
   CatalogProviderDTO,
   CatalogModelDTO,
 } from '@kineticflux/shared-dto/eval/catalog.dto';
-import { assertOllamaUrlSafe } from '../llmMcpClient/ollama-ssrf.guard.js';
+import { fetchOllamaPinned } from '../llmMcpClient/ollama-ssrf.guard.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { TokenSvcRatesClient } from '../costCalculator/token-svc-rates.client.js';
 
@@ -150,8 +150,7 @@ export class CatalogService {
     }
 
     try {
-      await assertOllamaUrlSafe(baseUrl);
-      const response = await fetch(`${baseUrl}/api/tags`, {
+      const response = await fetchOllamaPinned(baseUrl, '/api/tags', {
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) {

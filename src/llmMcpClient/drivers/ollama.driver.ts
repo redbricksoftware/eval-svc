@@ -5,7 +5,10 @@ import {
   extractOpenAICompatibleToolCalls,
   toOpenAICompatibleTools,
 } from '../toolTranslator.js';
-import { assertOllamaUrlSafe } from '../ollama-ssrf.guard.js';
+import {
+  fetchOllamaPinned,
+  OllamaSsrfBlockedError,
+} from '../ollama-ssrf.guard.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 import { OllamaResponseSchema, safeParseResponse } from './response-schemas.js';
 
@@ -16,14 +19,6 @@ export class OllamaDriver implements LLMDriver {
     const baseUrl = opts.baseUrl ?? 'http://localhost:11434';
     const start = Date.now();
 
-    // SSRF guard at request time (DNS rebinding can change resolution between
-    // the settings write and this run). Reject before any outbound fetch.
-    try {
-      await assertOllamaUrlSafe(baseUrl);
-    } catch (e) {
-      throw new DriverError('SSRF_BLOCKED', (e as Error).message, e);
-    }
-
     // JSON-eval prose calls (no tools requested) expect JSON output. Pass
     // response_format to constrain Ollama to valid JSON; omit it on tool-use
     // calls (e.g. the judge) because structured tool-call format and json_object
@@ -33,7 +28,10 @@ export class OllamaDriver implements LLMDriver {
 
     let resp: Response;
     try {
-      resp = await fetch(`${baseUrl}/v1/chat/completions`, {
+      // EVALSVC-SEC-001/SEC-002: fetchOllamaPinned re-validates + DNS-pins on
+      // every call (DNS rebinding can change resolution between the settings
+      // write and this run) in every environment, not just production.
+      resp = await fetchOllamaPinned(baseUrl, '/v1/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -62,6 +60,9 @@ export class OllamaDriver implements LLMDriver {
         }),
       });
     } catch (e) {
+      if (e instanceof OllamaSsrfBlockedError) {
+        throw new DriverError('SSRF_BLOCKED', e.message, e);
+      }
       const msg = (e as { message?: string })?.message ?? 'fetch failed';
       if (
         isTimeoutAbort(e) ||

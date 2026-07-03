@@ -122,7 +122,12 @@ describe('CatalogService', () => {
   });
 
   it('discovers Ollama models live (NOT from token-svc) even when token-svc lists cloud models', async () => {
-    const dbUrl = 'http://ollama.internal:11434';
+    // EVALSVC-SEC-001: a literal IP (not a hostname) so this test exercises
+    // "DB-sourced ollamaBaseUrl is honored" without depending on real DNS
+    // resolution of a fake hostname — fetchOllamaPinned now actually resolves
+    // DNS names in every environment (EVALSVC-SEC-002), which a non-existent
+    // hostname like the old `ollama.internal` would fail.
+    const dbUrl = 'http://8.8.8.8:11434';
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
         status: 200,
@@ -152,7 +157,12 @@ describe('CatalogService', () => {
   });
 
   it('keeps the prior cached models when a forced refresh throws (M9)', async () => {
-    const dbUrl = 'http://ollama.internal:11434';
+    // EVALSVC-SEC-001: a literal IP (not a hostname) so this test exercises
+    // "DB-sourced ollamaBaseUrl is honored" without depending on real DNS
+    // resolution of a fake hostname — fetchOllamaPinned now actually resolves
+    // DNS names in every environment (EVALSVC-SEC-002), which a non-existent
+    // hostname like the old `ollama.internal` would fail.
+    const dbUrl = 'http://8.8.8.8:11434';
     const service = new CatalogService(
       makeSettings({ ollamaBaseUrl: dbUrl }),
       makeRatesClient(),
@@ -195,7 +205,12 @@ describe('CatalogService', () => {
   });
 
   it('uses the DB-sourced ollamaBaseUrl when probing Ollama models', async () => {
-    const dbUrl = 'http://ollama.internal:11434';
+    // EVALSVC-SEC-001: a literal IP (not a hostname) so this test exercises
+    // "DB-sourced ollamaBaseUrl is honored" without depending on real DNS
+    // resolution of a fake hostname — fetchOllamaPinned now actually resolves
+    // DNS names in every environment (EVALSVC-SEC-002), which a non-existent
+    // hostname like the old `ollama.internal` would fail.
+    const dbUrl = 'http://8.8.8.8:11434';
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
         status: 200,
