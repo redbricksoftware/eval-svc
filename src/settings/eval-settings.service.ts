@@ -34,6 +34,12 @@ export class EvalSettingsService {
    * JudgeService and the cell worker. Throws if the singleton row hasn't
    * been seeded yet — StartupSettingsSeeder should ensure it exists on
    * boot, so this throw signals a wiring bug.
+   *
+   * EVALSVC-XUX-003: NEVER log the returned object (or any of its *ApiKey
+   * fields) directly, or a driver error's `cause`/original-error chain that
+   * embeds an outbound Authorization header — eval-svc has no redacting
+   * logger (unlike svc/token-svc/sse-gateway's @kineticflux/logger), so
+   * there is no safety net to scrub a raw log of a provider API key.
    */
   async getResolved(): Promise<EvalSettingsResolved> {
     const row = await this.repo.findOne({

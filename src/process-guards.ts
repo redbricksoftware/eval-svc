@@ -5,8 +5,11 @@
  * OTEL SDK's own handling — would otherwise crash Node with a raw multi-line
  * trace (Node >= 15 default). Funnel unhandledRejection AND uncaughtException
  * through a single one-line log, then exit non-zero so the orchestrator restarts
- * cleanly. Uses console (not KFLogger) on purpose: during a fatal crash the
- * logger's worker-thread transport may already be gone.
+ * cleanly. Uses console directly, on purpose: eval-svc does not adopt a
+ * structured/redacting logger (unlike svc/token-svc/sse-gateway's
+ * @kineticflux/logger — EVALSVC-QUAL-003/XUX-003), and during a fatal crash
+ * even a structured logger's transport may already be gone, so plain console
+ * is the right choice regardless.
  *
  * `exit`/`log` are injectable for unit testing; the handler factories are
  * exported so tests can invoke them directly without registering real

@@ -374,7 +374,12 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
-  describe('KFLogger arg order', () => {
+  // EVALSVC-QUAL-003: named "KFLogger arg order" pre-fix, but this worker uses
+  // the plain NestJS Logger (eval-svc does not adopt @kineticflux/logger) —
+  // renamed to describe what it actually guards: the plain Logger's own
+  // (msg, meta) call-site convention, which prevents the known
+  // pino-vs-NestJS inverted-argument footgun even without a structured logger.
+  describe('structured log call arg order (msg, meta)', () => {
     it('passes metadata as the second arg (msg, meta), preserving fields', async () => {
       const logSpy = jest.spyOn(worker['log'], 'log');
       cellsRepo.findOne.mockResolvedValue(makeCell());
