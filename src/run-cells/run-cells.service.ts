@@ -73,8 +73,17 @@ export class RunCellsService {
     });
     if (!cell) throw new NotFoundException(`run cell ${cellId} not found`);
 
-    // Reset cell back to RUNNING state, clearing prior result fields.
-    await this.cells.query(
+    // EVALSVC-BUG-006: only a cell already in a TERMINAL status can be
+    // re-run. Without this guard, rerunning a cell that is still
+    // PENDING/RUNNING resets it to PENDING (attempt+1) while the OLD
+    // attempt's worker is still mid-flight; markCellTerminal's
+    // IN(PENDING,RUNNING) gate then lets that stale invocation write its
+    // result onto the NEW attempt, and the freshly-enqueued rerun job no-ops
+    // at process()'s terminal-status guard — the requested rerun never
+    // actually executes. Guard the UPDATE itself on the terminal-status set
+    // (not just this pre-check) so a concurrent transition between the
+    // findOne above and the write below can't slip through.
+    const rows: Array<{ id: string }> = await this.cells.query(
       `UPDATE run_cells SET
         status = $1,
         attempt = $2,
@@ -85,9 +94,27 @@ export class RunCellsService {
         "errorCode" = NULL,
         "errorMessage" = NULL,
         "completedAt" = NULL
-      WHERE id = $3`,
-      [EvalRunCellStatusENUM.PENDING, cell.attempt + 1, cellId],
+      WHERE id = $3
+        AND status IN (
+          $4::eval_run_cell_status_enum,
+          $5::eval_run_cell_status_enum,
+          $6::eval_run_cell_status_enum
+        )
+      RETURNING id`,
+      [
+        EvalRunCellStatusENUM.PENDING,
+        cell.attempt + 1,
+        cellId,
+        EvalRunCellStatusENUM.PASSED,
+        EvalRunCellStatusENUM.FAILED,
+        EvalRunCellStatusENUM.ERRORED,
+      ],
     );
+    if (rows.length === 0) {
+      throw new ConflictException(
+        `cell ${cellId} is not in a terminal status (current: ${cell.status}); cannot rerun a cell that is still pending/running`,
+      );
+    }
 
     // Reset the parent run's cumulative counters to 0 and mark it RUNNING.
     // finalize() will rebuild the counters from run_cells aggregation, so any

@@ -363,12 +363,16 @@ describe('RunCellsService', () => {
     });
 
     it('rerun passes attempt+1 to enqueueCell so the rerun is not deduped by BullMQ (H1)', async () => {
-      // Cell was previously completed at attempt=0; rerun should enqueue with attempt=1.
-      const completedCell = makeCell({ attempt: 0 });
+      // Cell was previously completed (terminal) at attempt=0; rerun should
+      // enqueue with attempt=1.
+      const completedCell = makeCell({
+        attempt: 0,
+        status: EvalRunCellStatusENUM.PASSED,
+      });
       cellsRepo.findOne
         .mockResolvedValueOnce(completedCell) // initial lookup
         .mockResolvedValueOnce(makeCell({ attempt: 1 })); // post-update fetch
-      cellsRepo.query.mockResolvedValue(undefined);
+      cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
 
       await service.rerun('cell-1', 'run-1');
 
@@ -390,6 +394,46 @@ describe('RunCellsService', () => {
       expect(cellsRepo.query).not.toHaveBeenCalled();
       expect(runsService.resetForRerun).not.toHaveBeenCalled();
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+    });
+
+    describe('EVALSVC-BUG-006 — rerun requires a terminal-status cell', () => {
+      it.each([
+        EvalRunCellStatusENUM.PENDING,
+        EvalRunCellStatusENUM.RUNNING,
+      ])(
+        'rejects with ConflictException when the cell is %s (still pending/running)',
+        async (status) => {
+          cellsRepo.findOne.mockResolvedValue(makeCell({ status }));
+          // The UPDATE ... WHERE status IN (terminal) affects zero rows.
+          cellsRepo.query.mockResolvedValue([]);
+
+          await expect(
+            service.rerun('cell-1', 'run-1'),
+          ).rejects.toBeInstanceOf(ConflictException);
+
+          // No side effects on a rejected rerun.
+          expect(runsService.resetForRerun).not.toHaveBeenCalled();
+          expect(queueService.enqueueCell).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([
+        EvalRunCellStatusENUM.PASSED,
+        EvalRunCellStatusENUM.FAILED,
+        EvalRunCellStatusENUM.ERRORED,
+      ])('allows rerun when the cell is %s (terminal)', async (status) => {
+        cellsRepo.findOne
+          .mockResolvedValueOnce(makeCell({ status, attempt: 0 }))
+          .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+        cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
+
+        await expect(
+          service.rerun('cell-1', 'run-1'),
+        ).resolves.toBeDefined();
+
+        expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
+        expect(queueService.enqueueCell).toHaveBeenCalled();
+      });
     });
   });
 });

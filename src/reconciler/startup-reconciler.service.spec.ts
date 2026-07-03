@@ -76,12 +76,12 @@ describe('StartupReconciler (M3)', () => {
     );
   });
 
-  it('force-FAILs only runs whose cells are all terminal (NOT EXISTS guard)', async () => {
+  it('finalizes only runs whose cells are all terminal (NOT EXISTS guard)', async () => {
     const managerQuery = jest
       .fn()
       .mockResolvedValueOnce([]) // no pending cells
       .mockResolvedValueOnce([{ id: 'cell-running-1' }]) // one RUNNING → ERRORED
-      .mockResolvedValueOnce([{ id: 'run-2' }]); // run-2 force-FAILED
+      .mockResolvedValueOnce([{ id: 'run-2' }]); // run-2 finalized
     const { ds } = makeDataSource(managerQuery);
     const reconciler = new StartupReconciler(ds, queueService);
 
@@ -94,6 +94,31 @@ describe('StartupReconciler (M3)', () => {
     expect(runSql).toMatch(/status IN \('PENDING','RUNNING'\)/);
     // No PENDING cells → nothing re-enqueued.
     expect(enqueueCell).not.toHaveBeenCalled();
+  });
+
+  it("EVALSVC-BUG-005: mirrors finalize()'s CASE (FAILED only when erroredCells===totalCells, else COMPLETED) instead of force-FAILing unconditionally", async () => {
+    const managerQuery = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'cell-running-1' }])
+      .mockResolvedValueOnce([{ id: 'run-2' }]);
+    const { ds } = makeDataSource(managerQuery);
+    const reconciler = new StartupReconciler(ds, queueService);
+
+    await reconciler.onApplicationBootstrap();
+
+    const runSql = (managerQuery.mock.calls[2] as [string])[0];
+    // Pre-fix, this statement was a bare `SET status = 'FAILED'::...` with no
+    // conditional — every run matching the NOT EXISTS guard was force-FAILed
+    // regardless of how many of its cells actually PASSED. The fixed query
+    // computes erroredCells/failedCells/passedCells from run_cells and only
+    // sets FAILED when ALL terminal cells are ERRORED, else COMPLETED —
+    // exactly runs.service.ts finalize()'s contract.
+    expect(runSql).toMatch(/CASE/);
+    expect(runSql).toMatch(
+      /WHEN agg\."erroredCells" > 0 AND agg\."erroredCells" = r\."totalCells" THEN 'FAILED'/,
+    );
+    expect(runSql).toMatch(/ELSE 'COMPLETED'/);
   });
 
   it('runs the cell + run writes inside a single transaction', async () => {

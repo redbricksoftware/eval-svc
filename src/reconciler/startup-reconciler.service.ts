@@ -57,7 +57,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const { erroredCells, requeuedCells, failedRuns } =
+    const { erroredCells, requeuedCells, finalizedRuns } =
       await this.dataSource.transaction(async (manager) => {
         // Capture PENDING cells to re-enqueue. Read them inside the txn so they
         // can't be mutated by a racing worker between the read and commit; the
@@ -80,14 +80,16 @@ export class StartupReconciler implements OnApplicationBootstrap {
           RETURNING id
         `);
 
-        // Force-FAIL only runs whose cells are now ALL terminal (the NOT EXISTS
-        // guard leaves runs with re-enqueued PENDING cells untouched).
-        const failedRunRows = await this.failTerminalRuns(manager);
+        // Finalize only runs whose cells are now ALL terminal (the NOT EXISTS
+        // guard leaves runs with re-enqueued PENDING cells untouched). Status
+        // is FAILED vs COMPLETED per finalize()'s own contract (BUG-005) —
+        // NOT force-FAILed regardless of how many cells actually passed.
+        const finalizedRunRows = await this.failTerminalRuns(manager);
 
         return {
           erroredCells: erroredRows.length,
           requeuedCells: pendingCells,
-          failedRuns: failedRunRows.length,
+          finalizedRuns: finalizedRunRows.length,
         };
       });
 
@@ -100,42 +102,58 @@ export class StartupReconciler implements OnApplicationBootstrap {
       );
     }
 
-    if (erroredCells === 0 && requeuedCells.length === 0 && failedRuns === 0) {
+    if (
+      erroredCells === 0 &&
+      requeuedCells.length === 0 &&
+      finalizedRuns === 0
+    ) {
       this.logger.log('Startup reconciler: no orphan rows');
       return;
     }
     this.logger.warn(
       `Startup reconciler: ERRORED ${erroredCells} mid-flight cells, ` +
         `re-enqueued ${requeuedCells.length} PENDING cells, ` +
-        `FAILED ${failedRuns} runs with no recoverable work`,
+        `finalized ${finalizedRuns} runs left with no non-terminal cells (FAILED iff all-ERRORED, else COMPLETED)`,
     );
   }
 
   /**
-   * Mark every RUNNING run FAILED whose cells are all terminal, recomputing the
-   * counters from run_cells in the same statement. Runs with any PENDING/RUNNING
-   * cell (e.g. those we just re-enqueued) are left alone.
+   * Recompute counters + terminal status for every RUNNING run whose cells are
+   * all terminal, from run_cells in the same statement. Runs with any
+   * PENDING/RUNNING cell (e.g. those we just re-enqueued) are left alone.
+   *
+   * EVALSVC-BUG-005: this used to force every matching run to FAILED
+   * unconditionally. finalize() (runs.service.ts) defines the real
+   * terminal-status contract — FAILED only when erroredCells === totalCells,
+   * otherwise COMPLETED — so a crash leaving e.g. 9 PASSED + 1 ERRORED (the
+   * one RUNNING cell whose worker was suspended mid-invoke) was mislabeled
+   * FAILED despite 9/10 cells passing. Mirrors finalize()'s CASE here so
+   * crash-recovered runs report the same status finalize() would have given
+   * them.
    */
   private failTerminalRuns(
     manager: EntityManager,
   ): Promise<Array<{ id: string }>> {
     return manager.query(`
       UPDATE runs r
-      SET status = 'FAILED'::eval_run_status_enum,
-          "completedAt" = now(),
-          "completedCells" = "totalCells",
-          "erroredCells" = (
-            SELECT COUNT(*) FROM run_cells c
-            WHERE c."runId" = r.id AND c.status = 'ERRORED'
-          ),
-          "failedCells" = (
-            SELECT COUNT(*) FROM run_cells c
-            WHERE c."runId" = r.id AND c.status = 'FAILED'
-          ),
-          "passedCells" = (
-            SELECT COUNT(*) FROM run_cells c
-            WHERE c."runId" = r.id AND c.status = 'PASSED'
-          )
+      SET
+        "completedAt" = now(),
+        "completedCells" = "totalCells",
+        "erroredCells" = agg."erroredCells",
+        "failedCells" = agg."failedCells",
+        "passedCells" = agg."passedCells",
+        status = CASE
+          WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells" THEN 'FAILED'::eval_run_status_enum
+          ELSE 'COMPLETED'::eval_run_status_enum
+        END
+      FROM LATERAL (
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
+          COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
+          COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells"
+        FROM run_cells c
+        WHERE c."runId" = r.id
+      ) agg
       WHERE r.status = 'RUNNING'
         AND NOT EXISTS (
           SELECT 1 FROM run_cells c
