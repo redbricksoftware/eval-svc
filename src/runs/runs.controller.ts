@@ -11,7 +11,7 @@ import {
   Sse,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Observable, finalize, from, switchMap, tap } from 'rxjs';
+import { Observable, finalize, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/eval/create-cell-on-run.dto';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
@@ -130,22 +130,22 @@ export class RunsController {
     this.log.debug(`[SSE] @Sse endpoint hit runId=${id}`);
     // M4: read the current run row and emit it as the first SSE frame, so a
     // client connecting AFTER the run finished (the in-process Subject is gone
-    // by then) still learns the terminal status + final counters. The fetch is
-    // async, so flatMap it into the subscribe stream.
-    return from(this.buildSnapshot(id)).pipe(
-      switchMap((snapshot) =>
-        this.sseEventBus.subscribe(id, snapshot).pipe(
-          tap({
-            subscribe: () =>
-              this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
-            next: (ev) =>
-              this.log.debug(
-                `[SSE] @Sse wire-frame runId=${id} type=${ev.type}`,
-              ),
-          }),
-          finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
-        ),
-      ),
+    // by then) still learns the terminal status + final counters.
+    //
+    // EVALSVC-BUG-007: pass the snapshot PROMISE straight to subscribe() —
+    // don't await it here (the old `from(...).pipe(switchMap(...))` deferred
+    // the entire sseEventBus.subscribe() call, and thus the live subject
+    // subscription, until after this DB read resolved). subscribe() now wires
+    // the live subscription synchronously, before awaiting the snapshot, so a
+    // run.completed published during this read is captured instead of
+    // dropped.
+    return this.sseEventBus.subscribe(id, this.buildSnapshot(id)).pipe(
+      tap({
+        subscribe: () => this.log.debug(`[SSE] @Sse subscribed runId=${id}`),
+        next: (ev) =>
+          this.log.debug(`[SSE] @Sse wire-frame runId=${id} type=${ev.type}`),
+      }),
+      finalize(() => this.log.debug(`[SSE] @Sse finalized runId=${id}`)),
     );
   }
 

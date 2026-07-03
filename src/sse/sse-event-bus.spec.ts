@@ -203,6 +203,95 @@ describe('SseEventBus', () => {
     });
   });
 
+  describe('EVALSVC-BUG-007 — async snapshot no longer misses a live event published during the DB read', () => {
+    it('delivers a live run.completed published while the async snapshot promise is still pending', async () => {
+      let resolveSnapshot!: (v: { type: string; data: unknown } | undefined) => void;
+      const pendingSnapshot = new Promise<
+        { type: string; data: unknown } | undefined
+      >((res) => {
+        resolveSnapshot = res;
+      });
+
+      const events: Array<{ type: string }> = [];
+      const done = new Promise<void>((resolveDone) => {
+        bus.subscribe('run-race', pendingSnapshot).subscribe({
+          next: (e) => events.push(e as { type: string }),
+          complete: () => resolveDone(),
+        });
+      });
+
+      // Publish the run.completed event WHILE the snapshot promise is still
+      // unresolved — simulating a finalize() write landing during the
+      // controller's async DB read for buildSnapshot(). Pre-fix, the old
+      // `from(buildSnapshot(id)).pipe(switchMap(subscribe))` controller
+      // wiring meant sseEventBus.subscribe() (and thus this Subject
+      // subscription) was never even CALLED until the snapshot promise
+      // resolved — so this publish() would have found no Subject and been
+      // silently dropped.
+      bus.publish('run-race', {
+        type: 'run.completed',
+        data: { runId: 'run-race', status: 'COMPLETED' },
+      });
+
+      // Now let the (stale) snapshot resolve, showing the run still RUNNING —
+      // representing the DB row as it was read before the completion landed.
+      resolveSnapshot({
+        type: 'run.snapshot',
+        data: { runId: 'run-race', status: 'RUNNING' },
+      });
+
+      await done;
+
+      // The live run.completed was captured (and, since the subscriber had
+      // already completed by the time the stale snapshot resolved, the stale
+      // RUNNING snapshot was correctly suppressed — see the single-event
+      // assertion below).
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe('run.completed');
+    });
+
+    it('delivers the async snapshot when it resolves before any live event', async () => {
+      const snapshotPromise = Promise.resolve({
+        type: 'run.snapshot',
+        data: { runId: 'run-async', status: 'RUNNING' },
+      });
+
+      const events: Array<{ type: string }> = [];
+      const sub = bus.subscribe('run-async', snapshotPromise).subscribe({
+        next: (e) => events.push(e as { type: string }),
+      });
+
+      // Let the microtask queue drain so the snapshot promise resolves.
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe('run.snapshot');
+      sub.unsubscribe();
+    });
+
+    it('completes the stream when the async snapshot itself is already terminal (late connect after finalize)', async () => {
+      const snapshotPromise = Promise.resolve({
+        type: 'run.completed',
+        data: { runId: 'run-async-done', status: 'COMPLETED' },
+      });
+
+      const events: Array<{ type: string }> = [];
+      const completed = new Promise<void>((resolve) => {
+        bus.subscribe('run-async-done', snapshotPromise).subscribe({
+          next: (e) => events.push(e as { type: string }),
+          complete: () => resolve(),
+        });
+      });
+
+      await completed;
+
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe('run.completed');
+      expect(bus.subjectCount()).toBe(0);
+    });
+  });
+
   describe('toMessageEvent wire format', () => {
     // Regression: clients using fetch-event-source read the event type from
     // `JSON.parse(ev.data).type`, NOT from the SSE `event:` line. If `type` is

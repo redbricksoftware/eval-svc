@@ -63,8 +63,20 @@ export class SseEventBus implements OnModuleDestroy {
    * snapshot it always learns the current state immediately; if the run is
    * already terminal, the snapshot's `run.completed` type also auto-completes
    * the stream (same handling as a live terminal event).
+   *
+   * EVALSVC-BUG-007: `snapshot` may also be a Promise (the caller's async DB
+   * read). Passing a plain, already-resolved SseEvent preserves the original
+   * synchronous ordering below unchanged. Passing a Promise instead wires the
+   * live subject subscription SYNCHRONOUSLY, before awaiting it — closing the
+   * race where a run.completed published while the snapshot's DB read was
+   * still in flight was silently dropped (no Subject/subscriber existed yet
+   * to receive it) and a client that connected in that exact window stayed
+   * pinned on a stale snapshot with only heartbeats forever.
    */
-  subscribe(runId: string, snapshot?: SseEvent): Observable<MessageEvent> {
+  subscribe(
+    runId: string,
+    snapshot?: SseEvent | Promise<SseEvent | undefined>,
+  ): Observable<MessageEvent> {
     const isNew = !this.subjects.has(runId);
     if (isNew) {
       this.subjects.set(runId, new Subject<SseEvent>());
@@ -87,10 +99,11 @@ export class SseEventBus implements OnModuleDestroy {
         (this.subscriberCount.get(runId) ?? 0) + 1,
       );
 
-      // M4: deliver the current-state snapshot before wiring the live stream.
-      // If the run is already terminal (run.completed), complete immediately —
-      // there will be no further live events.
-      if (snapshot) {
+      // Original synchronous path (snapshot already resolved, or omitted):
+      // deliver it before wiring the live stream. If the run is already
+      // terminal (run.completed), complete immediately — there will be no
+      // further live events. Unchanged from pre-BUG-007 behavior.
+      if (snapshot !== undefined && !(snapshot instanceof Promise)) {
         this.log.debug(`[SSE] snapshot runId=${runId} type=${snapshot.type}`);
         subscriber.next(this.toMessageEvent(snapshot));
         if (snapshot.type === SSE_EVENT.RUN_COMPLETED) {
@@ -132,6 +145,39 @@ export class SseEventBus implements OnModuleDestroy {
           subscriber.next(this.toMessageEvent(event));
         }
       });
+
+      // EVALSVC-BUG-007: the live subject subscription above is already wired
+      // by the time we get here — synchronously, in the same tick this
+      // Observable was subscribed to. Awaiting the snapshot Promise now can
+      // no longer miss a run.completed published during the wait: if one
+      // arrives, the `next` handler above already delivered it and completed
+      // the subscriber before this callback ever runs.
+      let asyncSnapshotDelivered = false;
+      if (snapshot instanceof Promise) {
+        snapshot
+          .then((snap) => {
+            if (asyncSnapshotDelivered || subscriber.closed) return;
+            asyncSnapshotDelivered = true;
+            if (!snap) return;
+            this.log.debug(
+              `[SSE] snapshot(async) runId=${runId} type=${snap.type}`,
+            );
+            subscriber.next(this.toMessageEvent(snap));
+            if (snap.type === SSE_EVENT.RUN_COMPLETED) {
+              this.log.debug(
+                `[SSE] auto-complete(async snapshot) runId=${runId}`,
+              );
+              this.evictMaps(runId);
+              subscriber.complete();
+            }
+          })
+          .catch((e: unknown) => {
+            this.log.warn(
+              `[SSE] async snapshot rejected runId=${runId}`,
+              e as Error,
+            );
+          });
+      }
 
       return () => {
         this.log.debug(`[SSE] teardown runId=${runId}`);

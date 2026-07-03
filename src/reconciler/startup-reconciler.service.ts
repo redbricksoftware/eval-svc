@@ -130,11 +130,30 @@ export class StartupReconciler implements OnApplicationBootstrap {
    * FAILED despite 9/10 cells passing. Mirrors finalize()'s CASE here so
    * crash-recovered runs report the same status finalize() would have given
    * them.
+   *
+   * Aggregates via a plain (non-LATERAL) CTE joined on runId — Postgres
+   * rejects `FROM LATERAL (...)` correlated to the UPDATE's own target table
+   * ("invalid reference to FROM-clause entry for table r"; LATERAL
+   * correlation only works among FROM-clause items, and the target of an
+   * UPDATE is not itself a FROM-clause item). The CTE join is an INNER JOIN
+   * on "runId" — safe under this schema's invariant that every run has
+   * totalCells >= 1 (CreateTestCaseDTO.models is @ArrayMinSize(1)) and thus
+   * at least one run_cells row, so every RUNNING run reaching this WHERE
+   * clause has a matching aggregate row.
    */
   private failTerminalRuns(
     manager: EntityManager,
   ): Promise<Array<{ id: string }>> {
     return manager.query(`
+      WITH agg AS (
+        SELECT
+          "runId",
+          COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
+          COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
+          COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells"
+        FROM run_cells
+        GROUP BY "runId"
+      )
       UPDATE runs r
       SET
         "completedAt" = now(),
@@ -146,20 +165,14 @@ export class StartupReconciler implements OnApplicationBootstrap {
           WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells" THEN 'FAILED'::eval_run_status_enum
           ELSE 'COMPLETED'::eval_run_status_enum
         END
-      FROM LATERAL (
-        SELECT
-          COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
-          COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
-          COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells"
-        FROM run_cells c
-        WHERE c."runId" = r.id
-      ) agg
-      WHERE r.status = 'RUNNING'
+      FROM agg
+      WHERE r.id = agg."runId"
+        AND r.status = 'RUNNING'
         AND NOT EXISTS (
           SELECT 1 FROM run_cells c
           WHERE c."runId" = r.id AND c.status IN ('PENDING','RUNNING')
         )
-      RETURNING id
+      RETURNING r.id
     `);
   }
 }

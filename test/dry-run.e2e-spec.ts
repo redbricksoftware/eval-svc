@@ -92,6 +92,11 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
       .useValue({
         enqueueCell: jest.fn().mockResolvedValue(undefined),
         enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
+        // EVALSVC-BUG-001 (run-cells.service.ts) added a removeFinalizeJob()
+        // call to addCellAndRun(); this stub predates that fix and was
+        // missing the method, so every OLLAMA-cell POST here 500'd with
+        // "this.queueService.removeFinalizeJob is not a function".
+        removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
       })
       .compile();
 
