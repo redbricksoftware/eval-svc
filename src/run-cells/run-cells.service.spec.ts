@@ -168,9 +168,9 @@ describe('RunCellsService', () => {
       expect(emUpdate.mock.invocationCallOrder[0]).toBeLessThan(
         queueService.removeFinalizeJob.mock.invocationCallOrder[0],
       );
-      expect(queueService.removeFinalizeJob.mock.invocationCallOrder[0]).toBeLessThan(
-        queueService.enqueueCell.mock.invocationCallOrder[0],
-      );
+      expect(
+        queueService.removeFinalizeJob.mock.invocationCallOrder[0],
+      ).toBeLessThan(queueService.enqueueCell.mock.invocationCallOrder[0]);
     });
 
     it('removes the retained completed finalize job so a cell added to a just-completed run can re-finalize (EVALSVC-BUG-001)', async () => {
@@ -397,19 +397,16 @@ describe('RunCellsService', () => {
     });
 
     describe('EVALSVC-BUG-006 — rerun requires a terminal-status cell', () => {
-      it.each([
-        EvalRunCellStatusENUM.PENDING,
-        EvalRunCellStatusENUM.RUNNING,
-      ])(
+      it.each([EvalRunCellStatusENUM.PENDING, EvalRunCellStatusENUM.RUNNING])(
         'rejects with ConflictException when the cell is %s (still pending/running)',
         async (status) => {
           cellsRepo.findOne.mockResolvedValue(makeCell({ status }));
           // The UPDATE ... WHERE status IN (terminal) affects zero rows.
           cellsRepo.query.mockResolvedValue([]);
 
-          await expect(
-            service.rerun('cell-1', 'run-1'),
-          ).rejects.toBeInstanceOf(ConflictException);
+          await expect(service.rerun('cell-1', 'run-1')).rejects.toBeInstanceOf(
+            ConflictException,
+          );
 
           // No side effects on a rejected rerun.
           expect(runsService.resetForRerun).not.toHaveBeenCalled();
@@ -427,9 +424,7 @@ describe('RunCellsService', () => {
           .mockResolvedValueOnce(makeCell({ attempt: 1 }));
         cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
 
-        await expect(
-          service.rerun('cell-1', 'run-1'),
-        ).resolves.toBeDefined();
+        await expect(service.rerun('cell-1', 'run-1')).resolves.toBeDefined();
 
         expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
         expect(queueService.enqueueCell).toHaveBeenCalled();

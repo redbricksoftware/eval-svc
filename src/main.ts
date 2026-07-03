@@ -12,7 +12,6 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
-import { InternalGuard } from './guards/internal.guard.js';
 import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
 import { assertEvalInternalToken } from './config/assert-internal-token.js';
 import { installProcessGuards } from './process-guards.js';
@@ -94,7 +93,10 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
-  app.useGlobalGuards(new InternalGuard());
+  // EVALSVC-ARCH-003: InternalGuard is now registered as an APP_GUARD
+  // provider in AppModule itself (src/app.module.ts), not applied here via
+  // useGlobalGuards() — every composition of AppModule (this bootstrap AND
+  // every e2e test harness) now inherits it by construction.
 
   // H1: enable Nest lifecycle hooks so SIGTERM/SIGINT trigger onModuleDestroy /
   // onApplicationShutdown. Without this, @nestjs/bullmq's BullExplorer never

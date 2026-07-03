@@ -205,7 +205,9 @@ describe('SseEventBus', () => {
 
   describe('EVALSVC-BUG-007 — async snapshot no longer misses a live event published during the DB read', () => {
     it('delivers a live run.completed published while the async snapshot promise is still pending', async () => {
-      let resolveSnapshot!: (v: { type: string; data: unknown } | undefined) => void;
+      let resolveSnapshot!: (
+        v: { type: string; data: unknown } | undefined,
+      ) => void;
       const pendingSnapshot = new Promise<
         { type: string; data: unknown } | undefined
       >((res) => {

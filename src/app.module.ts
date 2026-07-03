@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -18,6 +19,7 @@ import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
 import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
 import { EvalSettingsModule } from './settings/eval-settings.module.js';
+import { InternalGuard } from './guards/internal.guard.js';
 
 @Module({
   imports: [
@@ -44,6 +46,20 @@ import { EvalSettingsModule } from './settings/eval-settings.module.js';
     EvalQueueModule,
     WorkersModule,
     ReconcilerModule,
+  ],
+  providers: [
+    // EVALSVC-ARCH-003/TEST-003: InternalGuard was applied only via
+    // app.useGlobalGuards(new InternalGuard()) inside src/main.ts's
+    // bootstrap() — outside the Nest module graph. Every e2e test harness
+    // builds AppModule directly via Test.createTestingModule() and never
+    // calls bootstrap(), so the guard was never present in any test
+    // composition; a regression in the guard's route-matching (or deleting
+    // this line during a future refactor) would pass every e2e suite while
+    // shipping every route unauthenticated. Registering it as an APP_GUARD
+    // provider here means it's part of the module graph itself — every
+    // composition of AppModule (production, e2e, a future alternate
+    // entrypoint) inherits it by construction.
+    { provide: APP_GUARD, useClass: InternalGuard },
   ],
 })
 export class AppModule {}

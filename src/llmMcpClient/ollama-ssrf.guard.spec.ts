@@ -148,7 +148,7 @@ describe('ollama-ssrf.guard', () => {
       nock('http://8.8.8.8:11434')
         .get('/api/tags')
         .reply(function reply() {
-          capturedHost = this.req.headers.host as string | undefined;
+          capturedHost = this.req.headers.host;
           return [200, { models: [] }];
         });
 
@@ -176,9 +176,7 @@ describe('ollama-ssrf.guard', () => {
 
     it('rejects before ever fetching when the resolved address is blocked', async () => {
       process.env.NODE_ENV = 'test';
-      lookupMock.mockResolvedValue([
-        { address: '169.254.169.254', family: 4 },
-      ]);
+      lookupMock.mockResolvedValue([{ address: '169.254.169.254', family: 4 }]);
       // No nock interceptor registered — a fetch attempt would throw
       // "Nock: Disallowed net connect", proving the guard rejects first.
       await expect(

@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
 import { SseEventBus } from '../src/sse/sse-event-bus.js';
 import { SSE_EVENT } from '../src/sse/sse-event-names.js';
+import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
 /**
@@ -136,7 +137,12 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
     const frames = await new Promise<ParsedFrame[]>((resolve, reject) => {
       const req = http.get(
         `${baseUrl}/runs/${runId}/events`,
-        { headers: { Accept: 'text/event-stream' } },
+        {
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: INTERNAL_AUTH_HEADER,
+          },
+        },
         (res) => {
           let raw = '';
           res.setEncoding('utf8');
@@ -222,7 +228,12 @@ describe('SSE delivery (GET /runs/:id/events) e2e (M14)', () => {
     const frames = await new Promise<ParsedFrame[]>((resolve, reject) => {
       const req = http.get(
         `${baseUrl}/runs/${runId}/events`,
-        { headers: { Accept: 'text/event-stream' } },
+        {
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: INTERNAL_AUTH_HEADER,
+          },
+        },
         (res) => {
           let raw = '';
           res.setEncoding('utf8');

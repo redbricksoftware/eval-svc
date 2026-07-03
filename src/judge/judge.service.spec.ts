@@ -25,7 +25,11 @@ describe('JudgeService', () => {
     // need getResolved(). Real ProviderRateLimiter is cheap and side-effect
     // free for a single acquire() call (first call in an empty window never
     // waits).
-    return new JudgeService(registry, settings as never, new ProviderRateLimiter());
+    return new JudgeService(
+      registry,
+      settings as never,
+      new ProviderRateLimiter(),
+    );
   }
 
   it('extracts equivalent + reasoning from a record_verdict tool call', async () => {

@@ -7,6 +7,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
 import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
+import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
@@ -126,6 +127,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({
         provider: EvalProviderENUM.ANTHROPIC,
         modelId: 'claude-opus-4-7',
@@ -153,6 +155,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' });
 
     expect(res.status).toBe(201);
@@ -176,6 +179,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({
         provider: EvalProviderENUM.ANTHROPIC,
         modelId: 'claude-future-99',
@@ -200,6 +204,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
 
     await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({ provider: 'NOT_A_PROVIDER', modelId: 'm' })
       .expect(400);
   });

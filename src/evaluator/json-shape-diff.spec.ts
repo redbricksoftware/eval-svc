@@ -66,10 +66,7 @@ describe('jsonShapeDiff', () => {
     });
 
     it('the mismatch is caught at a nested path, not just the root', () => {
-      const result = jsonShapeDiff(
-        { x: { a: { b: 1 } } },
-        { x: { a: 'x' } },
-      );
+      const result = jsonShapeDiff({ x: { a: { b: 1 } } }, { x: { a: 'x' } });
       expect(result.missingKeys).toContain('x.a');
       expect(result.missingKeys).toContain('x.a.b');
     });
