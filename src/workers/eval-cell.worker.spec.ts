@@ -166,6 +166,56 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
+  it('EVALSVC-BUG-003: an ERRORED (JUDGE_UNAVAILABLE) evaluator result increments erroredCells, not failedCells', async () => {
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    runsRepo.findOne
+      .mockResolvedValueOnce(makeRun())
+      .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+    cellsRepo.count.mockResolvedValueOnce(1);
+    // Simulate the evaluator mapping a judge outage to ERRORED (the fix under
+    // test) rather than FAILED — pre-fix, EvaluatorResult.status could only be
+    // PASSED|FAILED, so this shape never existed and the worker always
+    // counted a judge outage as a failedCells increment.
+    evaluator.evaluate.mockResolvedValueOnce({
+      status: EvalRunCellStatusENUM.ERRORED,
+      judgeVerdict: { equivalent: false, unavailable: true, reasoning: 'x' },
+      diffSummary: null,
+      errorCode: 'JUDGE_UNAVAILABLE',
+    });
+
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: JSON.stringify({ amount: 2400 }),
+      tokens: { in: 100, out: 50 },
+    });
+
+    await worker.process({
+      data: { cellId: 'cell-1', runId: 'run-1' },
+    } as never);
+
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cell-1' }),
+      expect.objectContaining({ status: EvalRunCellStatusENUM.ERRORED }),
+    );
+    // passedDelta=0, failedDelta=0, erroredDelta=1 — not a failedCells bump.
+    expect(runsRepo.query).toHaveBeenCalledWith(
+      expect.stringContaining('"erroredCells" = "erroredCells" + $3'),
+      [0, 0, 1, expect.any(Number), 'run-1'],
+    );
+    expect(sseEventBus.publish).toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({
+        type: 'cell.completed',
+        data: expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+        }),
+      }),
+    );
+  });
+
   it('errors the cell with INVALID_SNAPSHOT when testCaseSnapshot fails validation (M7)', async () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     // Snapshot missing required fields (systemPrompt/userPrompt/inputData).

@@ -78,6 +78,21 @@ describe('EvaluatorService', () => {
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
     });
+
+    it('EVALSVC-BUG-004: fails when a nested-object field is replaced by a scalar', async () => {
+      // Pre-fix, jsonShapeDiff only recorded this as a diffPath (which
+      // schemaOnly deliberately ignores — it gates purely on
+      // missingKeys/extraKeys), so a structurally different output PASSED.
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_SCHEMA_ONLY,
+        expectedJson: { a: { b: 1 } },
+        capturedJson: { a: 'some string' },
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: null,
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+    });
   });
 
   describe('JSON_REQUIRED_EXACT', () => {
@@ -158,6 +173,19 @@ describe('EvaluatorService', () => {
         evalType: EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
         expectedJson: { a: 1 },
         capturedJson: { a: 1, b: 2 },
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: 'judge',
+      });
+      expect(mockJudge.judge).not.toHaveBeenCalled();
+      expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+    });
+
+    it('EVALSVC-BUG-004: fails without calling judge when a nested shape is replaced by a scalar', async () => {
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+        expectedJson: { a: { b: 1 } },
+        capturedJson: { a: 'some string' },
         capturedOutput: null,
         expectedText: null,
         evalPrompt: 'judge',

@@ -41,4 +41,37 @@ describe('jsonShapeDiff', () => {
     const result = jsonShapeDiff({ a: [1, 2] }, { a: [1, 3] });
     expect(result.diffPaths).toContain('a');
   });
+
+  describe('EVALSVC-BUG-004 — nested object-vs-scalar type mismatch', () => {
+    it('a nested object replaced by a scalar registers as a missing key, not only a diffPath', () => {
+      const result = jsonShapeDiff({ a: { b: 1 } }, { a: 'x' });
+      // Pre-fix, both missingKeys and extraKeys stayed empty here (only
+      // diffPaths got 'a'), so JSON_SCHEMA_ONLY's missingKeys/extraKeys-only
+      // gate wrongly passed a structurally different output.
+      expect(result.missingKeys).toContain('a');
+      expect(result.missingKeys).toContain('a.b');
+      expect(result.diffPaths).toContain('a');
+    });
+
+    it('a scalar replaced by a nested object registers as an extra key', () => {
+      const result = jsonShapeDiff({ a: 'x' }, { a: { b: 1 } });
+      expect(result.extraKeys).toContain('a');
+      expect(result.extraKeys).toContain('a.b');
+      expect(result.diffPaths).toContain('a');
+    });
+
+    it('an empty nested object replaced by a scalar still registers (no nested keys to enumerate)', () => {
+      const result = jsonShapeDiff({ a: {} }, { a: 'x' });
+      expect(result.missingKeys).toContain('a');
+    });
+
+    it('the mismatch is caught at a nested path, not just the root', () => {
+      const result = jsonShapeDiff(
+        { x: { a: { b: 1 } } },
+        { x: { a: 'x' } },
+      );
+      expect(result.missingKeys).toContain('x.a');
+      expect(result.missingKeys).toContain('x.a.b');
+    });
+  });
 });

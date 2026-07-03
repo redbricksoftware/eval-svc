@@ -21,6 +21,26 @@ function diff(
       result.missingKeys.push(path);
     } else if (isPlainObject(expected[k]) && isPlainObject(actual[k])) {
       diff(expected[k], actual[k], path, result);
+    } else if (isPlainObject(expected[k]) !== isPlainObject(actual[k])) {
+      // EVALSVC-BUG-004: a type mismatch at this node (one side is a plain
+      // object, the other a scalar/array) previously fell only into
+      // diffPaths, which schemaOnly/exactShapeClose deliberately ignore (they
+      // gate purely on missingKeys/extraKeys). Record it as missing/extra of
+      // the object side's own key set too — `path` itself always gets an
+      // entry (so an empty nested object `{}` vs a scalar still registers),
+      // plus each nested key for a more actionable diff.
+      result.diffPaths.push(path);
+      if (isPlainObject(expected[k])) {
+        result.missingKeys.push(path);
+        for (const nestedKey of Object.keys(expected[k])) {
+          result.missingKeys.push(`${path}.${nestedKey}`);
+        }
+      } else {
+        result.extraKeys.push(path);
+        for (const nestedKey of Object.keys(actual[k] as Record<string, unknown>)) {
+          result.extraKeys.push(`${path}.${nestedKey}`);
+        }
+      }
     } else if (!jsonDeepEqual(expected[k], actual[k])) {
       result.diffPaths.push(path);
     }
