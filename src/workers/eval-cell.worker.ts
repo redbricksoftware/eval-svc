@@ -174,8 +174,31 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     }
     const snapshot: TestCaseSnapshot = snapshotParse.data;
 
-    // Mark cell as RUNNING and run as RUNNING
-    await this.cells.update(cellId, { status: EvalRunCellStatusENUM.RUNNING });
+    // EVALSVC-PERF-003: gate the RUNNING transition on the CURRENT DB status
+    // (re-checked here, not the possibly-stale `cell` read at the top of this
+    // method) rather than an unconditional update-by-id. Between that read
+    // and this write, a sibling cell's PROVIDER_AUTH_FAIL can short-circuit
+    // this exact cell to ERRORED via shortCircuitSlice's bulk UPDATE — an
+    // unconditional write here would resurrect it back to RUNNING, let the
+    // LLM call the short-circuit existed to prevent fire anyway, and then
+    // double-count via markCellTerminal (whose gate includes RUNNING).
+    // IN (PENDING, RUNNING) — not PENDING-only — because a BullMQ retry of a
+    // retriable error re-enters this method with the cell already RUNNING
+    // (BUG-002 keeps it non-terminal across retries); that write must still
+    // succeed as a no-op-equivalent reaffirmation, not be mistaken for a
+    // short-circuit.
+    const runningUpdate = await this.cells.update(
+      { id: cellId, status: In([EvalRunCellStatusENUM.PENDING, EvalRunCellStatusENUM.RUNNING]) },
+      { status: EvalRunCellStatusENUM.RUNNING },
+    );
+    if ((runningUpdate.affected ?? 0) === 0) {
+      this.log.log(
+        'Cell was concurrently short-circuited before it could start, skipping',
+        { cellId, runId },
+      );
+      return;
+    }
+
     await this.runs.update(runId, {
       status: EvalRunStatusENUM.RUNNING,
       startedAt: new Date(),
