@@ -1,4 +1,6 @@
 import { firstValueFrom, toArray } from 'rxjs';
+import { BadRequestException } from '@nestjs/common';
+import { v7 as uuidv7 } from 'uuid';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { RunsController } from './runs.controller.js';
 import type { RunsService } from './runs.service.js';
@@ -96,5 +98,56 @@ describe('RunsController M4 — SSE snapshot on subscribe', () => {
       unknown
     >;
     expect(payload.type).toBe('run.completed');
+  });
+});
+
+describe('RunsController.getLatestForTestCases — batch input validation', () => {
+  function build(getLatestForTestCases: jest.Mock): RunsController {
+    return new RunsController(
+      { getLatestForTestCases } as unknown as RunsService,
+      {} as unknown as RunCellsService,
+      {} as unknown as SseEventBus,
+    );
+  }
+
+  it('forwards a comma-separated list of valid UUIDs to the service', () => {
+    const svc = jest.fn().mockResolvedValue([]);
+    const controller = build(svc);
+    const a = uuidv7();
+    const b = uuidv7();
+
+    void controller.getLatestForTestCases(`${a}, ${b}`);
+
+    expect(svc).toHaveBeenCalledWith([a, b]);
+  });
+
+  it('400s a non-UUID testCaseId rather than 500ing on a Postgres cast (EVALSVC-BUG-012 / SEC-005)', () => {
+    const svc = jest.fn();
+    const controller = build(svc);
+
+    expect(() => controller.getLatestForTestCases('not-a-uuid')).toThrow(
+      BadRequestException,
+    );
+    expect(svc).not.toHaveBeenCalled();
+  });
+
+  it('400s an over-cap batch (EVALSVC-SEC-005)', () => {
+    const svc = jest.fn();
+    const controller = build(svc);
+    const ids = Array.from({ length: 201 }, () => uuidv7()).join(',');
+
+    expect(() => controller.getLatestForTestCases(ids)).toThrow(
+      BadRequestException,
+    );
+    expect(svc).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty result for an absent param without hitting the service', () => {
+    const svc = jest.fn().mockResolvedValue([]);
+    const controller = build(svc);
+
+    void controller.getLatestForTestCases(undefined);
+
+    expect(svc).toHaveBeenCalledWith([]);
   });
 });
