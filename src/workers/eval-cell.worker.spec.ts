@@ -170,6 +170,37 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
+  it('EVALSVC-BUG-018: a resolved-null cost persists costUsd=NULL + COST_CALC_UNAVAILABLE', async () => {
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    runsRepo.findOne
+      .mockResolvedValueOnce(makeRun())
+      .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+    cellsRepo.count.mockResolvedValueOnce(1);
+    // Unknown (provider, model) rate: calculateCost RESOLVES null (not throws) —
+    // the branch the pre-fix code let slip through with no per-cell signal.
+    costCalc.calculateCost.mockResolvedValueOnce(null);
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: JSON.stringify({ amount: 2400 }),
+      tokens: { in: 100, out: 50 },
+    });
+
+    await worker.process({
+      data: { cellId: 'cell-1', runId: 'run-1' },
+    } as never);
+
+    // Cell keeps its evaluator-derived status (PASSED) but carries a null cost
+    // AND the documented COST_CALC_UNAVAILABLE code so the under-count is visible.
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cell-1' }),
+      expect.objectContaining({
+        status: EvalRunCellStatusENUM.PASSED,
+        costUsd: null,
+        errorCode: 'COST_CALC_UNAVAILABLE',
+      }),
+    );
+  });
+
   it('EVALSVC-BUG-003: an ERRORED (JUDGE_UNAVAILABLE) evaluator result increments erroredCells, not failedCells', async () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
@@ -717,8 +748,13 @@ describe('EvalCellWorkerBase', () => {
       );
 
       // No counter increment, no cell.completed SSE, no finalize check —
-      // this attempt did not produce a real terminal outcome.
-      expect(runsRepo.query).not.toHaveBeenCalled();
+      // this attempt did not produce a real terminal outcome. (The startedAt
+      // RUNNING-transition query DOES run earlier — EVALSVC-BUG-017 — so assert
+      // specifically that the counter-increment UPDATE never fired.)
+      const counterIncrements = runsRepo.query.mock.calls.filter(([sql]) =>
+        /"completedCells" = "completedCells" \+ 1/.test(sql as string),
+      );
+      expect(counterIncrements).toHaveLength(0);
       const completedEvents = (
         sseEventBus.publish as jest.Mock
       ).mock.calls.filter(
@@ -912,8 +948,13 @@ describe('EvalCellWorkerBase', () => {
         data: { cellId: 'cell-1', runId: 'run-1' },
       } as never);
 
-      // No counter UPDATE and no cell.completed SSE because no transition happened.
-      expect(runsRepo.query).not.toHaveBeenCalled();
+      // No counter UPDATE and no cell.completed SSE because no transition
+      // happened. (The startedAt RUNNING-transition query DOES run earlier —
+      // EVALSVC-BUG-017 — so target the counter-increment UPDATE specifically.)
+      const counterIncrements = runsRepo.query.mock.calls.filter(([sql]) =>
+        /"completedCells" = "completedCells" \+ 1/.test(sql as string),
+      );
+      expect(counterIncrements).toHaveLength(0);
       const completedEvents = (
         sseEventBus.publish as jest.Mock
       ).mock.calls.filter(
@@ -988,10 +1029,43 @@ describe('EvalCellWorkerBase', () => {
       } as never);
 
       expect(mockDriver.invocations).toHaveLength(1);
-      expect(runsRepo.update).toHaveBeenCalledWith(
-        'run-1',
-        expect.objectContaining({ status: EvalRunStatusENUM.RUNNING }),
+      // EVALSVC-BUG-017 / PERF-010: the RUN-level RUNNING/startedAt transition is
+      // now a gated raw UPDATE (COALESCE startedAt + status guard), not the old
+      // unconditional runs.update-by-id.
+      const startedAtCall = runsRepo.query.mock.calls.find(([sql]) =>
+        /COALESCE\("startedAt"/.test(sql as string),
       );
+      expect(startedAtCall).toBeDefined();
+      expect(startedAtCall![1]).toEqual([
+        'run-1',
+        EvalRunStatusENUM.RUNNING,
+        expect.any(Date),
+      ]);
+      expect(runsRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('EVALSVC-BUG-017: sets startedAt via COALESCE (first-writer-wins), never a bare overwrite', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      const startedAtCall = runsRepo.query.mock.calls.find(([sql]) =>
+        /COALESCE\("startedAt"/.test(sql as string),
+      );
+      expect(startedAtCall).toBeDefined();
+      // Gated so it never resurrects a terminal run to RUNNING.
+      expect(startedAtCall![0]).toMatch(/status IN \(/);
     });
   });
 

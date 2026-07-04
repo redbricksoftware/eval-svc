@@ -207,10 +207,24 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       return;
     }
 
-    await this.runs.update(runId, {
-      status: EvalRunStatusENUM.RUNNING,
-      startedAt: new Date(),
-    });
+    // EVALSVC-BUG-017 / PERF-010: first-writer-wins startedAt. The old
+    // unconditional `runs.update(runId, { status: RUNNING, startedAt: now })`
+    // ran on EVERY cell job, so a multi-cell run recorded the LAST cell's start
+    // time (under-reporting wall-clock duration) and rewrote the hot run row N
+    // times. COALESCE preserves the first non-null startedAt; the status guard
+    // makes the write a no-op once the run is terminal (never resurrects a
+    // COMPLETED/FAILED/ABORTED run back to RUNNING).
+    await this.runs.query(
+      `UPDATE runs
+         SET status = $2::eval_run_status_enum,
+             "startedAt" = COALESCE("startedAt", $3)
+       WHERE id = $1
+         AND status IN (
+           'PENDING'::eval_run_status_enum,
+           'RUNNING'::eval_run_status_enum
+         )`,
+      [runId, EvalRunStatusENUM.RUNNING, new Date()],
+    );
     this.sseEventBus.publish(runId, {
       type: SSE_EVENT.CELL_STATUS,
       data: { cellId, status: EvalRunCellStatusENUM.RUNNING },
@@ -302,6 +316,15 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           },
         });
       } catch {
+        errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
+      }
+      // EVALSVC-BUG-018: the CostCalculator contract says a RESOLVED null (an
+      // unknown provider/model rate) must also persist costUsd=NULL WITH
+      // errorCode COST_CALC_UNAVAILABLE — previously only the throw branch above
+      // set it, so a resolved null slipped through with no per-cell signal and
+      // silently under-counted run totalCostUsd. Ollama is local/free (rateFor
+      // returns an explicit $0, never null), so exclude it defensively.
+      if (costUsd === null && cell.provider !== EvalProviderENUM.OLLAMA) {
         errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
       }
 
