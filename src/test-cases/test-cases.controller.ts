@@ -12,6 +12,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { parseLimitParam } from '../common/parse-limit-param.js';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import {
   ApiHeader,
@@ -86,7 +87,9 @@ export class TestCasesController {
       search: search || undefined,
       evalType: evalTypeFilter,
       enabledOnly: enabledOnly === 'true',
-      limit: limit ? Number(limit) : undefined,
+      // EVALSVC-BUG-015 / SEC-013: 400 on a non-integer limit instead of letting
+      // NaN reach the service clamp and TypeORM `.take(NaN)` (500 / dropped LIMIT).
+      limit: parseLimitParam(limit),
       cursor: cursor || undefined,
     });
   }

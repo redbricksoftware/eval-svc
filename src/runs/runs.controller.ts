@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -10,6 +11,7 @@ import {
   Query,
   Sse,
 } from '@nestjs/common';
+import { validate as uuidValidate } from 'uuid';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable, finalize, tap } from 'rxjs';
 import { CreateCellOnRunDTO } from '@kineticflux/shared-dto/eval/create-cell-on-run.dto';
@@ -26,6 +28,11 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<EvalRunStatusENUM> = new Set([
   EvalRunStatusENUM.FAILED,
   EvalRunStatusENUM.ABORTED,
 ]);
+
+// EVALSVC-SEC-005: cap the /runs/latest batch so a caller cannot build an
+// arbitrarily large `testCaseId IN (...)` clause. The list page fetches one
+// page of test cases at a time (<=100), so 200 is a comfortable ceiling.
+const MAX_LATEST_BATCH_IDS = 200;
 
 @ApiTags('runs')
 @Controller('runs')
@@ -52,6 +59,21 @@ export class RunsController {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    // EVALSVC-BUG-012 / SEC-005: validate + bound the batch input like every
+    // other run route. Without this, a non-UUID id reached a `uuid IN (...)`
+    // clause and raised a Postgres 22P02 cast error → unhandled 500, and an
+    // unbounded list produced an arbitrarily large IN clause. Reject both with
+    // a 400 before touching the DB.
+    if (ids.length > MAX_LATEST_BATCH_IDS) {
+      throw new BadRequestException(
+        `too many testCaseIds (max ${MAX_LATEST_BATCH_IDS})`,
+      );
+    }
+    for (const id of ids) {
+      if (!uuidValidate(id)) {
+        throw new BadRequestException(`invalid testCaseId '${id}'`);
+      }
+    }
     return this.runsService.getLatestForTestCases(ids);
   }
 

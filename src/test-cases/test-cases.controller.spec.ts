@@ -109,6 +109,20 @@ describe('TestCasesController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', () =>
     expect(service.findAll).not.toHaveBeenCalled();
   });
 
+  it('GET /test-cases rejects a non-integer limit with 400 (EVALSVC-BUG-015)', () => {
+    expect(() =>
+      controller.findAll(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'abc',
+        undefined,
+      ),
+    ).toThrow(/invalid limit/);
+    expect(service.findAll).not.toHaveBeenCalled();
+  });
+
   it('GET /test-cases/:id delegates to service.findById', async () => {
     service.findById.mockResolvedValue({ id: 'abc' });
     const result = await controller.findById('abc');

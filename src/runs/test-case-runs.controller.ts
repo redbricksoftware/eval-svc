@@ -9,6 +9,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { parseLimitParam } from '../common/parse-limit-param.js';
 import {
   ApiHeader,
   ApiOkResponse,
@@ -53,7 +54,11 @@ export class TestCaseRunsController {
     @Query('cursor') cursor: string | undefined,
   ) {
     return this.runsService.listForTestCase(id, {
-      limit: limit ? Number(limit) : undefined,
+      // EVALSVC-BUG-015 / SEC-013: the old `limit ? Number(limit) : undefined`
+      // turned `?limit=abc` into NaN, which survived the service's `?? 20` and
+      // Math.min/Math.max clamp and reached TypeORM's `.take(NaN)` → 500.
+      // parseLimitParam 400s a non-integer up front.
+      limit: parseLimitParam(limit),
       cursor: cursor || undefined,
     });
   }
