@@ -1,5 +1,7 @@
+import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { UpdateTestCaseDTO } from '@kineticflux/shared-dto/eval/test-case.dto';
@@ -198,5 +200,74 @@ describe('TestCasesService', () => {
     const created = await service.create(fixture(), 'user-1');
     await service.delete(created.id);
     await expect(service.findById(created.id)).rejects.toThrow(/not found/i);
+  });
+});
+
+// Sibling suite (no DB): the duplicate-name RACE only surfaces when two
+// concurrent creates both pass the findOne pre-check and one loses at the DB
+// unique index. That's not reproducible against a single-threaded real DB (the
+// pre-check catches the second create first), so drive it with a mock em whose
+// save() rejects with a 23505 while the pre-check returns null.
+describe('TestCasesService — duplicate-name race (EVALSVC-BUG-021)', () => {
+  function uniqueViolation(): QueryFailedError {
+    const driverError = Object.assign(
+      new Error('duplicate key value violates unique constraint'),
+      { code: '23505' },
+    );
+    return new QueryFailedError('INSERT INTO test_cases', undefined, driverError);
+  }
+
+  const dto = {
+    name: 'dup-name',
+    description: null,
+    systemPrompt: 'sys',
+    userPrompt: 'user',
+    inputData: 'input',
+    evalType: EvalTypeENUM.JSON_EXACT,
+    expectedJson: { a: 1 },
+    expectedText: null,
+    evalPrompt: null,
+    models: [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+    ],
+    fieldOverrides: null,
+    tags: [],
+    enabled: true,
+  };
+
+  function buildService(save: jest.Mock): TestCasesService {
+    const em = {
+      findOne: jest.fn().mockResolvedValue(null), // pre-check passes (race)
+      create: jest.fn((_entity: unknown, value: unknown) => value),
+      save,
+    };
+    const repo = {
+      manager: {
+        transaction: (cb: (em: unknown) => Promise<unknown>) => cb(em),
+      },
+    } as unknown as Repository<TestCaseEntity>;
+    return new TestCasesService(repo);
+  }
+
+  it('maps a 23505 unique violation on create() to a 409 (not a raw 500)', async () => {
+    const save = jest.fn().mockRejectedValue(uniqueViolation());
+    const service = buildService(save);
+
+    await expect(
+      service.create(dto as never, 'user-1'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(save).toHaveBeenCalled();
+  });
+
+  it('re-throws a non-23505 save error unchanged', async () => {
+    const other = new QueryFailedError(
+      'INSERT',
+      undefined,
+      Object.assign(new Error('boom'), { code: '23502' }),
+    );
+    const save = jest.fn().mockRejectedValue(other);
+    const service = buildService(save);
+
+    await expect(service.create(dto as never, 'user-1')).rejects.toBe(other);
   });
 });

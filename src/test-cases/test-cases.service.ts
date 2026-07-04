@@ -9,6 +9,7 @@ import {
   ArrayOverlap,
   FindOptionsWhere,
   MoreThan,
+  QueryFailedError,
   Raw,
   Repository,
 } from 'typeorm';
@@ -56,6 +57,9 @@ export class TestCasesService {
     const id = uuidv7();
 
     return this.repo.manager.transaction(async (em) => {
+      // App-level pre-check for the common case (clean 409, no wasted INSERT).
+      // The DB unique index on name is the real guard — see the 23505 catch on
+      // save() below, which closes the concurrent-create race (EVALSVC-BUG-021).
       const existing = await em.findOne(TestCaseEntity, {
         where: { name: dto.name },
       });
@@ -83,9 +87,32 @@ export class TestCasesService {
         updatedAt: now,
       });
 
-      await em.save(entity);
+      try {
+        await em.save(entity);
+      } catch (err) {
+        this.rethrowDuplicateName(err, dto.name);
+      }
       return this.toDTO(entity);
     });
+  }
+
+  /**
+   * EVALSVC-BUG-021: the name-uniqueness pre-check is a findOne inside a
+   * default-isolation transaction, so two concurrent creates (or updates) with
+   * the same name can both pass it and hit the DB unique index on
+   * test_cases.name. Map that 23505 to a 409 (the API's documented duplicate-name
+   * response) instead of surfacing a raw QueryFailedError as a 500 — mirrors
+   * RunCellsService.addCellAndRun.
+   */
+  private rethrowDuplicateName(err: unknown, name: string): never {
+    if (
+      err instanceof QueryFailedError &&
+      (err as QueryFailedError & { driverError?: { code?: string } })
+        .driverError?.code === '23505'
+    ) {
+      throw new ConflictException(`name "${name}" already in use`);
+    }
+    throw err;
   }
 
   async findById(id: string): Promise<TestCaseDTO> {
@@ -197,7 +224,11 @@ export class TestCasesService {
 
       this.applyInvariants(entity);
 
-      await em.save(entity);
+      try {
+        await em.save(entity);
+      } catch (err) {
+        this.rethrowDuplicateName(err, entity.name);
+      }
       return this.toDTO(entity);
     });
   }
