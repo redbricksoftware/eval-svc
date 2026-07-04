@@ -13,7 +13,10 @@ import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { assertEvalEncryptionKey } from './settings/crypto/eval-key-crypto.js';
-import { assertEvalInternalToken } from './config/assert-internal-token.js';
+import {
+  assertEvalInternalToken,
+  isDeployedEnv,
+} from './config/assert-internal-token.js';
 import { installProcessGuards } from './process-guards.js';
 
 /**
@@ -105,9 +108,13 @@ async function bootstrap() {
   // (and mid-flight jobs aren't drained). Must be set before listen().
   app.enableShutdownHooks();
 
-  // Swagger exposes the full API surface with no auth at /docs. Only mount it
-  // outside production so it can never be reached on the prod service.
-  if (process.env.NODE_ENV !== 'production') {
+  // Swagger exposes the full API surface with no auth at /docs (it serves via
+  // express middleware the global InternalGuard does NOT cover). Mount it only
+  // in a NON-deployed env. EVALSVC-SEC-004: the prior `!== 'production'` gate
+  // exposed the entire contract unauthenticated under NODE_ENV=staging, which
+  // assert-internal-token treats as a first-class deployed env — so staging is
+  // now excluded too.
+  if (!isDeployedEnv()) {
     const swagger = new DocumentBuilder()
       .setTitle('eval-svc')
       .setDescription('LLM mapping accuracy evaluation service')

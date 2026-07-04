@@ -5,7 +5,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 /**
  * Liveness/readiness endpoints that answer WITHOUT the internal token.
@@ -98,17 +98,19 @@ export class InternalGuard implements CanActivate {
 
     const provided = token.slice('Bearer '.length);
 
-    try {
-      const expectedBuf = Buffer.from(expectedToken, 'utf8');
-      const providedBuf = Buffer.from(provided, 'utf8');
-      if (
-        expectedBuf.length !== providedBuf.length ||
-        !timingSafeEqual(expectedBuf, providedBuf)
-      ) {
-        throw new UnauthorizedException('Invalid internal token');
-      }
-    } catch (e) {
-      if (e instanceof UnauthorizedException) throw e;
+    // EVALSVC-SEC-009: compare fixed-length SHA-256 digests, not the raw token
+    // buffers. The prior `expectedBuf.length !== providedBuf.length` short-circuit
+    // (required because timingSafeEqual throws on unequal-length inputs) made
+    // response timing distinguish "wrong length" from "right length, wrong bytes",
+    // leaking the exact byte-length of EVAL_INTERNAL_TOKEN. Digests are always 32
+    // bytes, so the comparison is length-independent and constant-time. (SHA-256
+    // collision resistance makes a false accept negligible; mirrors the MCP
+    // registry's HMAC-digest compare.)
+    const expectedDigest = createHash('sha256')
+      .update(expectedToken, 'utf8')
+      .digest();
+    const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
+    if (!timingSafeEqual(expectedDigest, providedDigest)) {
       throw new UnauthorizedException('Invalid internal token');
     }
 

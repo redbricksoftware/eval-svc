@@ -66,6 +66,18 @@ describe('InternalGuard', () => {
     expect(guard.canActivate(ctxWithHeader('Bearer tok-123'))).toBe(true);
   });
 
+  it('rejects a correct-prefix token of a different length (EVALSVC-SEC-009 — length-independent compare)', () => {
+    process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+    // Same leading bytes, shorter and longer — the digest compare must reject
+    // both without the old length short-circuit that leaked the token length.
+    expect(() => guard.canActivate(ctxWithHeader('Bearer tok-12'))).toThrow(
+      UnauthorizedException,
+    );
+    expect(() =>
+      guard.canActivate(ctxWithHeader('Bearer tok-1234')),
+    ).toThrow(UnauthorizedException);
+  });
+
   describe('public health endpoints bypass auth', () => {
     for (const path of ['/healthz', '/health', '/readyz']) {
       it(`allows ${path} without an Authorization header`, () => {
