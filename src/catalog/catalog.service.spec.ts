@@ -204,6 +204,64 @@ describe('CatalogService', () => {
     expect(ollamaAfter.models.map((m) => m.modelId)).toContain('qwen3:latest');
   });
 
+  it('re-probes the new server and never serves the old one after ollamaBaseUrl changes (EVALSVC-BUG-008)', async () => {
+    // Mutable base URL the settings stub returns — simulates an admin PATCHing
+    // settings.ollamaBaseUrl to a different Ollama server.
+    let currentBaseUrl = 'http://8.8.8.8:11434';
+    const settings = {
+      getResolved: () =>
+        Promise.resolve({
+          judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+          judgeModelId: 'claude-sonnet-4-6',
+          ollamaBaseUrl: currentBaseUrl,
+          anthropicApiKey: null,
+          openaiApiKey: null,
+          geminiApiKey: null,
+        }),
+    } as unknown as EvalSettingsService;
+
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((input) => {
+        const url = String(input);
+        const name = url.startsWith('http://8.8.8.8')
+          ? 'server-a:latest'
+          : 'server-b:latest';
+        return Promise.resolve(
+          new Response(JSON.stringify({ models: [{ name }] }), {
+            status: 200,
+          }),
+        );
+      });
+
+    try {
+      const service = new CatalogService(settings, makeRatesClient());
+
+      // 1. First probe against server A populates the cache.
+      const first = await service.getCatalog();
+      expect(
+        first.providers
+          .find((p) => p.provider === EvalProviderENUM.OLLAMA)!
+          .models.map((m) => m.modelId),
+      ).toContain('server-a:latest');
+
+      // 2. Admin re-points ollamaBaseUrl to a different server (still inside the
+      //    10-minute TTL window).
+      currentBaseUrl = 'http://9.9.9.9:11434';
+
+      // 3. The catalog must re-probe the NEW server and must NOT serve server
+      //    A's cached models (the pre-BUG-008 cache was TTL-only).
+      const second = await service.getCatalog();
+      const modelIds = second.providers
+        .find((p) => p.provider === EvalProviderENUM.OLLAMA)!
+        .models.map((m) => m.modelId);
+      expect(modelIds).toContain('server-b:latest');
+      expect(modelIds).not.toContain('server-a:latest');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('uses the DB-sourced ollamaBaseUrl when probing Ollama models', async () => {
     // EVALSVC-SEC-001: a literal IP (not a hostname) so this test exercises
     // "DB-sourced ollamaBaseUrl is honored" without depending on real DNS
