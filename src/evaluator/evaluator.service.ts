@@ -74,6 +74,18 @@ export class EvaluatorService {
       // optional extra criteria, so it is NOT asserted non-null.
       case EvalTypeENUM.TEXT_CLOSE:
         return this.textClose(expectedText!, capturedOutput, evalPrompt);
+
+      // EVALSVC-BUG-019: exhaustiveness guard. TS narrows `evalType` to `never`
+      // here today, but a shared-dto enum member added ahead of a matching case
+      // (or an old run snapshot carrying a since-removed type) would otherwise
+      // fall through and resolve this async fn to `undefined` — the worker then
+      // throws on `evalResult.status`, surfacing as an opaque UNKNOWN_ERROR. Fail
+      // with a descriptive message instead. (noFallthroughCasesInSwitch is off in
+      // this package, so this default also protects future edits.)
+      default: {
+        const exhaustive: never = evalType;
+        throw new Error(`unsupported evalType: ${String(exhaustive)}`);
+      }
     }
   }
 
