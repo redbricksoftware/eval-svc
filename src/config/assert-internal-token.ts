@@ -16,6 +16,18 @@
  */
 const DEPLOYED_ENVS = new Set(['production', 'staging']);
 
+/**
+ * True when running in a deployed environment (production or staging). The
+ * single source of truth for "is this a real deploy?" — used by both the
+ * internal-token boot check and the Swagger mount gate (EVALSVC-SEC-004) so a
+ * new deployed env only has to be added here.
+ */
+export function isDeployedEnv(
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+): boolean {
+  return DEPLOYED_ENVS.has(nodeEnv ?? '');
+}
+
 export function assertEvalInternalToken(
   nodeEnv: string | undefined = process.env.NODE_ENV,
   token: string | undefined = process.env.EVAL_INTERNAL_TOKEN,
