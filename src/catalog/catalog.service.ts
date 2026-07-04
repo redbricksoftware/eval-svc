@@ -10,6 +10,10 @@ import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { TokenSvcRatesClient } from '../costCalculator/token-svc-rates.client.js';
 
 interface CachedOllamaModels {
+  // EVALSVC-BUG-008: key the cache by the baseUrl it was fetched from. A TTL-only
+  // cache served the PREVIOUS Ollama server's models for up to 10 minutes after an
+  // admin re-pointed settings.ollamaBaseUrl. A baseUrl mismatch is now a cache miss.
+  baseUrl: string;
   models: CatalogModelDTO[];
   fetchedAt: number;
 }
@@ -141,13 +145,23 @@ export class CatalogService {
     opts: { forceRefresh?: boolean } = {},
   ): Promise<CatalogModelDTO[]> {
     const now = Date.now();
+    // EVALSVC-BUG-008: only a cache entry for THIS baseUrl is a hit; a re-pointed
+    // ollamaBaseUrl invalidates the cache even inside the TTL window.
     if (
       !opts.forceRefresh &&
       this.ollamaCache &&
+      this.ollamaCache.baseUrl === baseUrl &&
       now - this.ollamaCache.fetchedAt < OLLAMA_CACHE_TTL_MS
     ) {
       return this.ollamaCache.models;
     }
+
+    // Last-known-good fallback is only valid for the SAME server: never serve a
+    // previous baseUrl's model list after the admin re-points Ollama.
+    const staleModels =
+      this.ollamaCache && this.ollamaCache.baseUrl === baseUrl
+        ? this.ollamaCache.models
+        : [];
 
     try {
       const response = await fetchOllamaPinned(baseUrl, '/api/tags', {
@@ -155,8 +169,8 @@ export class CatalogService {
       });
       if (!response.ok) {
         this.log.warn(`Ollama /api/tags returned ${response.status}`);
-        // Keep the prior good cache on a non-OK response.
-        return this.ollamaCache?.models ?? [];
+        // Keep the prior good cache on a non-OK response (same-server only).
+        return staleModels;
       }
       const body = (await response.json()) as {
         models?: Array<{ name: string; details?: { family?: string } }>;
@@ -169,13 +183,13 @@ export class CatalogService {
         label: m.name,
         family: m.details?.family ?? undefined,
       }));
-      this.ollamaCache = { models, fetchedAt: now };
+      this.ollamaCache = { baseUrl, models, fetchedAt: now };
       return models;
     } catch (e) {
       this.log.warn(`Ollama discovery failed: ${(e as Error).message}`);
       // Transient failure: return (and keep) the last good cache rather than
-      // dropping it.
-      return this.ollamaCache?.models ?? [];
+      // dropping it — but only when it belongs to the same server (see above).
+      return staleModels;
     }
   }
 }
