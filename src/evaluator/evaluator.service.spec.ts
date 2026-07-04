@@ -339,4 +339,21 @@ describe('EvaluatorService', () => {
       expect(result.errorCode).toBeNull();
     });
   });
+
+  describe('EVALSVC-BUG-019 — unknown evalType', () => {
+    it('throws a descriptive error rather than resolving undefined', async () => {
+      await expect(
+        service.evaluate({
+          // Simulate an enum member added to shared-dto ahead of a matching
+          // case (or an old snapshot carrying a removed type).
+          evalType: 'NOT_A_REAL_TYPE' as EvalTypeENUM,
+          expectedJson: null,
+          expectedText: null,
+          evalPrompt: null,
+          capturedJson: null,
+          capturedOutput: null,
+        }),
+      ).rejects.toThrow(/unsupported evalType: NOT_A_REAL_TYPE/);
+    });
+  });
 });
