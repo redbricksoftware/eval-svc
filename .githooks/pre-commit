@@ -23,8 +23,27 @@ read_ver() { grep -m1 '"version"' | sed 's/.*"version": *"\([^"]*\)".*/\1/'; }
 staged_ver=$(git show ":$PKG" 2>/dev/null | read_ver || true)
 head_ver=$(git show "HEAD:$PKG" 2>/dev/null | read_ver || true)
 
+# Also sync package-lock.json's version fields to the bump — otherwise every
+# commit re-drifts package.json vs the lockfile by one patch. A v2/v3 lockfile
+# carries the version twice (top-level + the root packages[""] entry); both are
+# always the FIRST TWO anchored "version" lines, well before any dependency
+# entry, so a targeted offline rewrite is safe (no npm, no network). No-op when
+# the lockfile is absent or already at the target version.
+LOCK="package-lock.json"
+sync_lock() {
+  if [ -z "$1" ] || [ ! -f "$LOCK" ]; then return 0; fi
+  lock_ver=$(read_ver < "$LOCK" || true)
+  if [ "$lock_ver" = "$1" ]; then return 0; fi
+  awk -v new="$1" \
+    'c < 2 && /^[[:space:]]*"version"[[:space:]]*:/ { sub(/:[[:space:]]*"[^"]*"/, ": \"" new "\""); c++ } 1' \
+    "$LOCK" > "$LOCK.tmp" && mv "$LOCK.tmp" "$LOCK"
+  git add "$LOCK"
+  echo "pre-commit: synced package-lock.json $lock_ver -> $1" >&2
+}
+
 # A version change is already staged (manual major/minor/patch bump) -> respect it.
 if [ -n "$head_ver" ] && [ -n "$staged_ver" ] && [ "$staged_ver" != "$head_ver" ]; then
+  sync_lock "$staged_ver"
   exit 0
 fi
 
@@ -40,5 +59,6 @@ new="$maj.$min.$((pat + 1))"
 # Replace ONLY the first "version" line so all other formatting/key order is preserved.
 awk -v old="\"$cur\"" -v new="\"$new\"" '!done && index($0, "\"version\"") && index($0, old) { sub(old, new); done = 1 } 1' "$PKG" > "$PKG.tmp" && mv "$PKG.tmp" "$PKG"
 git add "$PKG"
+sync_lock "$new"
 echo "pre-commit: bumped version $cur -> $new" >&2
 exit 0
