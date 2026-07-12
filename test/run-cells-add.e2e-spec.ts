@@ -7,6 +7,8 @@ import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
 import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
+import { resetTestDb } from './bootstrap-test-app.js';
+import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
@@ -16,9 +18,9 @@ import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-ce
 // at import time, so process.env assignments inside beforeAll are too late.
 // This check fires when the file is loaded — if it throws, jest fails the suite
 // with a clear message instead of silently wiping the dev DB.
-if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+if (!isEvalTestDbName(process.env.DB_NAME)) {
   throw new Error(
-    `[run-cells-add.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
+    `[run-cells-add.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (optionally '_w<N>' suffixed per Jest worker) (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
   );
 }
 
@@ -106,12 +108,7 @@ describe('POST /runs/:id/cells (e2e)', () => {
   let ds: DataSource;
 
   beforeAll(async () => {
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    // Build the schema via migrations, NOT synchronize(true). synchronize
-    // derives DDL from entities and silently skips migrations, masking
-    // ordering bugs (memory: "TypeORM synchronize masks migration ordering").
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
+    await resetTestDb();
 
     // EVALSVC-TEST-008: stub the queue exactly like dry-run.e2e — the 201
     // happy-path test below adds an OLLAMA cell via addCellAndRun(), which

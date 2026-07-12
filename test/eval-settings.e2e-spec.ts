@@ -3,6 +3,7 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { bootstrapTestApp } from './bootstrap-test-app.js';
 import { evalDataSource } from '../src/data-source.js';
+import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 
@@ -17,9 +18,9 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
 // at import time, so process.env assignments inside beforeAll are too late.
-if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+if (!isEvalTestDbName(process.env.DB_NAME)) {
   throw new Error(
-    `[eval-settings.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
+    `[eval-settings.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (optionally '_w<N>' suffixed per Jest worker) (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
   );
 }
 

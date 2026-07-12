@@ -7,7 +7,7 @@ import { MockLLMDriver } from '../src/llmMcpClient/drivers/mock.driver.js';
 import { McpServerService } from '../src/llmMcpClient/mcpServer/mcp-server.service.js';
 import { McpSessionRegistry } from '../src/llmMcpClient/mcpServer/mcp-session.registry.js';
 import { DriverError } from '../src/llmMcpClient/errors.js';
-import { evalDataSource } from '../src/data-source.js';
+import { resetTestDb } from './bootstrap-test-app.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 
@@ -24,17 +24,7 @@ describe('CellLoop end-to-end', () => {
     // app.e2e having built the schema and left it in place, so `jest cell-loop.e2e`
     // in isolation failed AppModule boot with "relation eval_settings does not
     // exist". Now it is self-contained and order-independent.
-    const dbName = (evalDataSource.options as { database?: string }).database;
-    if (dbName !== 'kineticflux_eval_test') {
-      throw new Error(
-        `Refusing to run cell-loop e2e against database "${dbName}". Expected ` +
-          `"kineticflux_eval_test" (set NODE_ENV=test before jest imports data-source.ts).`,
-      );
-    }
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
-    await evalDataSource.destroy();
+    await resetTestDb();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],

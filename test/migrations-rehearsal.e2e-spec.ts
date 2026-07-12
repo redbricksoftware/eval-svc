@@ -46,8 +46,10 @@ describe('migrations rehearsal (fresh DB)', () => {
     // UP — surfaces ordering bugs (index before its table, enum before type).
     // Assert the EXACT migration count (not a `>= 4` floor that silently passes
     // when a migration is dropped from MIGRATIONS). This DB is shared with the
-    // other e2e suites but jest runs them serially (maxWorkers:1), so the
-    // DROP SCHEMA below cannot collide with a sibling suite.
+    // other e2e suites assigned to the SAME Jest worker (Step 3, per-worker
+    // DBs) — a worker runs one suite at a time, so the DROP SCHEMA below
+    // cannot collide with a sibling suite; suites in OTHER workers have their
+    // own separate DB entirely.
     const applied = await ds.runMigrations({ transaction: 'all' });
     expect(applied.length).toBe(MIGRATIONS.length);
 

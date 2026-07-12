@@ -7,15 +7,17 @@ import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
 import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
+import { resetTestDb } from './bootstrap-test-app.js';
+import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
 // at import time, so process.env assignments inside beforeAll are too late.
-if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+if (!isEvalTestDbName(process.env.DB_NAME)) {
   throw new Error(
-    `[dry-run.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e'.`,
+    `[dry-run.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (optionally '_w<N>' suffixed per Jest worker) (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e'.`,
   );
 }
 
@@ -68,24 +70,18 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
   let ds: DataSource;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DB_NAME = 'kineticflux_eval_test';
     // Tiny ceiling so any real prompt with a known per-token rate trips the
     // guard. Read at module-compile time by resolveHardCeilingUsd(), so it must
     // be set BEFORE Test.createTestingModule() compiles the CostCalculatorModule.
     process.env.EVAL_HARD_CEILING_MAX_USD = '0.0000001';
 
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    // Build the schema via migrations, NOT synchronize(true) (memory:
-    // "TypeORM synchronize masks migration ordering").
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
+    await resetTestDb();
 
     // Stub the queue so the OLLAMA happy-path doesn't leave a real BullMQ job
     // in the shared Redis namespace — a dangling job races other e2e suites
-    // (maxWorkers:1, but the worker processes asynchronously across suites).
-    // This suite only asserts the synchronous guard/HTTP contract, not worker
-    // execution.
+    // (the queue's Redis namespace is shared across e2e workers even though
+    // each worker now has its own DB). This suite only asserts the synchronous
+    // guard/HTTP contract, not worker execution.
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     })

@@ -8,6 +8,7 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
+import { isEvalTestDbName } from './e2e-setup.js';
 
 /**
  * EVALSVC-TEST-004 / EVALSVC-TEST-007 — the core raw-SQL state-machine writes
@@ -33,9 +34,9 @@ import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 
 process.env.EVAL_DISABLE_WORKERS = 'false';
 
-if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+if (!isEvalTestDbName(process.env.DB_NAME)) {
   throw new Error(
-    `[worker-pipeline.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
+    `[worker-pipeline.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (optionally '_w<N>' suffixed per Jest worker) (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
   );
 }
 
