@@ -9,7 +9,6 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: 'src',
   testRegex: '.*\\.spec\\.ts$',
-  maxWorkers: 1,
   // Strip the explicit `.js` we now write on every relative import back to
   // extension-less so jest's resolver finds the `.ts` source.
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
