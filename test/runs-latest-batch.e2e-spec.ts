@@ -6,14 +6,16 @@ import { DataSource } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { AppModule } from '../src/app.module.js';
 import { evalDataSource } from '../src/data-source.js';
+import { resetTestDb } from './bootstrap-test-app.js';
+import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
 // at import time, so process.env assignments inside beforeAll are too late.
-if (process.env.DB_NAME !== 'kineticflux_eval_test') {
+if (!isEvalTestDbName(process.env.DB_NAME)) {
   throw new Error(
-    `[runs-latest-batch.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
+    `[runs-latest-batch.e2e-spec] DB_NAME must be 'kineticflux_eval_test' (optionally '_w<N>' suffixed per Jest worker) (got '${process.env.DB_NAME ?? '<unset>'}'). Run via 'npm run test:e2e' or set the env var explicitly.`,
   );
 }
 
@@ -66,9 +68,7 @@ describe('GET /runs/latest (batch latest-run-per-test-case, e2e)', () => {
   let ds: DataSource;
 
   beforeAll(async () => {
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
+    await resetTestDb();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],

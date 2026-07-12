@@ -4,31 +4,17 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { applySecurityMiddleware } from './../src/main.js';
-import { evalDataSource } from './../src/data-source.js';
+import { resetTestDb } from './bootstrap-test-app.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 
 describe('AppModule (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    process.env.DB_NAME = 'kineticflux_eval_test';
-    process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'mysecretpassword';
-
     // Build the schema before AppModule boots — StartupSettingsSeeder queries
     // eval_settings on bootstrap. This spec runs first (alphabetical) so it must
     // set up its own schema rather than rely on a sibling spec having run.
-    const dbName = (evalDataSource.options as { database?: string }).database;
-    if (dbName !== 'kineticflux_eval_test') {
-      throw new Error(
-        `Refusing to run app e2e against database "${dbName}". Expected ` +
-          `"kineticflux_eval_test" (set NODE_ENV=test before jest imports data-source.ts).`,
-      );
-    }
-    if (!evalDataSource.isInitialized) await evalDataSource.initialize();
-    await evalDataSource.dropDatabase();
-    await evalDataSource.runMigrations();
-    await evalDataSource.destroy();
+    await resetTestDb();
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
