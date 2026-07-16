@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.141",
+  "version": "0.0.142",
   "type": "module",
   "description": "LLM mapping-accuracy evaluation service (kineticflux)",
   "author": "",
@@ -31,7 +31,7 @@
     "seed:dev": "NODE_OPTIONS=\"--loader ts-node/esm --no-warnings\" node scripts/seed-dev-fixtures.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.100.1",
+    "@anthropic-ai/sdk": "^0.111.0",
     "@google/genai": "^2.7.0",
     "@kineticflux/shared-dto": "github:redbricksoftware/kineticflux-shared-dto",
     "@modelcontextprotocol/sdk": "^1.29.0",
@@ -43,10 +43,10 @@
     "@nestjs/platform-express": "^11.1.24",
     "@nestjs/swagger": "^11.4.4",
     "@nestjs/typeorm": "^11.0.1",
-    "@opentelemetry/auto-instrumentations-node": "^0.76.0",
-    "@opentelemetry/exporter-trace-otlp-grpc": "^0.218.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.78.0",
+    "@opentelemetry/exporter-trace-otlp-grpc": "^0.220.0",
     "@opentelemetry/resources": "^2.7.1",
-    "@opentelemetry/sdk-node": "^0.218.0",
+    "@opentelemetry/sdk-node": "^0.220.0",
     "@opentelemetry/semantic-conventions": "^1.41.1",
     "bullmq": "^5.77.6",
     "class-transformer": "^0.5.1",
