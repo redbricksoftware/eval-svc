@@ -65,6 +65,14 @@ const jestWorkerId = process.env.JEST_WORKER_ID;
 if (jestWorkerId) {
   process.env.DB_NAME = `${EVAL_TEST_DB_BASE_NAME}_w${jestWorkerId}`;
   process.env.DB_READ_NAME = process.env.DB_NAME;
+  // Queue isolation to match: eval-queue.module.ts's buildBullRootConfig namespaces
+  // every BullMQ key under `${BULL_PREFIX ?? 'eval-svc'}:`. Without a per-worker
+  // suffix, e2e shares the 'eval-svc' prefix with a running dev eval-svc worker
+  // (and with sibling Jest workers), so either can steal the other's jobs off the
+  // same Redis instance. Suffixing here — same setupFiles guarantee as DB_NAME
+  // above — ensures this is set before eval-queue.module.ts's ConfigService reads
+  // it at Nest bootstrap.
+  process.env.BULL_PREFIX = `eval-svc-test-w${jestWorkerId}`;
 }
 
 process.env.NODE_ENV ??= 'test';

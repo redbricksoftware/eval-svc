@@ -27,9 +27,12 @@ import { isEvalTestDbName } from './e2e-setup.js';
  * MockLLMDriver is swapped into the app's real DriverRegistry singleton after
  * boot so the real worker pipeline never makes an outbound provider call.
  *
- * Uses the real dev Redis (localhost:6379, BULL_PREFIX=eval-svc — same
- * defaults every other BullMQ-touching code path in this repo uses) alongside
- * the real Postgres test DB.
+ * Uses the real dev Redis (localhost:6379), but NOT the shared BULL_PREFIX=eval-svc
+ * default: test/e2e-setup.ts suffixes BULL_PREFIX per Jest worker
+ * (`eval-svc-test-w<N>`), same as its DB_NAME/DB_READ_NAME suffixing, so this
+ * suite's real BullMQ queues never collide with a running dev eval-svc worker
+ * (or a sibling Jest worker) sharing that Redis instance — alongside the real
+ * Postgres test DB.
  */
 
 process.env.EVAL_DISABLE_WORKERS = 'false';
