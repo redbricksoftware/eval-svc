@@ -15,6 +15,11 @@ import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-ce
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
+import {
+  TERMINAL_CELL_STATUSES,
+  NON_TERMINAL_CELL_STATUSES,
+  isTerminalCellStatus,
+} from '../run-cells/cell-status.util.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { isTextEval } from '../evaluator/eval-type.util.js';
@@ -69,14 +74,28 @@ type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
  * Split into per-provider classes so each sub-queue gets its own BullMQ
  * limiter config (spec §10: Anthropic/OpenAI 50/min, Gemini 60/min, Ollama
  * unlimited). All four classes extend this base and forward to process().
+ *
+ * The injection metadata lives HERE, not on the subclasses. Each subclass
+ * declares no constructor of its own, so TypeScript emits no `design:paramtypes`
+ * for it and `Reflect.getMetadata` resolves both that and the
+ * `@Inject`/`@InjectRepository` self-declared deps up the prototype chain to
+ * this class. Keep this class decorated — the metadata is only emitted for a
+ * decorated declaration — and keep the subclasses constructor-less, or they
+ * shadow the inherited metadata with their own. One copy of a 9-dependency
+ * constructor replaces four identical pass-throughs that had to be edited in
+ * lockstep; eval-cell.worker.di.spec.ts pins the resolution.
  */
+@Injectable()
 export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   protected readonly log = new Logger(EvalCellWorkerBase.name);
 
   constructor(
+    @InjectRepository(RunCellEntity)
     protected readonly cells: Repository<RunCellEntity>,
+    @InjectRepository(RunEntity)
     protected readonly runs: Repository<RunEntity>,
     protected readonly evaluator: EvaluatorService,
+    @Inject(COST_CALCULATOR_TOKEN)
     protected readonly costCalc: CostCalculator,
     protected readonly driverRegistry: DriverRegistry,
     protected readonly sseEventBus: SseEventBus,
@@ -112,16 +131,22 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // Guard: if a sibling auth-fail already marked this cell ERRORED, skip.
     // (Spec §13.1 — short-circuit means sibling cells get marked terminal before
     // their job fires; when the job eventually runs, bail out early.)
-    const terminalStatuses: EvalRunCellStatusENUM[] = [
-      EvalRunCellStatusENUM.PASSED,
-      EvalRunCellStatusENUM.FAILED,
-      EvalRunCellStatusENUM.ERRORED,
-    ];
-    if (terminalStatuses.includes(cell.status)) {
+    if (isTerminalCellStatus(cell.status)) {
       this.log.log('Cell already in terminal status, skipping', {
         cellId,
         status: cell.status,
       });
+      // Re-check the finalize gate before bailing. A transient failure can land
+      // AFTER markCellTerminal flipped this cell terminal but BEFORE the run was
+      // finalized (the counter UPDATE, the SSE publish, or enqueueRunFinalize
+      // itself); the BullMQ retry then arrives here, and a bare return would
+      // leave a fully-terminal run stranded RUNNING until the next service
+      // restart — StartupReconciler only runs OnApplicationBootstrap.
+      // enqueueRunFinalize is idempotent (deterministic `finalize-${runId}`
+      // jobId), so re-checking costs one COUNT and can only heal.
+      if (await this.isRunTerminal(runId)) {
+        await this.queueService.enqueueRunFinalize({ runId });
+      }
       return;
     }
 
@@ -190,13 +215,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // succeed as a no-op-equivalent reaffirmation, not be mistaken for a
     // short-circuit.
     const runningUpdate = await this.cells.update(
-      {
-        id: cellId,
-        status: In([
-          EvalRunCellStatusENUM.PENDING,
-          EvalRunCellStatusENUM.RUNNING,
-        ]),
-      },
+      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       { status: EvalRunCellStatusENUM.RUNNING },
     );
     if ((runningUpdate.affected ?? 0) === 0) {
@@ -394,7 +413,11 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       }
     } catch (e) {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
-      const errorMessage = (e as Error).message;
+      // A non-Error throw (a rejected string from a provider SDK, say) has no
+      // `.message`; TypeORM drops undefined properties from update(), so the
+      // cell would land ERRORED with a NULL errorMessage — the one field an
+      // operator has to diagnose it.
+      const errorMessage = e instanceof Error ? e.message : String(e);
       const isRetriable = RETRIABLE_CODES.has(errorCode);
 
       // EVALSVC-BUG-002: mirror BullMQ's own Job#shouldRetryJob check
@@ -514,6 +537,13 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     excludeCellId: string,
   ): Promise<boolean> {
     const now = new Date();
+    // The claimable-status filter is parameterized off NON_TERMINAL_CELL_STATUSES
+    // rather than an inline ('PENDING','RUNNING') literal, so this SQL and the
+    // TypeORM gates above stay one definition (a SKIPPED sibling must not be
+    // resurrected into ERRORED, and a future non-terminal status must be).
+    const statusPlaceholders = NON_TERMINAL_CELL_STATUSES.map(
+      (_, i) => `$${6 + i}::eval_run_cell_status_enum`,
+    ).join(', ');
     const rows: Array<{ id: string }> = await this.cells.query(
       `UPDATE run_cells SET
          status = 'ERRORED'::eval_run_cell_status_enum,
@@ -523,10 +553,17 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
        WHERE "runId" = $2
          AND provider = $3::eval_provider_enum
          AND "modelId" = $4
-         AND status IN ('PENDING','RUNNING')
+         AND status IN (${statusPlaceholders})
          AND id != $5
        RETURNING id`,
-      [now, runId, provider, modelId, excludeCellId],
+      [
+        now,
+        runId,
+        provider,
+        modelId,
+        excludeCellId,
+        ...NON_TERMINAL_CELL_STATUSES,
+      ],
     );
 
     if (rows.length === 0) return false;
@@ -565,7 +602,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
   /**
    * Returns true when every cell in the run is in a terminal status
-   * (PASSED/FAILED/ERRORED). Source of truth is `run_cells`, not the cached
+   * (TERMINAL_CELL_STATUSES). Source of truth is `run_cells`, not the cached
    * counters on `runs` — `resetForRerun()` zeros those counters but doesn't
    * touch sibling cells, so a counter-based gate would never refire after a
    * per-cell rerun on a multi-cell run.
@@ -574,21 +611,14 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     const run = await this.runs.findOne({ where: { id: runId } });
     if (!run) return false;
     const terminalCount = await this.cells.count({
-      where: {
-        runId,
-        status: In([
-          EvalRunCellStatusENUM.PASSED,
-          EvalRunCellStatusENUM.FAILED,
-          EvalRunCellStatusENUM.ERRORED,
-        ]),
-      },
+      where: { runId, status: In([...TERMINAL_CELL_STATUSES]) },
     });
     return terminalCount >= run.totalCells;
   }
 
   /**
    * M2: write the cell's terminal status + result fields ONLY if the cell is
-   * still PENDING or RUNNING (i.e. this process() call is the one performing the
+   * still non-terminal (i.e. this process() call is the one performing the
    * non-terminal→terminal transition). Returns true iff a row was actually
    * updated. Callers gate the run-counter increment and the cell.completed SSE
    * on the return value, so neither a BullMQ retry nor a post-increment failure
@@ -599,13 +629,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     fields: QueryDeepPartialEntity<RunCellEntity>,
   ): Promise<boolean> {
     const res = await this.cells.update(
-      {
-        id: cellId,
-        status: In([
-          EvalRunCellStatusENUM.PENDING,
-          EvalRunCellStatusENUM.RUNNING,
-        ]),
-      },
+      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       fields,
     );
     return (res.affected ?? 0) > 0;
@@ -633,130 +657,40 @@ const CELL_CONCURRENCY = (() => {
  *   OpenAI:    50 req/min
  *   Gemini:    60 req/min
  *   Ollama:    unlimited (local service)
+ *
+ * A subclass is nothing but a queue binding, so none of them declares a
+ * constructor: Nest resolves their dependencies from EvalCellWorkerBase's
+ * (see the note there), and BullExplorer reads the @Processor/worker-options
+ * metadata off the subclass itself. eval-cell.worker.di.spec.ts pins both
+ * halves of that contract.
  */
 @Processor(EVAL_CELL_QUEUE_ANTHROPIC, {
   concurrency: CELL_CONCURRENCY,
   limiter: { max: 50, duration: 60_000 },
 })
 @Injectable()
-export class EvalCellAnthropicWorker extends EvalCellWorkerBase {
-  constructor(
-    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
-    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
-    evaluator: EvaluatorService,
-    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
-    driverRegistry: DriverRegistry,
-    sseEventBus: SseEventBus,
-    queueService: EvalCellQueueService,
-    settingsService: EvalSettingsService,
-    rateLimiter: ProviderRateLimiter,
-  ) {
-    super(
-      cells,
-      runs,
-      evaluator,
-      costCalc,
-      driverRegistry,
-      sseEventBus,
-      queueService,
-      settingsService,
-      rateLimiter,
-    );
-  }
-}
+export class EvalCellAnthropicWorker extends EvalCellWorkerBase {}
 
 @Processor(EVAL_CELL_QUEUE_OPENAI, {
   concurrency: CELL_CONCURRENCY,
   limiter: { max: 50, duration: 60_000 },
 })
 @Injectable()
-export class EvalCellOpenAIWorker extends EvalCellWorkerBase {
-  constructor(
-    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
-    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
-    evaluator: EvaluatorService,
-    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
-    driverRegistry: DriverRegistry,
-    sseEventBus: SseEventBus,
-    queueService: EvalCellQueueService,
-    settingsService: EvalSettingsService,
-    rateLimiter: ProviderRateLimiter,
-  ) {
-    super(
-      cells,
-      runs,
-      evaluator,
-      costCalc,
-      driverRegistry,
-      sseEventBus,
-      queueService,
-      settingsService,
-      rateLimiter,
-    );
-  }
-}
+export class EvalCellOpenAIWorker extends EvalCellWorkerBase {}
 
 @Processor(EVAL_CELL_QUEUE_GEMINI, {
   concurrency: CELL_CONCURRENCY,
   limiter: { max: 60, duration: 60_000 },
 })
 @Injectable()
-export class EvalCellGeminiWorker extends EvalCellWorkerBase {
-  constructor(
-    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
-    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
-    evaluator: EvaluatorService,
-    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
-    driverRegistry: DriverRegistry,
-    sseEventBus: SseEventBus,
-    queueService: EvalCellQueueService,
-    settingsService: EvalSettingsService,
-    rateLimiter: ProviderRateLimiter,
-  ) {
-    super(
-      cells,
-      runs,
-      evaluator,
-      costCalc,
-      driverRegistry,
-      sseEventBus,
-      queueService,
-      settingsService,
-      rateLimiter,
-    );
-  }
-}
+export class EvalCellGeminiWorker extends EvalCellWorkerBase {}
 
 @Processor(EVAL_CELL_QUEUE_OLLAMA, {
   concurrency: CELL_CONCURRENCY,
   // No limiter — Ollama is a local service (spec §10: "Ollama unlimited").
 })
 @Injectable()
-export class EvalCellOllamaWorker extends EvalCellWorkerBase {
-  constructor(
-    @InjectRepository(RunCellEntity) cells: Repository<RunCellEntity>,
-    @InjectRepository(RunEntity) runs: Repository<RunEntity>,
-    evaluator: EvaluatorService,
-    @Inject(COST_CALCULATOR_TOKEN) costCalc: CostCalculator,
-    driverRegistry: DriverRegistry,
-    sseEventBus: SseEventBus,
-    queueService: EvalCellQueueService,
-    settingsService: EvalSettingsService,
-    rateLimiter: ProviderRateLimiter,
-  ) {
-    super(
-      cells,
-      runs,
-      evaluator,
-      costCalc,
-      driverRegistry,
-      sseEventBus,
-      queueService,
-      settingsService,
-      rateLimiter,
-    );
-  }
-}
+export class EvalCellOllamaWorker extends EvalCellWorkerBase {}
 
 // Legacy alias kept for the spec test that imports EvalCellWorker by name.
 // Points at the Anthropic variant — unit tests mock all dependencies directly

@@ -213,6 +213,86 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     30_000,
   );
 
+  it('a SKIPPED sibling still satisfies the finalize gate, and the short-circuit UPDATE runs for real', async () => {
+    // Two raw-SQL paths in eval-cell.worker.ts that no test ever ran against a
+    // real Postgres:
+    //   1. isRunTerminal()'s terminal-status set — SKIPPED (CostGuard-drained)
+    //      was missing from it, so a run holding one could never finalize and
+    //      stayed RUNNING until the next service restart.
+    //   2. shortCircuitSlice()'s claimable-status filter, now parameterized
+    //      from NON_TERMINAL_CELL_STATUSES instead of an inline SQL literal —
+    //      only a real DB proves that statement still parses and executes.
+    // Cells are seeded directly and process() is invoked directly so the live
+    // BullMQ workers this suite boots don't race the assertions.
+    const { EvalCellAnthropicWorker } =
+      await import('../src/workers/eval-cell.worker.js');
+    const { DriverError } = await import('../src/llmMcpClient/errors.js');
+
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    const authFailCellId = uuidv7();
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-haiku-4-5' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+    ]);
+    await ds.query(
+      `INSERT INTO runs (
+           id, "testCaseId", "testCaseSnapshot", kind, status,
+           "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+           "totalCostUsd", "createdAt"
+         ) VALUES (
+           $1, $2,
+           '{"evalType":"JSON_EXACT","expectedJson":{"ok":true},"evalPrompt":null,
+             "systemPrompt":"sys","userPrompt":"user","inputData":"{}"}'::jsonb,
+           'MANUAL', 'RUNNING', 2, 0, 0, 0, 0, 0, now()
+         )`,
+      [runId, testCaseId],
+    );
+    await ds.query(
+      `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
+         VALUES ($1, $2, $3, 'claude-haiku-4-5', 'PENDING', 0, 0, 0, 0, now())`,
+      [authFailCellId, runId, EvalProviderENUM.ANTHROPIC],
+    );
+    // The CostGuard-drained sibling. It is terminal, so nothing may re-claim
+    // it and the run must be free to finalize once the other cell resolves.
+    await ds.query(
+      `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
+         VALUES ($1, $2, $3, 'claude-sonnet-4-6', 'SKIPPED', 0, 0, 0, 0, now())`,
+      [uuidv7(), runId, EvalProviderENUM.ANTHROPIC],
+    );
+
+    mockDriver.queueError(
+      new DriverError('PROVIDER_AUTH_FAIL', 'Invalid API key'),
+    );
+    const worker = app.get(EvalCellAnthropicWorker);
+    await worker.process({
+      data: { cellId: authFailCellId, runId, attempt: 0 },
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+    } as never);
+
+    const cells = await ds.query<
+      Array<{ id: string; status: string; errorCode: string | null }>
+    >(`SELECT id, status, "errorCode" FROM run_cells WHERE "runId" = $1`, [
+      runId,
+    ]);
+    const authFailCell = cells.find((c) => c.id === authFailCellId);
+    expect(authFailCell?.status).toBe(EvalRunCellStatusENUM.ERRORED);
+    expect(authFailCell?.errorCode).toBe('PROVIDER_AUTH_FAIL');
+    // The short-circuit UPDATE ran (no SQL error) and left the terminal
+    // sibling exactly as it was.
+    const skipped = cells.find((c) => c.id !== authFailCellId);
+    expect(skipped?.status).toBe(EvalRunCellStatusENUM.SKIPPED);
+    expect(skipped?.errorCode).toBeNull();
+
+    // The finalize job the worker enqueued is processed by the real finalize
+    // worker: pre-fix the SKIPPED cell never counted toward the gate, no
+    // finalize was ever enqueued, and this poll would time out with RUNNING.
+    const finalRun = await pollUntilTerminal(app, runId);
+    expect(finalRun.status).toBe(EvalRunStatusENUM.COMPLETED);
+    expect(finalRun.erroredCells).toBe(1);
+  }, 30_000);
+
   it('boot-time reconciler resolves a crash-recovered run to COMPLETED (not force-FAILED) from real run_cells rows (EVALSVC-BUG-005 regression, real SQL)', async () => {
     // Seed a run that looks like it crashed mid-flight: 9 cells PASSED, 1
     // still RUNNING (the worker was suspended mid-invoke when the process
