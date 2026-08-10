@@ -4,6 +4,10 @@ import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalCellWorkerBase } from './eval-cell.worker.js';
+import {
+  TERMINAL_CELL_STATUSES,
+  NON_TERMINAL_CELL_STATUSES,
+} from '../run-cells/cell-status.util.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { LocalCostCalculator } from '../costCalculator/local-cost-calculator.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
@@ -350,12 +354,151 @@ describe('EvalCellWorkerBase', () => {
     cellsRepo.findOne.mockResolvedValue(
       makeCell({ status: EvalRunCellStatusENUM.ERRORED }),
     );
+    // Sibling cells are still running, so the finalize re-check below is a no-op.
+    runsRepo.findOne.mockResolvedValueOnce(makeRun({ totalCells: 2 }));
+    cellsRepo.count.mockResolvedValueOnce(1);
     const job = { data: { cellId: 'cell-1', runId: 'run-1' } };
     await worker.process(job as never);
 
-    // Should not have tried to run the model or update the run
-    expect(runsRepo.findOne).not.toHaveBeenCalled();
+    // Should not have tried to run the model or write anything
+    expect(mockDriver.invocations).toHaveLength(0);
+    expect(cellsRepo.update).not.toHaveBeenCalled();
+    expect(runsRepo.query).not.toHaveBeenCalled();
     expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+  });
+
+  // The terminal-status guard used to bare-return. If a transient failure hits
+  // AFTER markCellTerminal flipped the cell terminal but BEFORE
+  // enqueueRunFinalize landed (the counter UPDATE, the SSE publish, or the
+  // enqueue itself), the BullMQ retry re-enters process(), sees a terminal cell
+  // and returns — so the finalize job for a fully-terminal run was never
+  // enqueued and the run stranded RUNNING until the next service restart
+  // (StartupReconciler is OnApplicationBootstrap only).
+  describe('already-terminal cell re-checks the finalize gate', () => {
+    it('enqueues finalize when the retry finds the cell terminal and the run complete', async () => {
+      cellsRepo.findOne.mockResolvedValue(
+        makeCell({ status: EvalRunCellStatusENUM.ERRORED }),
+      );
+      runsRepo.findOne.mockResolvedValueOnce(
+        makeRun({ totalCells: 1, completedCells: 1 }),
+      );
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+      // Healing the stranded run must not re-run the cell or re-count it:
+      // enqueueRunFinalize is idempotent via its deterministic jobId, and this
+      // path performs no writes of its own.
+      expect(mockDriver.invocations).toHaveLength(0);
+      expect(cellsRepo.update).not.toHaveBeenCalled();
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      expect(sseEventBus.publish).not.toHaveBeenCalled();
+    });
+
+    it('does NOT enqueue finalize when other cells of the run are still open', async () => {
+      cellsRepo.findOne.mockResolvedValue(
+        makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+      );
+      runsRepo.findOne.mockResolvedValueOnce(
+        makeRun({ totalCells: 3, completedCells: 1 }),
+      );
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(queueService.enqueueRunFinalize).not.toHaveBeenCalled();
+    });
+  });
+
+  // SKIPPED (CostGuard-drained) is terminal by contract — the PG enum value and
+  // the eval-svc-ui badge both exist — but it was absent from every hard-coded
+  // terminal set in this worker, so a SKIPPED cell would be re-claimed by its
+  // job and would never satisfy the finalize gate.
+  describe('SKIPPED is treated as a terminal status', () => {
+    it('does not re-run a SKIPPED cell, and still re-checks the finalize gate', async () => {
+      cellsRepo.findOne.mockResolvedValue(
+        makeCell({ status: EvalRunCellStatusENUM.SKIPPED }),
+      );
+      runsRepo.findOne.mockResolvedValueOnce(
+        makeRun({ totalCells: 1, completedCells: 1 }),
+      );
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(mockDriver.invocations).toHaveLength(0);
+      expect(cellsRepo.update).not.toHaveBeenCalled();
+      expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+        runId: 'run-1',
+      });
+    });
+
+    it('counts SKIPPED cells toward the finalize gate', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.count).toHaveBeenCalledWith({
+        where: {
+          runId: 'run-1',
+          status: In([...TERMINAL_CELL_STATUSES]),
+        },
+      });
+      expect(TERMINAL_CELL_STATUSES).toContain(EvalRunCellStatusENUM.SKIPPED);
+    });
+
+    it('short-circuits only the non-terminal siblings, never a SKIPPED one', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun({ totalCells: 3 }))
+        .mockResolvedValueOnce(makeRun({ totalCells: 3, completedCells: 2 }));
+      cellsRepo.count.mockResolvedValueOnce(2);
+      cellsRepo.query = jest.fn().mockResolvedValueOnce([{ id: 'cell-2' }]);
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest
+          .fn()
+          .mockRejectedValue(
+            new DriverError('PROVIDER_AUTH_FAIL', 'Invalid API key'),
+          ),
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      const [sql, params] = cellsRepo.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      // The status filter is parameterized from NON_TERMINAL_CELL_STATUSES
+      // rather than the old inline `IN ('PENDING','RUNNING')` literal.
+      expect(sql).not.toMatch(/IN \('PENDING'/);
+      expect(params.slice(-NON_TERMINAL_CELL_STATUSES.length)).toEqual([
+        ...NON_TERMINAL_CELL_STATUSES,
+      ]);
+      expect(params).not.toContain(EvalRunCellStatusENUM.SKIPPED);
+    });
   });
 
   describe('write-before-publish ordering', () => {
@@ -558,11 +701,7 @@ describe('EvalCellWorkerBase', () => {
       expect(cellsRepo.count).toHaveBeenCalledWith({
         where: {
           runId: 'run-1',
-          status: In([
-            EvalRunCellStatusENUM.PASSED,
-            EvalRunCellStatusENUM.FAILED,
-            EvalRunCellStatusENUM.ERRORED,
-          ]),
+          status: In([...TERMINAL_CELL_STATUSES]),
         },
       });
     });
@@ -735,10 +874,7 @@ describe('EvalCellWorkerBase', () => {
       expect(cellsRepo.update).toHaveBeenCalledWith(
         {
           id: 'cell-1',
-          status: In([
-            EvalRunCellStatusENUM.PENDING,
-            EvalRunCellStatusENUM.RUNNING,
-          ]),
+          status: In([...NON_TERMINAL_CELL_STATUSES]),
         },
         { status: EvalRunCellStatusENUM.RUNNING },
       );
@@ -888,6 +1024,36 @@ describe('EvalCellWorkerBase', () => {
       expect(cellsRepo.update).not.toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ status: EvalRunCellStatusENUM.ERRORED }),
+      );
+    });
+
+    // TypeORM's update() drops undefined properties, so reading `.message` off
+    // a non-Error throw persisted the cell as ERRORED/UNKNOWN_ERROR with a NULL
+    // errorMessage — the one field an operator has to diagnose the failure.
+    it('persists a readable errorMessage when a non-Error value is thrown', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      runsRepo.query.mockResolvedValue(undefined);
+
+      driverRegistry.register(EvalProviderENUM.ANTHROPIC, {
+        provider: EvalProviderENUM.ANTHROPIC,
+        invoke: jest.fn().mockRejectedValue('provider SDK rejected a string'),
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'UNKNOWN_ERROR',
+          errorMessage: 'provider SDK rejected a string',
+        }),
       );
     });
 
