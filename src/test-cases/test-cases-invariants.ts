@@ -1,4 +1,8 @@
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+// The canonical plain-object test the evaluator grades with (N6). Sharing it is
+// the point of evaluatorser-1-2: what the grader cannot compare, the writer must
+// not accept. It is a pure predicate — no NestJS, no DB.
+import { isPlainObject } from '../evaluator/json-deep-equal.js';
 
 export class InvariantError extends Error {
   constructor(
@@ -27,6 +31,18 @@ const REQUIRES_JUDGE = new Set<EvalTypeENUM>([
   EvalTypeENUM.RUBRIC,
 ]);
 
+// evaluatorser-1-2: types the evaluator grades by KEY SET (jsonShapeDiff), which
+// is only defined for a JSON object. A top-level array or scalar expectedJson
+// was accepted at write time and then hard-FAILED every cell of the case
+// forever. JSON_EXACT is deliberately absent — it compares by deep equality,
+// which is perfectly well-defined for arrays and scalars.
+const REQUIRES_OBJECT_EXPECTED_JSON = new Set<EvalTypeENUM>([
+  EvalTypeENUM.JSON_SCHEMA_ONLY,
+  EvalTypeENUM.JSON_REQUIRED_EXACT,
+  EvalTypeENUM.JSON_REQUIRED_CLOSE,
+  EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+]);
+
 function isPresent(v: unknown): boolean {
   return v !== null && v !== undefined;
 }
@@ -49,6 +65,17 @@ export function validateTestCaseInvariants(input: Input): void {
       throw new InvariantError(
         'expectedJson',
         `expectedJson is required when evalType is ${evalType}`,
+      );
+    }
+    // evaluatorser-1-2 (write-time half; the evaluator also stamps
+    // EXPECTED_NOT_OBJECT at grade time for rows that predate this check).
+    if (
+      REQUIRES_OBJECT_EXPECTED_JSON.has(evalType) &&
+      !isPlainObject(expectedJson)
+    ) {
+      throw new InvariantError(
+        'expectedJson',
+        `expectedJson must be a JSON object when evalType is ${evalType}`,
       );
     }
   }
@@ -78,6 +105,22 @@ export function validateTestCaseInvariants(input: Input): void {
     throw new InvariantError(
       'evalPrompt',
       `evalPrompt is required when evalType is ${evalType}`,
+    );
+  }
+
+  // evaluatorser-1-1: TEXT_CLOSE's evalPrompt is optional (the judge supplies
+  // DEFAULT_TEXT_CLOSE_PROMPT when it is absent), but a PRESENT blank string is
+  // not "absent" to a `??` — it used to reach the judge as the entire prompt
+  // template, leaving it with no closeness criteria. Absent or meaningful; never
+  // blank.
+  if (
+    evalType === EvalTypeENUM.TEXT_CLOSE &&
+    isPresent(evalPrompt) &&
+    evalPrompt!.trim() === ''
+  ) {
+    throw new InvariantError(
+      'evalPrompt',
+      'evalPrompt must not be blank when evalType is TEXT_CLOSE (omit it to use the default prompt)',
     );
   }
 
