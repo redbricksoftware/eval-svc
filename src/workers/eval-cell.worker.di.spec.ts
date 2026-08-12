@@ -116,7 +116,7 @@ describe('per-provider cell worker DI + @Processor bindings', () => {
   });
 
   it('keeps the per-provider limiter configuration (spec §10)', () => {
-    const optionsOf = (WorkerClass: unknown) =>
+    const optionsOf = (WorkerClass: typeof EvalCellWorkerBase) =>
       Reflect.getMetadata(WORKER_METADATA, WorkerClass) as {
         concurrency?: number;
         limiter?: { max: number; duration: number };

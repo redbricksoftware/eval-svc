@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.146",
+  "version": "0.0.147",
   "type": "module",
   "description": "LLM mapping-accuracy evaluation service (kineticflux)",
   "author": "",
@@ -17,7 +17,7 @@
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
     "audit:gate": "node scripts/audit-gate.mjs",
-    "test": "NODE_ENV=test DB_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest",
+    "test": "npm run typecheck && NODE_ENV=test DB_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest",
     "test:changed": "NODE_ENV=test DB_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest --changedSince=origin/main --passWithNoTests",
     "test:watch": "NODE_ENV=test DB_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:cov": "NODE_ENV=test DB_NAME=kineticflux_eval_test NODE_OPTIONS=--experimental-vm-modules jest --coverage",
