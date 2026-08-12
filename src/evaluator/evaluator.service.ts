@@ -9,6 +9,7 @@ import {
 } from '../judge/default-judge-prompt.js';
 import { isPlainObject, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
+import { EVALUATOR_ERROR_CODE } from './evaluator-error-codes.js';
 
 export interface EvaluatorInput {
   evalType: EvalTypeENUM;
@@ -31,6 +32,34 @@ export interface EvaluatorResult {
   judgeVerdict: JudgeVerdict | null;
   diffSummary: ShapeDiffResult | null;
   errorCode: string | null;
+}
+
+/**
+ * True for a string carrying actual content. Blank-vs-absent is the same thing
+ * everywhere in this file: a whitespace-only gold reference is no reference, a
+ * whitespace-only evalPrompt is no grading criteria, and a whitespace-only model
+ * output is nothing to grade.
+ */
+function hasContent(v: string | null | undefined): v is string {
+  return typeof v === 'string' && v.trim() !== '';
+}
+
+/**
+ * evaluatorser-1-6: the model under test produced nothing for a text eval. The
+ * worker passes `result.textContent ?? null` straight through (there is no
+ * JSON-parse guard on the text path, and it requests no tools, so an empty
+ * textContent is the model's whole answer) — judging it spent a paid judge call
+ * on the literal string "null" for an ambiguous verdict. FAILED, not ERRORED:
+ * an empty answer is a real failure of the model, like the worker's own
+ * MODEL_OUTPUT_INVALID_JSON.
+ */
+function noModelOutputResult(): EvaluatorResult {
+  return {
+    status: EvalRunCellStatusENUM.FAILED,
+    judgeVerdict: null,
+    diffSummary: null,
+    errorCode: EVALUATOR_ERROR_CODE.NO_MODEL_OUTPUT,
+  };
 }
 
 @Injectable()
@@ -72,8 +101,22 @@ export class EvaluatorService {
 
       // TEXT_CLOSE requires expectedText (the gold reference); evalPrompt is
       // optional extra criteria, so it is NOT asserted non-null.
+      //
+      // evaluatorser-1-5: the old `expectedText!` was a lie the moment a
+      // snapshot drifted — the worker's Zod schema defaults a missing field to
+      // null, and renderJudgePrompt stringifies that into a fenced REFERENCE of
+      // "null", so the judge systematically misgraded the cell with no error
+      // signal. Fail loudly instead, matching the BUG-019 posture below.
       case EvalTypeENUM.TEXT_CLOSE:
-        return this.textClose(expectedText!, capturedOutput, evalPrompt);
+        if (!hasContent(expectedText)) {
+          return {
+            status: EvalRunCellStatusENUM.ERRORED,
+            judgeVerdict: null,
+            diffSummary: null,
+            errorCode: EVALUATOR_ERROR_CODE.MISSING_EXPECTED_TEXT,
+          };
+        }
+        return this.textClose(expectedText, capturedOutput, evalPrompt);
 
       // EVALSVC-BUG-019: exhaustiveness guard. TS narrows `evalType` to `never`
       // here today, but a shared-dto enum member added ahead of a matching case
@@ -111,12 +154,7 @@ export class EvaluatorService {
   ): EvaluatorResult {
     // Key-set equality (recursive on objects) — no extras, no missing
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
-      return {
-        status: EvalRunCellStatusENUM.FAILED,
-        judgeVerdict: null,
-        diffSummary: null,
-        errorCode: null,
-      };
+      return this.notPlainObjectResult(expectedJson);
     }
     const diff = jsonShapeDiff(expectedJson, capturedJson);
     const passed = diff.missingKeys.length === 0 && diff.extraKeys.length === 0;
@@ -136,12 +174,7 @@ export class EvaluatorService {
   ): EvaluatorResult {
     // Subset check: every expected key must exist with exact value; extras allowed
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
-      return {
-        status: EvalRunCellStatusENUM.FAILED,
-        judgeVerdict: null,
-        diffSummary: null,
-        errorCode: null,
-      };
+      return this.notPlainObjectResult(expectedJson);
     }
     // Build diff but ignore extraKeys
     const diff = jsonShapeDiff(expectedJson, capturedJson);
@@ -163,12 +196,7 @@ export class EvaluatorService {
   ): Promise<EvaluatorResult> {
     // Required keys must exist; then judge compares values
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
-      return {
-        status: EvalRunCellStatusENUM.FAILED,
-        judgeVerdict: null,
-        diffSummary: null,
-        errorCode: null,
-      };
+      return this.notPlainObjectResult(expectedJson);
     }
     const diff = jsonShapeDiff(expectedJson, capturedJson);
     if (diff.missingKeys.length > 0) {
@@ -184,20 +212,11 @@ export class EvaluatorService {
       capturedJson,
       evalPrompt,
     );
-    return {
-      // EVALSVC-BUG-003: an unavailable judge is an infrastructure error, not
-      // a genuine FAILED verdict against the model under test.
-      status: verdict.unavailable
-        ? EvalRunCellStatusENUM.ERRORED
-        : verdict.equivalent
-          ? EvalRunCellStatusENUM.PASSED
-          : EvalRunCellStatusENUM.FAILED,
-      judgeVerdict: verdict,
-      diffSummary: diff,
-      errorCode: verdict.unavailable
-        ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
-        : null,
-    };
+    // EVALSVC-BUG-003: an unavailable judge is an infrastructure error, not a
+    // genuine FAILED verdict against the model under test. evaluatorser-1-3:
+    // that mapping lives ONLY in verdictResult now — this arm just supplies the
+    // structural diff it also has to report.
+    return this.verdictResult(verdict, diff);
   }
 
   private async exactShapeClose(
@@ -207,12 +226,7 @@ export class EvaluatorService {
   ): Promise<EvaluatorResult> {
     // Shape must match exactly (no extras, no missing), then judge compares values
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
-      return {
-        status: EvalRunCellStatusENUM.FAILED,
-        judgeVerdict: null,
-        diffSummary: null,
-        errorCode: null,
-      };
+      return this.notPlainObjectResult(expectedJson);
     }
     const diff = jsonShapeDiff(expectedJson, capturedJson);
     if (diff.missingKeys.length > 0 || diff.extraKeys.length > 0) {
@@ -228,18 +242,7 @@ export class EvaluatorService {
       capturedJson,
       evalPrompt,
     );
-    return {
-      status: verdict.unavailable
-        ? EvalRunCellStatusENUM.ERRORED
-        : verdict.equivalent
-          ? EvalRunCellStatusENUM.PASSED
-          : EvalRunCellStatusENUM.FAILED,
-      judgeVerdict: verdict,
-      diffSummary: diff,
-      errorCode: verdict.unavailable
-        ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
-        : null,
-    };
+    return this.verdictResult(verdict, diff);
   }
 
   /**
@@ -253,11 +256,14 @@ export class EvaluatorService {
     capturedOutput: string | null,
     evalPrompt: string,
   ): Promise<EvaluatorResult> {
+    if (!hasContent(capturedOutput)) return noModelOutputResult();
     const verdict = await this.judge.judge({
       expected: null,
       actual: capturedOutput,
       capturedToolName: 'eval',
-      judgePromptOverride: evalPrompt || DEFAULT_RUBRIC_PROMPT,
+      judgePromptOverride: hasContent(evalPrompt)
+        ? evalPrompt
+        : DEFAULT_RUBRIC_PROMPT,
     });
     return this.verdictResult(verdict);
   }
@@ -273,16 +279,50 @@ export class EvaluatorService {
     capturedOutput: string | null,
     evalPrompt: string | null,
   ): Promise<EvaluatorResult> {
+    if (!hasContent(capturedOutput)) return noModelOutputResult();
     const verdict = await this.judge.judge({
       expected: expectedText,
       actual: capturedOutput,
       capturedToolName: 'eval',
-      judgePromptOverride: evalPrompt ?? DEFAULT_TEXT_CLOSE_PROMPT,
+      // evaluatorser-1-1: `??` let a persisted '' through as the ENTIRE prompt
+      // template, so the judge saw the fenced values with zero criteria for what
+      // counts as "close". A blank prompt is an absent prompt.
+      judgePromptOverride: hasContent(evalPrompt)
+        ? evalPrompt
+        : DEFAULT_TEXT_CLOSE_PROMPT,
     });
     return this.verdictResult(verdict);
   }
 
-  private verdictResult(verdict: JudgeVerdict): EvaluatorResult {
+  /**
+   * evaluatorser-1-2: which side of a key-set comparison was not a JSON object.
+   * Only ever called once `isPlainObject` has already rejected one of them, so
+   * "expected is fine" implies the captured value is the offender.
+   *
+   * Stays FAILED (not ERRORED): a model emitting a top-level array IS a miss,
+   * and the run counters must keep treating it as one. The errorCode is what
+   * makes it debuggable in the UI.
+   */
+  private notPlainObjectResult(expectedJson: unknown): EvaluatorResult {
+    return {
+      status: EvalRunCellStatusENUM.FAILED,
+      judgeVerdict: null,
+      diffSummary: null,
+      errorCode: isPlainObject(expectedJson)
+        ? EVALUATOR_ERROR_CODE.CAPTURED_NOT_OBJECT
+        : EVALUATOR_ERROR_CODE.EXPECTED_NOT_OBJECT,
+    };
+  }
+
+  /**
+   * The single verdict→status/errorCode mapping (evaluatorser-1-3 collapsed the
+   * three copies). `diffSummary` is the structural diff the JSON+judge arms also
+   * report; the pure-text arms have none.
+   */
+  private verdictResult(
+    verdict: JudgeVerdict,
+    diffSummary: ShapeDiffResult | null = null,
+  ): EvaluatorResult {
     return {
       status: verdict.unavailable
         ? EvalRunCellStatusENUM.ERRORED
@@ -290,7 +330,7 @@ export class EvaluatorService {
           ? EvalRunCellStatusENUM.PASSED
           : EvalRunCellStatusENUM.FAILED,
       judgeVerdict: verdict,
-      diffSummary: null,
+      diffSummary,
       errorCode: verdict.unavailable
         ? EvalErrorCodeENUM.JUDGE_UNAVAILABLE
         : null,

@@ -71,8 +71,17 @@ export class JudgeService {
       provider === EvalProviderENUM.OLLAMA
         ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
         : undefined;
+    // evaluatorser-1-1: nullish-only (`??`) let a blank override through as the
+    // ENTIRE template, so renderJudgePrompt emitted just the injection clause
+    // plus the defensively-appended EXPECTED/ACTUAL fences — a judge call with
+    // no grading instruction at all. A blank override is no override. (The
+    // evaluator and the test-case invariant both guard this too; this is the
+    // last line of defense for any other caller.)
+    const promptOverride = req.judgePromptOverride?.trim()
+      ? req.judgePromptOverride
+      : undefined;
     const userPrompt = renderJudgePrompt(
-      req.judgePromptOverride ?? DEFAULT_JUDGE_PROMPT,
+      promptOverride ?? DEFAULT_JUDGE_PROMPT,
       {
         toolName: req.capturedToolName,
         expected: req.expected,

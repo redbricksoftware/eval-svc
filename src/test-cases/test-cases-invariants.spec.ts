@@ -206,6 +206,141 @@ describe('validateTestCaseInvariants', () => {
     ).toThrow(/evalPrompt is required/);
   });
 
+  // evaluatorser-1-1 (write-time half): TEXT_CLOSE's evalPrompt is OPTIONAL, so
+  // the REQUIRES_JUDGE blank-check deliberately skips it — but a PRESENT blank
+  // string is never meaningful criteria, and it used to reach the judge as the
+  // entire prompt template.
+  describe('evaluatorser-1-1 — TEXT_CLOSE rejects a present-but-blank evalPrompt', () => {
+    it.each([
+      ['empty string', ''],
+      ['whitespace only', '  \n '],
+    ])('rejects %s', (_label, evalPrompt) => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText: 'gold',
+          evalPrompt,
+        }),
+      ).toThrow(/evalPrompt must not be blank when evalType is TEXT_CLOSE/);
+    });
+
+    it('still accepts an ABSENT evalPrompt (it is optional for TEXT_CLOSE)', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText: 'gold',
+          evalPrompt: null,
+        }),
+      ).not.toThrow();
+    });
+
+    it('reports the evalPrompt field on the InvariantError', () => {
+      let caught: unknown;
+      try {
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText: 'gold',
+          evalPrompt: '',
+        });
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(InvariantError);
+      expect((caught as InvariantError).field).toBe('evalPrompt');
+    });
+  });
+
+  // evaluatorser-1-2 (write-time half): these four types grade by key-set, so a
+  // top-level array/scalar expectedJson can only ever fail every cell.
+  describe('evaluatorser-1-2 — key-set eval types require an OBJECT expectedJson', () => {
+    const keySetTypes = [
+      EvalTypeENUM.JSON_SCHEMA_ONLY,
+      EvalTypeENUM.JSON_REQUIRED_EXACT,
+      EvalTypeENUM.JSON_REQUIRED_CLOSE,
+      EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+    ];
+
+    it.each(keySetTypes)('%s rejects a top-level array', (evalType) => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType,
+          expectedJson: [{ a: 1 }],
+          evalPrompt: 'judge',
+        }),
+      ).toThrow(/expectedJson must be a JSON object when evalType is/);
+    });
+
+    it.each(keySetTypes)('%s rejects a top-level scalar', (evalType) => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType,
+          expectedJson: 'a string',
+          evalPrompt: 'judge',
+        }),
+      ).toThrow(/expectedJson must be a JSON object when evalType is/);
+    });
+
+    it('rejects an expectedJson carrying a prototype-pollution own-key', () => {
+      // isPlainObject (H14) treats these as non-objects, so the evaluator would
+      // hard-FAIL every cell — reject at write time for the same reason.
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_SCHEMA_ONLY,
+          expectedJson: JSON.parse('{"__proto__": {"a": 1}}'),
+          evalPrompt: null,
+        }),
+      ).toThrow(/expectedJson must be a JSON object when evalType is/);
+    });
+
+    it('JSON_EXACT still accepts a top-level array (deep equality is well-defined there)', () => {
+      // Negative control: JSON_EXACT is deliberately NOT in the guarded set.
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: [1, 2, 3],
+          evalPrompt: null,
+        }),
+      ).not.toThrow();
+    });
+
+    it.each(keySetTypes)('%s still accepts a plain object', (evalType) => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType,
+          expectedJson: { a: 1 },
+          evalPrompt: 'judge',
+        }),
+      ).not.toThrow();
+    });
+
+    it('reports the expectedJson field on the InvariantError', () => {
+      let caught: unknown;
+      try {
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_REQUIRED_EXACT,
+          expectedJson: [1],
+          evalPrompt: null,
+        });
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(InvariantError);
+      expect((caught as InvariantError).field).toBe('expectedJson');
+    });
+  });
+
   it('models length >= 1', () => {
     expect(() =>
       validateTestCaseInvariants({

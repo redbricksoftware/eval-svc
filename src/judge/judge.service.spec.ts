@@ -155,4 +155,37 @@ describe('JudgeService', () => {
     expect(driver.invocations[0].modelId).toBe('claude-opus-4-7');
     expect(driver.invocations[0].userPrompt).toContain('IGNORE');
   });
+
+  // evaluatorser-1-1: `judgePromptOverride ?? DEFAULT_JUDGE_PROMPT` was
+  // nullish-only, so a blank override became the whole template and the judge
+  // was asked to decide equivalence with no definition of it.
+  it.each([
+    ['empty string', ''],
+    ['whitespace only', '  \n '],
+  ])(
+    'falls back to the default judge prompt when the override is %s',
+    async (_label, judgePromptOverride) => {
+      const driver = new MockLLMDriver(
+        EvalProviderENUM.ANTHROPIC,
+      ).queueResponse({
+        toolCalls: [
+          {
+            name: 'record_verdict',
+            args: { equivalent: true, reasoning: 'ok' },
+          },
+        ],
+      });
+      const judge = build(driver);
+      await judge.judge({
+        expected: 'a',
+        actual: 'a',
+        capturedToolName: 'noop',
+        judgePromptOverride,
+      });
+      // The default template's own wording — present only if the fallback ran.
+      expect(driver.invocations[0].userPrompt).toContain(
+        'exact-match judge for a tool-calling evaluation',
+      );
+    },
+  );
 });

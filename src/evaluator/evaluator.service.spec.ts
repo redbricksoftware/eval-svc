@@ -340,6 +340,306 @@ describe('EvaluatorService', () => {
     });
   });
 
+  // evaluatorser-1-4: the JUDGE_UNAVAILABLE→ERRORED mapping used to be covered
+  // only through TEXT_CLOSE (verdictResult). These cover the two JSON+judge
+  // types — which must ALSO still return their structural diffSummary alongside
+  // the errorCode — and RUBRIC.
+  describe('evaluatorser-1-4 — JUDGE_UNAVAILABLE→ERRORED on the JSON judge paths', () => {
+    it('JSON_REQUIRED_CLOSE: ERRORED + JUDGE_UNAVAILABLE, diffSummary still returned', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        unavailable: true,
+        reasoning: 'JUDGE_UNAVAILABLE (PROVIDER_5XX): judge down',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+        expectedJson: { a: 1 },
+        capturedJson: { a: 2, extra: 'x' },
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: 'judge',
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+      expect(result.errorCode).toBe('JUDGE_UNAVAILABLE');
+      expect(result.diffSummary).not.toBeNull();
+      expect(result.diffSummary?.diffPaths).toContain('a');
+    });
+
+    it('JSON_EXACT_SHAPE_CLOSE: ERRORED + JUDGE_UNAVAILABLE, diffSummary still returned', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        unavailable: true,
+        reasoning: 'JUDGE_UNAVAILABLE (PROVIDER_TIMEOUT): judge timed out',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+        expectedJson: { a: 1 },
+        capturedJson: { a: 'different' },
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: 'judge',
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+      expect(result.errorCode).toBe('JUDGE_UNAVAILABLE');
+      expect(result.diffSummary).not.toBeNull();
+      expect(result.diffSummary?.diffPaths).toContain('a');
+    });
+
+    it('RUBRIC: ERRORED + JUDGE_UNAVAILABLE (no diff for a text eval)', async () => {
+      mockJudge.judge.mockResolvedValue({
+        equivalent: false,
+        unavailable: true,
+        reasoning: 'JUDGE_UNAVAILABLE (NO_VERDICT): judge did not call tool',
+      });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.RUBRIC,
+        expectedJson: null,
+        expectedText: null,
+        capturedJson: null,
+        capturedOutput: 'some output',
+        evalPrompt: 'Must mention the total.',
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+      expect(result.errorCode).toBe('JUDGE_UNAVAILABLE');
+      expect(result.diffSummary).toBeNull();
+    });
+  });
+
+  // evaluatorser-1-2: a top-level array/scalar on either side used to FAIL with
+  // diffSummary=null AND errorCode=null — indistinguishable from a content miss.
+  describe('evaluatorser-1-2 — non-plain-object payloads are explainable', () => {
+    const nonObjectTypes = [
+      EvalTypeENUM.JSON_SCHEMA_ONLY,
+      EvalTypeENUM.JSON_REQUIRED_EXACT,
+      EvalTypeENUM.JSON_REQUIRED_CLOSE,
+      EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+    ];
+
+    it.each(nonObjectTypes)(
+      '%s: array expectedJson FAILS with EXPECTED_NOT_OBJECT and never calls the judge',
+      async (evalType) => {
+        const result = await service.evaluate({
+          evalType,
+          expectedJson: [{ a: 1 }],
+          capturedJson: { a: 1 },
+          capturedOutput: null,
+          expectedText: null,
+          evalPrompt: 'judge',
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+        expect(result.errorCode).toBe('EXPECTED_NOT_OBJECT');
+        expect(mockJudge.judge).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(nonObjectTypes)(
+      '%s: array model output FAILS with CAPTURED_NOT_OBJECT and never calls the judge',
+      async (evalType) => {
+        const result = await service.evaluate({
+          evalType,
+          expectedJson: { a: 1 },
+          capturedJson: [1, 2, 3],
+          capturedOutput: null,
+          expectedText: null,
+          evalPrompt: 'judge',
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+        expect(result.errorCode).toBe('CAPTURED_NOT_OBJECT');
+        expect(mockJudge.judge).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(nonObjectTypes)(
+      '%s: scalar model output FAILS with CAPTURED_NOT_OBJECT',
+      async (evalType) => {
+        const result = await service.evaluate({
+          evalType,
+          expectedJson: { a: 1 },
+          capturedJson: 42,
+          capturedOutput: null,
+          expectedText: null,
+          evalPrompt: 'judge',
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+        expect(result.errorCode).toBe('CAPTURED_NOT_OBJECT');
+      },
+    );
+
+    it('reports EXPECTED_NOT_OBJECT (not CAPTURED_) when BOTH sides are non-objects — the test case is the root cause', async () => {
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_SCHEMA_ONLY,
+        expectedJson: 'not an object',
+        capturedJson: [1],
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: null,
+      });
+      expect(result.errorCode).toBe('EXPECTED_NOT_OBJECT');
+    });
+
+    it('JSON_EXACT still grades non-objects structurally (no guard, no errorCode)', async () => {
+      // Negative control: JSON_EXACT compares by deep equality, which is
+      // well-defined for arrays/scalars — it must NOT gain the guard.
+      const passed = await service.evaluate({
+        evalType: EvalTypeENUM.JSON_EXACT,
+        expectedJson: [1, 2],
+        capturedJson: [1, 2],
+        capturedOutput: null,
+        expectedText: null,
+        evalPrompt: null,
+      });
+      expect(passed.status).toBe(EvalRunCellStatusENUM.PASSED);
+      expect(passed.errorCode).toBeNull();
+    });
+  });
+
+  // evaluatorser-1-1: '' evalPrompt survived the nullish-only `??`, so the judge
+  // got a prompt with no grading criteria at all.
+  describe('evaluatorser-1-1 — blank evalPrompt falls back to the default prompt', () => {
+    it.each([
+      ['empty string', ''],
+      ['whitespace only', '   \n\t '],
+    ])(
+      'TEXT_CLOSE: %s evalPrompt uses DEFAULT_TEXT_CLOSE_PROMPT',
+      async (_label, evalPrompt) => {
+        mockJudge.judge.mockResolvedValue({
+          equivalent: true,
+          reasoning: 'ok',
+        });
+        await service.evaluate({
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText: 'gold',
+          capturedJson: null,
+          capturedOutput: 'gold-ish',
+          evalPrompt,
+        });
+        const call = (
+          mockJudge.judge.mock.calls[0] as [{ judgePromptOverride: string }]
+        )[0];
+        expect(call.judgePromptOverride).toContain('{{EXPECTED}}');
+        expect(call.judgePromptOverride).toContain('{{ACTUAL}}');
+      },
+    );
+
+    it('RUBRIC: whitespace-only evalPrompt uses DEFAULT_RUBRIC_PROMPT', async () => {
+      mockJudge.judge.mockResolvedValue({ equivalent: true, reasoning: 'ok' });
+      await service.evaluate({
+        evalType: EvalTypeENUM.RUBRIC,
+        expectedJson: null,
+        expectedText: null,
+        capturedJson: null,
+        capturedOutput: 'some output',
+        evalPrompt: '   ',
+      });
+      const call = (
+        mockJudge.judge.mock.calls[0] as [{ judgePromptOverride: string }]
+      )[0];
+      expect(call.judgePromptOverride).toContain('requirements judge');
+      expect(call.judgePromptOverride).toContain('{{ACTUAL}}');
+    });
+  });
+
+  // evaluatorser-1-5: a drifted snapshot (Zod defaults a missing expectedText to
+  // null) used to be graded against the literal string "null" — a silent misgrade.
+  describe('evaluatorser-1-5 — TEXT_CLOSE with no gold reference is loud', () => {
+    it.each([
+      ['null', null],
+      ['empty string', ''],
+      ['whitespace only', '  '],
+    ])(
+      'ERRORS with MISSING_EXPECTED_TEXT when expectedText is %s',
+      async (_label, expectedText) => {
+        const result = await service.evaluate({
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText,
+          capturedJson: null,
+          capturedOutput: 'some output',
+          evalPrompt: null,
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+        expect(result.errorCode).toBe('MISSING_EXPECTED_TEXT');
+        expect(mockJudge.judge).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  // evaluatorser-1-6: the worker passes capturedOutput=null straight through when
+  // the model returns no textContent; judging it burned a paid call on "null".
+  describe('evaluatorser-1-6 — no model output short-circuits before the judge', () => {
+    it.each([
+      ['null', null],
+      ['empty string', ''],
+      ['whitespace only', '\n  '],
+    ])(
+      'RUBRIC: FAILS with NO_MODEL_OUTPUT when capturedOutput is %s',
+      async (_label, capturedOutput) => {
+        const result = await service.evaluate({
+          evalType: EvalTypeENUM.RUBRIC,
+          expectedJson: null,
+          expectedText: null,
+          capturedJson: null,
+          capturedOutput,
+          evalPrompt: 'Must mention the total.',
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+        expect(result.errorCode).toBe('NO_MODEL_OUTPUT');
+        expect(mockJudge.judge).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['null', null],
+      ['empty string', ''],
+    ])(
+      'TEXT_CLOSE: FAILS with NO_MODEL_OUTPUT when capturedOutput is %s',
+      async (_label, capturedOutput) => {
+        const result = await service.evaluate({
+          evalType: EvalTypeENUM.TEXT_CLOSE,
+          expectedJson: null,
+          expectedText: 'gold',
+          capturedJson: null,
+          capturedOutput,
+          evalPrompt: null,
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+        expect(result.errorCode).toBe('NO_MODEL_OUTPUT');
+        expect(mockJudge.judge).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a broken snapshot outranks missing output — TEXT_CLOSE with neither reports MISSING_EXPECTED_TEXT', async () => {
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: null,
+        capturedJson: null,
+        capturedOutput: null,
+        evalPrompt: null,
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+      expect(result.errorCode).toBe('MISSING_EXPECTED_TEXT');
+    });
+
+    it('still judges a whitespace-padded but non-empty output', async () => {
+      // Negative control: the guard must not swallow real output.
+      mockJudge.judge.mockResolvedValue({ equivalent: true, reasoning: 'ok' });
+      const result = await service.evaluate({
+        evalType: EvalTypeENUM.TEXT_CLOSE,
+        expectedJson: null,
+        expectedText: 'gold',
+        capturedJson: null,
+        capturedOutput: '  gold  ',
+        evalPrompt: null,
+      });
+      expect(result.status).toBe(EvalRunCellStatusENUM.PASSED);
+      expect(mockJudge.judge).toHaveBeenCalledWith(
+        expect.objectContaining({ actual: '  gold  ' }),
+      );
+    });
+  });
+
   describe('EVALSVC-BUG-019 — unknown evalType', () => {
     it('throws a descriptive error rather than resolving undefined', async () => {
       await expect(
