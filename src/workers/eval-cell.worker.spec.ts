@@ -73,6 +73,12 @@ describe('EvalCellWorkerBase', () => {
   let queueService: jest.Mocked<
     Pick<EvalCellQueueService, 'enqueueRunFinalize'>
   >;
+  // EVALCELLWORK-1-4: hoisted so tests can assert getResolved's call count
+  // (once per run, not once per cell).
+  let settingsService: { getResolved: jest.Mock };
+  // EVALCELLWORK-1-5(a): hoisted so a test can spy on acquire() and assert the
+  // shared per-provider budget is consumed with the cell's provider.
+  let rateLimiter: ProviderRateLimiter;
 
   beforeEach(() => {
     mockDriver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
@@ -110,18 +116,19 @@ describe('EvalCellWorkerBase', () => {
     queueService = {
       enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
     };
-    const settingsService = {
-      getResolved() {
-        return Promise.resolve({
-          judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-          judgeModelId: 'claude-sonnet-4-6',
-          ollamaBaseUrl: 'http://localhost:11434',
-          anthropicApiKey: 'test-key',
-          openaiApiKey: null,
-          geminiApiKey: null,
-        });
-      },
+    settingsService = {
+      getResolved: jest.fn().mockResolvedValue({
+        judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+        judgeModelId: 'claude-sonnet-4-6',
+        ollamaBaseUrl: 'http://localhost:11434',
+        anthropicApiKey: 'test-key',
+        openaiApiKey: null,
+        geminiApiKey: null,
+      }),
     };
+    // Real ProviderRateLimiter is cheap/side-effect-free for these tests —
+    // a single acquire() per test never contends for a slot.
+    rateLimiter = new ProviderRateLimiter();
 
     worker = new EvalCellWorkerBase(
       cellsRepo as never,
@@ -132,9 +139,7 @@ describe('EvalCellWorkerBase', () => {
       sseEventBus as never,
       queueService as never,
       settingsService as never,
-      // Real ProviderRateLimiter is cheap/side-effect-free for these tests —
-      // a single acquire() per test never contends for a slot.
-      new ProviderRateLimiter(),
+      rateLimiter,
     );
   });
 
@@ -274,6 +279,67 @@ describe('EvalCellWorkerBase', () => {
     );
     // The model driver must never be invoked on a bad snapshot.
     expect(mockDriver.invocations).toHaveLength(0);
+  });
+
+  // EVALCELLWORK-1-5(b): the INVALID_SNAPSHOT branch's tail (counter increment,
+  // cell.completed SSE, and the isRunTerminal/finalize enqueue) was previously
+  // unasserted — a regression that dropped any of the three would ship green.
+  it('EVALCELLWORK-1-5: INVALID_SNAPSHOT increments counters, emits SSE, and enqueues finalize', async () => {
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    runsRepo.findOne
+      // Initial load: a 1-cell run with a snapshot missing required fields.
+      .mockResolvedValueOnce(
+        makeRun({
+          totalCells: 1,
+          completedCells: 0,
+          testCaseSnapshot: { evalType: EvalTypeENUM.JSON_EXACT },
+        }),
+      )
+      // isRunTerminal re-check after the cell is errored.
+      .mockResolvedValueOnce(makeRun({ totalCells: 1, completedCells: 1 }));
+    // Cells-table gate: the one cell is now terminal → finalize should fire.
+    cellsRepo.count.mockResolvedValueOnce(1);
+
+    await worker.process({
+      data: { cellId: 'cell-1', runId: 'run-1' },
+    } as never);
+
+    // Cell written ERRORED / INVALID_SNAPSHOT (gated by markCellTerminal).
+    expect(cellsRepo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cell-1' }),
+      expect.objectContaining({
+        status: EvalRunCellStatusENUM.ERRORED,
+        errorCode: 'INVALID_SNAPSHOT',
+      }),
+    );
+    expect(mockDriver.invocations).toHaveLength(0);
+
+    // (1) run counters bumped: completedCells+1 AND erroredCells+1, scoped to run-1.
+    expect(runsRepo.query).toHaveBeenCalledWith(
+      expect.stringContaining('"erroredCells" = "erroredCells" + 1'),
+      ['run-1'],
+    );
+
+    // (2) cell.completed SSE emitted with erroredDelta=1 (and zero cost/pass/fail).
+    const completedCall = (sseEventBus.publish as jest.Mock).mock.calls.find(
+      ([, ev]: [string, { type: string }]) => ev.type === 'cell.completed',
+    ) as [string, { type: string; data: Record<string, unknown> }] | undefined;
+    expect(completedCall).toBeDefined();
+    expect(completedCall![0]).toBe('run-1');
+    expect(completedCall![1].data).toEqual({
+      cellId: 'cell-1',
+      status: EvalRunCellStatusENUM.ERRORED,
+      passedDelta: 0,
+      failedDelta: 0,
+      erroredDelta: 1,
+      costDelta: 0,
+    });
+
+    // (3) run is now terminal → finalize enqueued exactly once.
+    expect(queueService.enqueueRunFinalize).toHaveBeenCalledWith({
+      runId: 'run-1',
+    });
+    expect(queueService.enqueueRunFinalize).toHaveBeenCalledTimes(1);
   });
 
   it('marks cell as FAILED when model output is not valid JSON', async () => {
@@ -1202,10 +1268,15 @@ describe('EvalCellWorkerBase', () => {
         /COALESCE\("startedAt"/.test(sql as string),
       );
       expect(startedAtCall).toBeDefined();
+      // EVALCELLWORK-1-2: the IN-list PENDING/RUNNING statuses are now bound
+      // params (off the enum) rather than SQL literals, so they trail the
+      // status/startedAt params.
       expect(startedAtCall![1]).toEqual([
         'run-1',
         EvalRunStatusENUM.RUNNING,
         expect.any(Date),
+        EvalRunStatusENUM.PENDING,
+        EvalRunStatusENUM.RUNNING,
       ]);
       expect(runsRepo.update).not.toHaveBeenCalled();
     });
@@ -1232,6 +1303,121 @@ describe('EvalCellWorkerBase', () => {
       expect(startedAtCall).toBeDefined();
       // Gated so it never resurrects a terminal run to RUNNING.
       expect(startedAtCall![0]).toMatch(/status IN \(/);
+    });
+  });
+
+  // EVALSVC-PERF-001: the model-under-test call must consume a slot from the
+  // SAME shared per-provider budget the judge draws on, so total provider request
+  // volume never exceeds the cap. The spec built a real ProviderRateLimiter but
+  // never asserted acquire() actually fires for the cell's provider.
+  describe('EVALCELLWORK-1-5(a) — shared rate-limiter acquire', () => {
+    it('acquires a slot with the cell provider before invoking the model', async () => {
+      const acquireSpy = jest.spyOn(rateLimiter, 'acquire');
+      const invokeSpy = jest.spyOn(mockDriver, 'invoke');
+      cellsRepo.findOne.mockResolvedValue(makeCell()); // provider ANTHROPIC
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      // Dropping the acquire would let real request volume exceed the per-provider
+      // cap. Assert it fired exactly once with the cell's provider...
+      expect(acquireSpy).toHaveBeenCalledWith(EvalProviderENUM.ANTHROPIC);
+      expect(acquireSpy).toHaveBeenCalledTimes(1);
+      // ...and strictly BEFORE the model call (throttle precedes egress).
+      expect(invokeSpy).toHaveBeenCalledTimes(1);
+      expect(acquireSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        invokeSpy.mock.invocationCallOrder[0],
+      );
+    });
+  });
+
+  // EVALCELLWORK-1-4: getResolved() does an uncached findOne + AES-decrypt of
+  // every provider key on each call. Resolving once PER RUN (shared across the
+  // run's cells) instead of once per cell removes N-1 reads+decrypts per run and
+  // gives every cell a consistent settings snapshot. The cache is keyed by runId
+  // and released at finalize, so it never serves one run's snapshot to another.
+  describe('EVALCELLWORK-1-4 — settings resolved once per run', () => {
+    it('resolves a single time across all cells of one run', async () => {
+      // 2-cell run: after cell-1 only one of two cells is terminal, so the run
+      // is NOT finalized and the cached snapshot is kept for cell-2 (no second
+      // findOne + decrypt).
+      cellsRepo.findOne
+        .mockResolvedValueOnce(makeCell({ id: 'cell-1' }))
+        .mockResolvedValueOnce(makeCell({ id: 'cell-2' }));
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 })) // cell-1 load
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // isRunTerminal after cell-1
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // cell-2 load
+        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 2 })); // isRunTerminal after cell-2
+      cellsRepo.count
+        .mockResolvedValueOnce(1) // gate after cell-1 → not terminal (snapshot retained)
+        .mockResolvedValueOnce(2); // gate after cell-2 → terminal
+
+      for (let i = 0; i < 2; i++) {
+        mockDriver.queueResponse({
+          toolCalls: [],
+          textContent: JSON.stringify({ amount: 2400 }),
+          tokens: { in: 100, out: 50 },
+        });
+      }
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+      await worker.process({
+        data: { cellId: 'cell-2', runId: 'run-1' },
+      } as never);
+
+      // The regression guard: ONE resolve for the whole run. Pre-fix this was 2
+      // (once per cell) — reverting the per-run cache reds this exact assertion.
+      expect(settingsService.getResolved).toHaveBeenCalledTimes(1);
+    });
+
+    it('resolves independently per run — no cross-run cache leak', async () => {
+      // A 1-cell run-1 finalizes (evicting its snapshot), then a 1-cell run-2
+      // must re-resolve rather than reuse run-1's snapshot. Proves the cache is
+      // keyed by runId and released at finalize, not a process-global single value.
+      cellsRepo.findOne
+        .mockResolvedValueOnce(makeCell({ id: 'cell-1', runId: 'run-1' }))
+        .mockResolvedValueOnce(makeCell({ id: 'cell-2', runId: 'run-2' }));
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun({ id: 'run-1', totalCells: 1 }))
+        .mockResolvedValueOnce(
+          makeRun({ id: 'run-1', totalCells: 1, completedCells: 1 }),
+        )
+        .mockResolvedValueOnce(makeRun({ id: 'run-2', totalCells: 1 }))
+        .mockResolvedValueOnce(
+          makeRun({ id: 'run-2', totalCells: 1, completedCells: 1 }),
+        );
+      cellsRepo.count.mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+
+      for (let i = 0; i < 2; i++) {
+        mockDriver.queueResponse({
+          toolCalls: [],
+          textContent: JSON.stringify({ amount: 2400 }),
+          tokens: { in: 100, out: 50 },
+        });
+      }
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+      await worker.process({
+        data: { cellId: 'cell-2', runId: 'run-2' },
+      } as never);
+
+      // One resolve per distinct run — never a shared stale snapshot.
+      expect(settingsService.getResolved).toHaveBeenCalledTimes(2);
     });
   });
 
