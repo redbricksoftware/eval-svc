@@ -26,11 +26,14 @@ import { isTextEval } from '../evaluator/eval-type.util.js';
 import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError } from '../llmMcpClient/errors.js';
+import { DriverError, type DriverErrorCode } from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
-import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import {
+  apiKeyForProvider,
+  type EvalSettingsResolved,
+} from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,
@@ -52,6 +55,12 @@ const RETRIABLE_CODES = new Set([
   'CONNECTION_REFUSED',
   'MCP_SESSION_LOST',
 ]);
+
+// EVALCELLWORK-1-2: single-source the PROVIDER_AUTH_FAIL error code so the
+// catch-path comparison AND the short-circuit UPDATE's SQL both reference one
+// value. Typed as DriverErrorCode, so a rename of that union member surfaces
+// here as a compile error instead of silently drifting from the SQL literal.
+const PROVIDER_AUTH_FAIL_CODE: DriverErrorCode = 'PROVIDER_AUTH_FAIL';
 
 // M7: Zod schema for the run's testCaseSnapshot jsonb. Validated at the worker
 // boundary (was an unchecked `as TestCaseSnapshot`) so shape drift surfaces as
@@ -88,6 +97,21 @@ type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 @Injectable()
 export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   protected readonly log = new Logger(EvalCellWorkerBase.name);
+
+  // EVALCELLWORK-1-4: per-run cache of the resolved eval settings. The settings
+  // are a global singleton, but getResolved() does an uncached findOne + AES
+  // decrypt of every provider key on EVERY call — once per cell, i.e. N times
+  // per run. Cache the resolved promise keyed by runId so a run's cells share a
+  // single resolve (one read + decrypt) AND a consistent settings snapshot. The
+  // entry is evicted when the run finalizes (finalizeRun), keeping the map
+  // short-lived and forcing a re-run of the same runId to re-resolve fresh — the
+  // key is per-run precisely so one run can never serve a stale snapshot to
+  // another. A rejected resolve is dropped (not cached) so a transient failure
+  // on the first cell does not poison the whole run.
+  private readonly resolvedSettingsByRun = new Map<
+    string,
+    Promise<EvalSettingsResolved>
+  >();
 
   constructor(
     @InjectRepository(RunCellEntity)
@@ -145,7 +169,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // enqueueRunFinalize is idempotent (deterministic `finalize-${runId}`
       // jobId), so re-checking costs one COUNT and can only heal.
       if (await this.isRunTerminal(runId)) {
-        await this.queueService.enqueueRunFinalize({ runId });
+        await this.finalizeRun(runId);
       }
       return;
     }
@@ -195,7 +219,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         });
       }
       if (await this.isRunTerminal(runId)) {
-        await this.queueService.enqueueRunFinalize({ runId });
+        await this.finalizeRun(runId);
       }
       return;
     }
@@ -234,15 +258,25 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // makes the write a no-op once the run is terminal (never resurrects a
     // COMPLETED/FAILED/ABORTED run back to RUNNING).
     await this.runs.query(
+      // EVALCELLWORK-1-2: the IN-list statuses are bound as parameters off the
+      // TS enum (matching the sibling `status = $2` cast) rather than inlined as
+      // 'PENDING'/'RUNNING' SQL literals, so an enum-member rename propagates
+      // here at compile time instead of silently breaking the WHERE match.
       `UPDATE runs
          SET status = $2::eval_run_status_enum,
              "startedAt" = COALESCE("startedAt", $3)
        WHERE id = $1
          AND status IN (
-           'PENDING'::eval_run_status_enum,
-           'RUNNING'::eval_run_status_enum
+           $4::eval_run_status_enum,
+           $5::eval_run_status_enum
          )`,
-      [runId, EvalRunStatusENUM.RUNNING, new Date()],
+      [
+        runId,
+        EvalRunStatusENUM.RUNNING,
+        new Date(),
+        EvalRunStatusENUM.PENDING,
+        EvalRunStatusENUM.RUNNING,
+      ],
     );
     this.sseEventBus.publish(runId, {
       type: SSE_EVENT.CELL_STATUS,
@@ -255,7 +289,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys —
       // never log it (or a caught error's `cause`) raw; see the warning on
       // EvalSettingsService.getResolved().
-      const resolved = await this.settingsService.getResolved();
+      // EVALCELLWORK-1-4: resolve once per run (shared across this run's cells),
+      // not once per cell — see resolvedSettingsByRun.
+      const resolved = await this.getResolvedSettingsForRun(runId);
       const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
       const baseUrl =
         cell.provider === EvalProviderENUM.OLLAMA
@@ -409,7 +445,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // N-1 cells in their previous terminal state without their counts being
       // re-included. The cells table is the source of truth.
       if (await this.isRunTerminal(runId)) {
-        await this.queueService.enqueueRunFinalize({ runId });
+        await this.finalizeRun(runId);
       }
     } catch (e) {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
@@ -486,7 +522,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // re-check the finalize gate below in that case — doing so would double-enqueue
       // and produce two finalize jobs for the same run (H2 fix).
       let sliceEnqueuedFinalize = false;
-      if (errorCode === 'PROVIDER_AUTH_FAIL') {
+      if (errorCode === PROVIDER_AUTH_FAIL_CODE) {
         sliceEnqueuedFinalize = await this.shortCircuitSlice(
           runId,
           cell.provider,
@@ -498,7 +534,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // Re-check finalize gate after the current cell's counter update, but only
       // if the short-circuit path didn't already enqueue it.
       if (!sliceEnqueuedFinalize && (await this.isRunTerminal(runId))) {
-        await this.queueService.enqueueRunFinalize({ runId });
+        await this.finalizeRun(runId);
       }
 
       // Reaching here means attempts are exhausted (or the error was never
@@ -537,17 +573,25 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     excludeCellId: string,
   ): Promise<boolean> {
     const now = new Date();
-    // The claimable-status filter is parameterized off NON_TERMINAL_CELL_STATUSES
-    // rather than an inline ('PENDING','RUNNING') literal, so this SQL and the
-    // TypeORM gates above stay one definition (a SKIPPED sibling must not be
-    // resurrected into ERRORED, and a future non-terminal status must be).
+    // EVALCELLWORK-1-2: the SET-clause enum values (ERRORED cell status,
+    // PROVIDER_AUTH_FAIL error code) are bound as parameters off their TS
+    // constants — matching the sibling `provider = $3::eval_provider_enum`
+    // cast — instead of inlined as SQL string literals, so an enum-member (or
+    // DriverErrorCode) rename propagates here at compile time. The variadic
+    // NON_TERMINAL_CELL_STATUSES filter stays at the TAIL of the params array
+    // (scalars $1-$7 first, status list $8+) so `params.slice(-N)` still isolates
+    // it: this SQL and the TypeORM gates above stay one definition (a SKIPPED
+    // sibling must not be resurrected into ERRORED, and a future non-terminal
+    // status must be).
+    const erroredStatusParam = `$6::eval_run_cell_status_enum`;
+    const errorCodeParam = `$7`;
     const statusPlaceholders = NON_TERMINAL_CELL_STATUSES.map(
-      (_, i) => `$${6 + i}::eval_run_cell_status_enum`,
+      (_, i) => `$${8 + i}::eval_run_cell_status_enum`,
     ).join(', ');
     const rows: Array<{ id: string }> = await this.cells.query(
       `UPDATE run_cells SET
-         status = 'ERRORED'::eval_run_cell_status_enum,
-         "errorCode" = 'PROVIDER_AUTH_FAIL',
+         status = ${erroredStatusParam},
+         "errorCode" = ${errorCodeParam},
          "errorMessage" = 'Provider auth failed; sibling cell short-circuited the slice.',
          "completedAt" = $1
        WHERE "runId" = $2
@@ -562,6 +606,8 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         provider,
         modelId,
         excludeCellId,
+        EvalRunCellStatusENUM.ERRORED,
+        PROVIDER_AUTH_FAIL_CODE,
         ...NON_TERMINAL_CELL_STATUSES,
       ],
     );
@@ -594,7 +640,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
     // Re-check finalize gate once after all siblings are marked.
     if (await this.isRunTerminal(runId)) {
-      await this.queueService.enqueueRunFinalize({ runId });
+      await this.finalizeRun(runId);
       return true;
     }
     return false;
@@ -633,6 +679,40 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       fields,
     );
     return (res.affected ?? 0) > 0;
+  }
+
+  /**
+   * EVALCELLWORK-1-4: resolve the eval settings ONCE per run, memoized by runId,
+   * so every cell of a run shares a single findOne + AES-decrypt and a
+   * consistent settings snapshot instead of re-reading + re-decrypting per cell.
+   * A rejected resolve is not retained, so a transient failure on the first cell
+   * does not poison siblings/retries of the same run.
+   */
+  private getResolvedSettingsForRun(
+    runId: string,
+  ): Promise<EvalSettingsResolved> {
+    let pending = this.resolvedSettingsByRun.get(runId);
+    if (!pending) {
+      pending = this.settingsService.getResolved().catch((err: unknown) => {
+        this.resolvedSettingsByRun.delete(runId);
+        throw err;
+      });
+      this.resolvedSettingsByRun.set(runId, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Enqueue the run's finalize job and drop its cached settings snapshot. Once a
+   * run is terminal no further cell of it will run, so its per-run entry is
+   * released here (EVALCELLWORK-1-4) — this keeps resolvedSettingsByRun
+   * short-lived and forces a re-run of the same runId to re-resolve fresh
+   * settings. enqueueRunFinalize stays idempotent (deterministic jobId), so
+   * evicting first is safe.
+   */
+  private async finalizeRun(runId: string): Promise<void> {
+    this.resolvedSettingsByRun.delete(runId);
+    await this.queueService.enqueueRunFinalize({ runId });
   }
 }
 
