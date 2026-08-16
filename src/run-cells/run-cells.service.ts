@@ -9,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, QueryFailedError, Repository } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
+import { z } from 'zod';
 import { RunCellDTO } from '@kineticflux/shared-dto/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
@@ -17,15 +18,43 @@ import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { RunsService } from '../runs/runs.service.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
-import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
 import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import { returningRows } from '../common/returning-rows.js';
 
+// runcellsserv-1-2: the filter params come off the wire pre-validated by the
+// controller's ParseEnumPipe, so type them AS their enums here (a compile-time
+// boundary) rather than plain strings the service `as`-casts. `listForRun` also
+// runtime-narrows them (defense-in-depth for any non-HTTP caller).
 export interface ListForRunOpts {
-  status?: string;
-  provider?: string;
+  status?: EvalRunCellStatusENUM;
+  provider?: EvalProviderENUM;
   modelId?: string;
 }
+
+// runcellsserv-1-3 / 1-5: Zod schema for the frozen `run.testCaseSnapshot`
+// fields the add-cell and rerun paths validate against — the SAME source the
+// worker executes from (eval-cell.worker's TestCaseSnapshotSchema). Validating
+// (rather than blind-casting `unknown`) means snapshot drift surfaces as a clean
+// 400, not a raw TypeError/500. Only the fields these paths need:
+//   - models  → add-cell membership check (1-3)
+//   - prompts → cost-ceiling estimate for the affected model(s) (1-3 add, 1-5 rerun)
+// Older/blank snapshots that predate a field parse to `[]`/`null` rather than
+// throwing (prompts are nullish; models default to []).
+const RunTestCaseSnapshotSchema = z.object({
+  systemPrompt: z.string().nullish(),
+  userPrompt: z.string().nullish(),
+  inputData: z.string().nullish(),
+  models: z
+    .array(
+      z.object({
+        provider: z.nativeEnum(EvalProviderENUM),
+        modelId: z.string(),
+      }),
+    )
+    .default([]),
+});
+type RunTestCaseSnapshot = z.infer<typeof RunTestCaseSnapshotSchema>;
 
 @Injectable()
 export class RunCellsService {
@@ -35,9 +64,25 @@ export class RunCellsService {
     private readonly queueService: EvalCellQueueService,
     @Inject(forwardRef(() => RunsService))
     private readonly runsService: RunsService,
-    private readonly testCasesService: TestCasesService,
     private readonly costGuard: DryRunCostGuard,
   ) {}
+
+  /**
+   * runcellsserv-1-3 / 1-5: parse the frozen snapshot the add-cell/rerun paths
+   * validate against — the SAME `run.testCaseSnapshot` the worker executes from,
+   * so add/rerun validation matches execution (even after the live test case's
+   * models/prompts drift, or the test case is deleted). A drifted/non-object
+   * snapshot yields a clean 400 instead of a raw cast/TypeError.
+   */
+  private parseSnapshot(runId: string, snapshot: unknown): RunTestCaseSnapshot {
+    const parsed = RunTestCaseSnapshotSchema.safeParse(snapshot);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        `run ${runId} testCaseSnapshot is missing or malformed; cannot validate the request`,
+      );
+    }
+    return parsed.data;
+  }
 
   /**
    * L2: when `runId` is supplied, scope the lookup to that run so a cellId from
@@ -57,8 +102,26 @@ export class RunCellsService {
     opts: ListForRunOpts = {},
   ): Promise<{ items: RunCellDTO[] }> {
     const where: FindOptionsWhere<RunCellEntity> = { runId };
-    if (opts.status) where.status = opts.status as EvalRunCellStatusENUM;
-    if (opts.provider) where.provider = opts.provider as EvalProviderENUM;
+    // runcellsserv-1-2: no `as`-cast. The controller's ParseEnumPipe already
+    // 400s an unknown ?status/?provider; runtime-narrow here too so a non-HTTP
+    // caller that bypasses the pipe still gets a clean 400 rather than a raw
+    // Postgres 22P02 cast error on an out-of-enum literal.
+    if (opts.status) {
+      if (!Object.values(EvalRunCellStatusENUM).includes(opts.status)) {
+        throw new BadRequestException(
+          `invalid cell status filter '${opts.status}'`,
+        );
+      }
+      where.status = opts.status;
+    }
+    if (opts.provider) {
+      if (!Object.values(EvalProviderENUM).includes(opts.provider)) {
+        throw new BadRequestException(
+          `invalid provider filter '${opts.provider}'`,
+        );
+      }
+      where.provider = opts.provider;
+    }
     if (opts.modelId) where.modelId = opts.modelId;
 
     const cells = await this.cells.find({ where, order: { createdAt: 'ASC' } });
@@ -73,6 +136,19 @@ export class RunCellsService {
     });
     if (!cell) throw new NotFoundException(`run cell ${cellId} not found`);
 
+    // runcellsserv-1-5: enforce the hard cost ceiling on rerun too. Both
+    // addCellAndRun and RunsService.createForTestCase pre-flight
+    // assertRunWithinCeiling; without this the ceiling was bypassed entirely on
+    // rerun. Estimate the single cell's model against `run.testCaseSnapshot` —
+    // the SAME frozen source the worker executes from (runcellsserv-1-3) — and
+    // do it BEFORE any row mutation so a would-be-over-ceiling rerun is refused
+    // with a 400 and leaves no side effects.
+    const run = await this.runsService.getById(cell.runId);
+    const snapshot = this.parseSnapshot(cell.runId, run.testCaseSnapshot);
+    await assertRunWithinCeiling(this.costGuard, snapshot, [
+      { provider: cell.provider, modelId: cell.modelId },
+    ]);
+
     // EVALSVC-BUG-006: only a cell already in a TERMINAL status can be
     // re-run. Without this guard, rerunning a cell that is still
     // PENDING/RUNNING resets it to PENDING (attempt+1) while the OLD
@@ -83,8 +159,21 @@ export class RunCellsService {
     // actually executes. Guard the UPDATE itself on the terminal-status set
     // (not just this pre-check) so a concurrent transition between the
     // findOne above and the write below can't slip through.
-    const rows: Array<{ id: string }> = await this.cells.query(
-      `UPDATE run_cells SET
+    //
+    // runcellsserv-1-1: also reset tokensIn/tokensOut/latencyMs/costUsd to the
+    // fresh-cell baseline (0/0/0/NULL — matching createForTestCase's cell init
+    // and the entity @Column defaults). The worker's ERROR path
+    // (markCellTerminal) never rewrites these, so without the reset an errored
+    // rerun of a previously-PASSED cell kept the prior attempt's costUsd, which
+    // finalize()/the boot reconciler then SUM into totalCostUsd over the now-
+    // ERRORED cell — inflating the run total by the discarded attempt's cost.
+    const rows = returningRows<{ id: string }>(
+      // returningRows: TypeORM's query() returns `[rows, affectedCount]` for an
+      // UPDATE … RETURNING (bare rows only for a SELECT), so reading it as a
+      // bare array made `.length` always 2 and defeated the terminal-status
+      // guard below against a REAL DB (bare-array unit mocks hid it). Normalize.
+      await this.cells.query(
+        `UPDATE run_cells SET
         status = $1,
         attempt = $2,
         "capturedOutput" = NULL,
@@ -93,7 +182,11 @@ export class RunCellsService {
         "diffSummary" = NULL,
         "errorCode" = NULL,
         "errorMessage" = NULL,
-        "completedAt" = NULL
+        "completedAt" = NULL,
+        "tokensIn" = 0,
+        "tokensOut" = 0,
+        "latencyMs" = 0,
+        "costUsd" = NULL
       WHERE id = $3
         AND status IN (
           $4::eval_run_cell_status_enum,
@@ -101,14 +194,15 @@ export class RunCellsService {
           $6::eval_run_cell_status_enum
         )
       RETURNING id`,
-      [
-        EvalRunCellStatusENUM.PENDING,
-        cell.attempt + 1,
-        cellId,
-        EvalRunCellStatusENUM.PASSED,
-        EvalRunCellStatusENUM.FAILED,
-        EvalRunCellStatusENUM.ERRORED,
-      ],
+        [
+          EvalRunCellStatusENUM.PENDING,
+          cell.attempt + 1,
+          cellId,
+          EvalRunCellStatusENUM.PASSED,
+          EvalRunCellStatusENUM.FAILED,
+          EvalRunCellStatusENUM.ERRORED,
+        ],
+      ),
     );
     if (rows.length === 0) {
       throw new ConflictException(
@@ -124,6 +218,16 @@ export class RunCellsService {
     // of this run (the counter-drift bug).
     await this.runsService.resetForRerun(cell.runId);
 
+    // runcellsserv-1-4 (accepted, documented tradeoff — NOT swallowed): the run
+    // is already committed to RUNNING (resetForRerun above) before this enqueue,
+    // so a queue failure here leaves the cell PENDING + run RUNNING until the
+    // StartupReconciler's boot sweep recovers it. This is the SAME non-atomic
+    // enqueue shape as RunsService.createForTestCase and addCellAndRun below;
+    // all three deliberately let the enqueue error surface to the caller (a
+    // retryable 5xx) rather than catching it, because the reconciler only heals
+    // orphans on boot — swallowing here would hide a stuck run until the next
+    // restart. A transactional outbox is the only true fix and is out of scope.
+    //
     // H1 rerun-dedup fix: pass attempt=cell.attempt+1 (the new attempt that was
     // just written to the DB) so the jobId is cell-${cellId}-${newAttempt}.
     // This is different from the prior attempt's completed jobId and avoids BullMQ
@@ -139,7 +243,13 @@ export class RunCellsService {
     const updated = await this.cells.findOne({
       where: { id: cellId, runId: cell.runId },
     });
-    return this.toDTO(updated!);
+    // runcellsserv-1-6: defensive null check. The row was just updated above, but
+    // a concurrent hard-delete between the write and this re-read would null
+    // `updated`; return a clean 404 instead of a raw TypeError from `updated!`.
+    if (!updated) {
+      throw new NotFoundException(`run cell ${cellId} not found after rerun`);
+    }
+    return this.toDTO(updated);
   }
 
   async addCellAndRun(
@@ -149,20 +259,28 @@ export class RunCellsService {
   ): Promise<RunCellDTO> {
     // Throws NotFoundException via runsService if the run doesn't exist.
     const run = await this.runsService.getById(runId);
-    const testCase = await this.testCasesService.findById(run.testCaseId);
 
-    const inConfig = testCase.models.some(
+    // runcellsserv-1-3: validate membership + estimate cost against the FROZEN
+    // `run.testCaseSnapshot` — the same source the worker executes from — NOT
+    // the live test case. This makes add-cell validation match execution even
+    // after the test case's models/prompts drift (a model still in the snapshot
+    // but removed from live config can be add-run'd, and vice-versa) or the test
+    // case is deleted.
+    const snapshot = this.parseSnapshot(runId, run.testCaseSnapshot);
+
+    const inConfig = snapshot.models.some(
       (m) => m.provider === provider && m.modelId === modelId,
     );
     if (!inConfig) {
       throw new BadRequestException(
-        `model ${provider}/${modelId} is not in test case ${run.testCaseId}.models`,
+        `model ${provider}/${modelId} is not in run ${runId}'s snapshot models`,
       );
     }
 
-    // Pre-flight cost ceiling for the single model being added. Throws
-    // DryRunCostGuardError (mapped to 400) before any row is written.
-    await assertRunWithinCeiling(this.costGuard, testCase, [
+    // Pre-flight cost ceiling for the single model being added, estimated
+    // against the snapshot's prompts. Throws DryRunCostGuardError (mapped to
+    // 400) before any row is written.
+    await assertRunWithinCeiling(this.costGuard, snapshot, [
       { provider, modelId },
     ]);
 
@@ -244,13 +362,26 @@ export class RunCellsService {
 
     // Enqueue AFTER the transaction commits so the worker never sees a missing
     // cell row. New cells start at attempt=0.
+    //
+    // runcellsserv-1-4 (accepted, documented tradeoff): same non-atomic enqueue
+    // shape as rerun() and createForTestCase — the run is committed to RUNNING
+    // before this enqueue, and a queue failure surfaces to the caller while the
+    // boot reconciler recovers the PENDING orphan. See rerun() for the rationale.
     await this.queueService.enqueueCell(
       { cellId, runId, attempt: 0 },
       provider,
     );
 
     const saved = await this.cells.findOne({ where: { id: cellId } });
-    return this.toDTO(saved!);
+    // runcellsserv-1-6: defensive null check (see rerun()). A concurrent delete
+    // between the commit and this re-read would null `saved` → clean 404 rather
+    // than a raw TypeError from `saved!`.
+    if (!saved) {
+      throw new NotFoundException(
+        `run cell ${cellId} not found after creation`,
+      );
+    }
+    return this.toDTO(saved);
   }
 
   toDTO(cell: RunCellEntity): RunCellDTO {

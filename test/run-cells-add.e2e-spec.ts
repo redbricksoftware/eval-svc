@@ -54,15 +54,25 @@ async function insertRun(
     totalCells: number;
     completedCells: number;
     completedAt?: Date | null;
+    // runcellsserv-1-3: addCellAndRun now validates membership + estimates cost
+    // against the FROZEN run.testCaseSnapshot (the same source the worker runs
+    // from), so seed a real snapshot with the run's models + prompts — not '{}'.
+    snapshotModels: Array<{ provider: string; modelId: string }>;
   },
 ): Promise<void> {
+  const snapshot = {
+    systemPrompt: 'sys',
+    userPrompt: 'user',
+    inputData: '{}',
+    models: opts.snapshotModels,
+  };
   await ds.query(
     `INSERT INTO runs (
        id, "testCaseId", "testCaseSnapshot", kind, status,
        "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
        "totalCostUsd", "completedAt", "createdAt"
      ) VALUES (
-       $1, $2, '{}'::jsonb, 'MANUAL', $3,
+       $1, $2, $7::jsonb, 'MANUAL', $3,
        $4, $5, 0, 0, 0,
        0, $6, now()
      )`,
@@ -73,6 +83,7 @@ async function insertRun(
       opts.totalCells,
       opts.completedCells,
       opts.completedAt ?? null,
+      JSON.stringify(snapshot),
     ],
   );
 }
@@ -171,6 +182,13 @@ describe('POST /runs/:id/cells (e2e)', () => {
       totalCells: 1,
       completedCells: 1,
       completedAt: new Date(),
+      snapshotModels: [
+        {
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'claude-3-5-haiku-latest',
+        },
+        { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+      ],
     });
 
     // seed: existing Anthropic cell (PASSED)
@@ -251,6 +269,13 @@ describe('POST /runs/:id/cells (e2e)', () => {
       totalCells: 2,
       completedCells: 2,
       completedAt: new Date(),
+      snapshotModels: [
+        {
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'claude-3-5-haiku-latest',
+        },
+        { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+      ],
     });
 
     // seed: both cells already present
@@ -300,9 +325,16 @@ describe('POST /runs/:id/cells (e2e)', () => {
       totalCells: 1,
       completedCells: 1,
       completedAt: new Date(),
+      // snapshot carries ONLY Anthropic — matching the test case
+      snapshotModels: [
+        {
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'claude-3-5-haiku-latest',
+        },
+      ],
     });
 
-    // POST: add an Ollama cell → 400 (not in models config)
+    // POST: add an Ollama cell → 400 (not in the snapshot models config)
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
       .set('Authorization', INTERNAL_AUTH_HEADER)

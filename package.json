@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.150",
+  "version": "0.0.151",
   "type": "module",
   "description": "LLM mapping-accuracy evaluation service (kineticflux)",
   "author": "",
