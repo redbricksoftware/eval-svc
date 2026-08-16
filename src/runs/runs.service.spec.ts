@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
@@ -435,16 +436,33 @@ describe('RunsService', () => {
       expect(runsRepo.update).not.toHaveBeenCalled();
     });
 
-    it('passes FAILED as $2 and COMPLETED as $3 (correct positional order)', async () => {
+    it('binds only the run id ($1) and inlines the FAILED/COMPLETED enum literals', async () => {
       runsRepo.query.mockResolvedValue([]);
       await service.finalize('run-1');
-      const [, params] = runsRepo.query.mock.calls[0] as [
-        string,
-        [string, string, string],
-      ];
-      expect(params[0]).toBe('run-1'); // $1 = id
-      expect(params[1]).toBe(EvalRunStatusENUM.FAILED); // $2 = FAILED branch
-      expect(params[2]).toBe(EvalRunStatusENUM.COMPLETED); // $3 = ELSE branch
+      const [sql, params] = runsRepo.query.mock.calls[0] as [string, string[]];
+      // finalize now delegates to finalizeRuns — the shared source of truth
+      // shared with the reconciler — which inlines the fixed enum literals so a
+      // single query string serves both the single-run and all-RUNNING scopes.
+      expect(params).toEqual(['run-1']); // $1 = id, no $2/$3 status params
+      expect(sql).toContain(
+        `'${EvalRunStatusENUM.FAILED}'::eval_run_status_enum`,
+      );
+      expect(sql).toContain(
+        `'${EvalRunStatusENUM.COMPLETED}'::eval_run_status_enum`,
+      );
+      // BUG-005 CASE: FAILED only when every terminal cell ERRORED.
+      expect(sql).toMatch(
+        /agg\."erroredCells" > 0 AND agg\."erroredCells" = r\."totalCells"/,
+      );
+    });
+
+    it('recomputes totalCostUsd from the run_cells SUM (startuprecon-1-2 ground truth)', async () => {
+      runsRepo.query.mockResolvedValue([]);
+      await service.finalize('run-1');
+      const [sql] = runsRepo.query.mock.calls[0] as [string];
+      // A rerun-inflated cumulative cost must be discarded and recomputed.
+      expect(sql).toContain('COALESCE(SUM("costUsd"), 0)');
+      expect(sql).toContain('"totalCostUsd"   = agg."totalCostUsd"');
     });
 
     it('returns without error even if query returns nothing (run not found)', async () => {
@@ -461,6 +479,38 @@ describe('RunsService', () => {
       expect(sql).toContain('NOT EXISTS');
       expect(sql).toContain('PENDING');
       expect(sql).toContain('RUNNING');
+    });
+  });
+
+  describe('finalizeRuns (shared source of truth)', () => {
+    it('all-RUNNING scope: no bound params, gates on r.status=RUNNING, returns the finalized ids', async () => {
+      runsRepo.query.mockResolvedValue([{ id: 'run-a' }, { id: 'run-b' }]);
+      const ids = await service.finalizeRuns({ allRunning: true });
+      expect(ids).toEqual(['run-a', 'run-b']); // maps RETURNING r.id rows
+      const [sql, params] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      expect(params).toEqual([]); // no id param in the sweep
+      expect(sql).toContain(
+        `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`,
+      );
+      expect(sql).toContain('RETURNING r.id');
+      // The all-runs sweep aggregates every run (no per-run WHERE in the agg).
+      expect(sql).not.toContain('WHERE "runId" = $1');
+    });
+
+    it('single-run scope: binds [runId], scopes the aggregate to that run, runs on the passed manager (caller txn)', async () => {
+      const managerQuery = jest.fn().mockResolvedValue([{ id: 'run-x' }]);
+      const manager = { query: managerQuery } as unknown as EntityManager;
+
+      const ids = await service.finalizeRuns({ runId: 'run-x' }, manager);
+
+      expect(ids).toEqual(['run-x']);
+      // Ran against the caller's transaction manager, NOT the default repo.
+      expect(managerQuery).toHaveBeenCalledTimes(1);
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      const [sql, params] = managerQuery.mock.calls[0] as [string, unknown[]];
+      expect(params).toEqual(['run-x']);
+      expect(sql).toContain('WHERE "runId" = $1');
+      expect(sql).toContain('r.id = $1');
     });
   });
 

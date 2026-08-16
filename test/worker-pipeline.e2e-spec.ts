@@ -7,13 +7,17 @@ import { v7 as uuidv7 } from 'uuid';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { firstValueFrom, filter, map, timeout } from 'rxjs';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { isEvalTestDbName } from './e2e-setup.js';
+import { StartupReconciler } from '../src/reconciler/startup-reconciler.service.js';
+import { SseEventBus } from '../src/sse/sse-event-bus.js';
+import { SSE_EVENT } from '../src/sse/sse-event-names.js';
 
 /**
  * EVALSVC-TEST-004 / EVALSVC-TEST-007 — the core raw-SQL state-machine writes
- * (RunsService.finalize(), the worker's counter-increment UPDATEs, the
- * reconciler's failTerminalRuns()) and the real BullMQ enqueue -> process ->
+ * (RunsService.finalize()/finalizeRuns(), the worker's counter-increment
+ * UPDATEs, the boot reconciler's recovery) and the real BullMQ enqueue -> process ->
  * finalize -> SSE pipeline never ran against a real Postgres/Redis in any
  * test: every other e2e suite sets EVAL_DISABLE_WORKERS=true (test/e2e-setup.ts)
  * so the @Processor classes never register, and the unit specs assert only
@@ -351,7 +355,7 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
         [runId],
       );
 
-      // BUG-005: pre-fix, failTerminalRuns() force-set status='FAILED'
+      // BUG-005: pre-fix, the reconciler's run finalize force-set status='FAILED'
       // unconditionally for every run matching the NOT EXISTS guard. Here
       // 9/10 cells PASSED and only 1 was ERRORED by the reconciler itself —
       // erroredCells (1) !== totalCells (10), so the real fixed SQL must
@@ -363,5 +367,155 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     } finally {
       await app2.close();
     }
+  }, 30_000);
+
+  it('boot-time reconciler finalizes an all-mid-flight run to FAILED and recomputes totalCostUsd from run_cells (startuprecon-1-2/1-5, real SQL)', async () => {
+    // Seed a run that crashed with EVERY cell still RUNNING and a stale,
+    // rerun-INFLATED totalCostUsd (999) on the run row while the cells' real
+    // costUsd sums to 0.10. The reconciler must (a) ERROR both mid-flight cells,
+    // (b) finalize the run to FAILED (erroredCells === totalCells, the BUG-005
+    // CASE's FAILED arm — never exercised by the existing COMPLETED e2e), and
+    // (c) recompute totalCostUsd to the run_cells SUM (0.10), discarding 999.
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'm-a' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'm-b' },
+    ]);
+    await ds.query(
+      `INSERT INTO runs (
+           id, "testCaseId", "testCaseSnapshot", kind, status,
+           "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+           "totalCostUsd", "createdAt"
+         ) VALUES ($1, $2, '{}'::jsonb, 'MANUAL', 'RUNNING', 2, 0, 0, 0, 0, 999, now())`,
+      [runId, testCaseId],
+    );
+    for (const modelId of ['m-a', 'm-b']) {
+      await ds.query(
+        `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", "costUsd", attempt, "createdAt")
+           VALUES ($1, $2, $3, $4, 'RUNNING', 0, 0, 0, 0.05, 0, now())`,
+        [uuidv7(), runId, EvalProviderENUM.ANTHROPIC, modelId],
+      );
+    }
+
+    // startuprecon-1-2: subscribe to the run's SSE stream BEFORE recovery so the
+    // reconciler's post-commit RUN_COMPLETED frame is delivered to us. This
+    // asserts the emit end-to-end — if the finalized-run ids came back malformed
+    // (the TypeORM RETURNING-tuple trap), no frame arrives and this times out.
+    const bus = app.get(SseEventBus, { strict: false });
+    const runCompleted = firstValueFrom(
+      bus.subscribe(runId).pipe(
+        map(
+          (ev) =>
+            JSON.parse(ev.data as string) as {
+              type: string;
+              status: string;
+              erroredCells: number;
+              totalCostUsd: number;
+            },
+        ),
+        filter((p) => p.type === SSE_EVENT.RUN_COMPLETED),
+        timeout(5000),
+      ),
+    );
+
+    // Drive the REAL reconciler against the seeded rows (its boot-time run
+    // during app.init() already fired; invoking it again is idempotent and
+    // exercises the exact same real SQL).
+    const reconciler = app.get(StartupReconciler, { strict: false });
+    await reconciler.onApplicationBootstrap();
+
+    // The reconciler must have published a terminal RUN_COMPLETED carrying the
+    // recomputed status + totalCostUsd (mirrors the finalize worker).
+    const sse = await runCompleted;
+    expect(sse.status).toBe(EvalRunStatusENUM.FAILED);
+    expect(sse.erroredCells).toBe(2);
+    expect(sse.totalCostUsd).toBeCloseTo(0.1, 5);
+
+    const [runRow] = await ds.query<
+      Array<{
+        status: string;
+        erroredCells: number;
+        completedCells: number;
+        passedCells: number;
+        totalCostUsd: string;
+      }>
+    >(
+      `SELECT status, "erroredCells", "completedCells", "passedCells", "totalCostUsd" FROM runs WHERE id = $1`,
+      [runId],
+    );
+
+    expect(runRow.status).toBe(EvalRunStatusENUM.FAILED);
+    expect(Number(runRow.erroredCells)).toBe(2);
+    expect(Number(runRow.completedCells)).toBe(2);
+    expect(Number(runRow.passedCells)).toBe(0);
+    // The inflated 999 was discarded and recomputed from SUM("costUsd") = 0.10.
+    expect(Number(runRow.totalCostUsd)).toBeCloseTo(0.1, 5);
+  }, 30_000);
+
+  it('boot-time reconciler RE-ENQUEUES a PENDING orphan cell to real BullMQ; the real worker then processes it to terminal (startuprecon-1-5, real BullMQ)', async () => {
+    // Seed a run left RUNNING with a single PENDING cell whose BullMQ job was
+    // lost on the crash. The reconciler must re-enqueue it to the REAL queue;
+    // the app's real @Processor then drives it (via the mock driver) to PASSED,
+    // fires finalize, and the run reaches COMPLETED — proving the re-enqueue
+    // reached real BullMQ (not just a DB write).
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    const cellId = uuidv7();
+    const modelId = 'claude-haiku-4-5'; // known cost-rate row
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId },
+    ]);
+    // A valid snapshot so the worker can actually process the re-enqueued cell.
+    const snapshot = {
+      evalType: 'JSON_EXACT',
+      expectedJson: { ok: true },
+      evalPrompt: null,
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+      inputData: '{}',
+    };
+    await ds.query(
+      `INSERT INTO runs (
+           id, "testCaseId", "testCaseSnapshot", kind, status,
+           "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+           "totalCostUsd", "createdAt"
+         ) VALUES ($1, $2, $3::jsonb, 'MANUAL', 'RUNNING', 1, 0, 0, 0, 0, 0, now())`,
+      [runId, testCaseId, JSON.stringify(snapshot)],
+    );
+    await ds.query(
+      `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
+         VALUES ($1, $2, $3, $4, 'PENDING', 0, 0, 0, 0, now())`,
+      [cellId, runId, EvalProviderENUM.ANTHROPIC, modelId],
+    );
+
+    // The re-enqueued cell will PASS (output matches expectedJson).
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: JSON.stringify({ ok: true }),
+      tokens: { in: 10, out: 5 },
+    });
+
+    const reconciler = app.get(StartupReconciler, { strict: false });
+    await reconciler.onApplicationBootstrap();
+
+    // The run must NOT have been finalized by the reconciler (it still had a
+    // PENDING cell); it reaches terminal ONLY because the re-enqueued job was
+    // processed by the real worker.
+    const finalRun = await pollUntilTerminal(app, runId);
+    expect(finalRun.status).toBe(EvalRunStatusENUM.COMPLETED);
+    expect(finalRun.totalCells).toBe(1);
+    expect(finalRun.completedCells).toBe(1);
+    expect(finalRun.passedCells).toBe(1);
+
+    const cellsRes = await request(app.getHttpServer() as http.Server)
+      .get(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
+      .expect(200);
+    const cells = (
+      cellsRes.body as { items: Array<{ status: EvalRunCellStatusENUM }> }
+    ).items;
+    expect(cells).toHaveLength(1);
+    expect(cells[0].status).toBe(EvalRunCellStatusENUM.PASSED);
   }, 30_000);
 });

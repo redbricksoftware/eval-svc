@@ -1,8 +1,12 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, type EntityManager } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
+import { RunsService } from '../runs/runs.service.js';
+import { SseEventBus } from '../sse/sse-event-bus.js';
+import { SSE_EVENT } from '../sse/sse-event-names.js';
+import { returningRows } from '../common/returning-rows.js';
 
 interface PendingCellRow {
   id: string;
@@ -34,14 +38,27 @@ interface PendingCellRow {
  *     restart doesn't drop queued jobs), but we can't tell — so we RE-ENQUEUE it
  *     to guarantee it runs. The cell stays PENDING; the markCellTerminal status
  *     gate (M2) makes a duplicate job a no-op if the original job also fires.
- *   - A run is only force-FAILED when every child cell is now terminal (i.e. it
- *     had only RUNNING cells, all just ERRORED). A run with re-enqueued PENDING
+ *   - A run is finalized (to COMPLETED/FAILED per the same CASE finalize() uses)
+ *     only when every child cell is now terminal. A run with re-enqueued PENDING
  *     cells stays RUNNING and finalizes normally when those cells complete.
  *
- * The cell-ERROR + run-FAIL writes run in ONE transaction so a crash between
+ * The cell-ERROR + run-finalize writes run in ONE transaction so a crash between
  * them can't leave a run RUNNING with all-terminal cells (or vice-versa).
- * Re-enqueue happens AFTER commit so we never enqueue work for a row the
- * transaction rolled back.
+ * Re-enqueue AND the RUN_COMPLETED SSE emit happen AFTER commit so we never
+ * enqueue work for — or announce completion of — a row the transaction rolled
+ * back.
+ *
+ * startuprecon-1-2: run finalization reuses RunsService.finalizeRuns — the SAME
+ * source of truth finalize() uses — so the counter recompute (incl. the
+ * totalCostUsd = SUM(costUsd) ground-truth recompute) and the FAILED-vs-COMPLETED
+ * CASE can never drift from the normal batch-done path, and each finalized run
+ * emits the same RUN_COMPLETED SSE the finalize worker publishes.
+ *
+ * startuprecon-1-3: the whole recovery is best-effort. A transient DB/Redis
+ * failure is logged and swallowed so the service still boots (a later restart
+ * retries; the deterministic per-cell jobId keeps a partial re-enqueue
+ * idempotent); the enqueue and SSE loops isolate each item so one bad row can't
+ * starve the rest.
  *
  * The reconciler runs BEFORE workers process new jobs (OnApplicationBootstrap
  * fires before BullMQ registers worker handlers — fires once per process).
@@ -54,125 +71,139 @@ export class StartupReconciler implements OnApplicationBootstrap {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly queueService: EvalCellQueueService,
+    private readonly runsService: RunsService,
+    private readonly sseEventBus: SseEventBus,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const { erroredCells, requeuedCells, finalizedRuns } =
-      await this.dataSource.transaction(async (manager) => {
-        // Capture PENDING cells to re-enqueue. Read them inside the txn so they
-        // can't be mutated by a racing worker between the read and commit; the
-        // actual enqueue happens after commit.
-        const pendingCells: PendingCellRow[] = await manager.query(`
-          SELECT id, "runId", provider, attempt
-          FROM run_cells
-          WHERE status = 'PENDING'
-        `);
+    // startuprecon-1-3: recovery is best-effort. A transient DB/Redis failure
+    // here must NOT reject the bootstrap hook (NestJS would abort app.init()
+    // and the service would refuse to boot). Log and continue — a later restart
+    // retries, and the deterministic jobId keeps a partial re-enqueue idempotent.
+    try {
+      const { erroredCells, requeuedCells, finalizedRunIds } =
+        await this.dataSource.transaction(async (manager) => {
+          // Capture PENDING cells to re-enqueue. Read them inside the txn so
+          // they can't be mutated by a racing worker between the read and
+          // commit; the actual enqueue happens after commit.
+          const pendingCells: PendingCellRow[] = await manager.query(`
+            SELECT id, "runId", provider, attempt
+            FROM run_cells
+            WHERE status = 'PENDING'
+          `);
 
-        // Only ERROR genuinely-RUNNING cells — their worker was suspended
-        // mid-invoke and will never write back.
-        const erroredRows: Array<{ id: string }> = await manager.query(`
-          UPDATE run_cells
-          SET status = 'ERRORED'::eval_run_cell_status_enum,
-              "errorCode" = 'WORKER_LOST',
-              "errorMessage" = 'eval-svc was restarted while this cell was being processed',
-              "completedAt" = now()
-          WHERE status = 'RUNNING'
-          RETURNING id
-        `);
+          // Only ERROR genuinely-RUNNING cells — their worker was suspended
+          // mid-invoke and will never write back. returningRows unwraps
+          // TypeORM's `[rows, affectedCount]` UPDATE…RETURNING tuple so the
+          // count below is the real number of cells, not the tuple length (2).
+          const erroredRows = returningRows<{ id: string }>(
+            await manager.query(`
+              UPDATE run_cells
+              SET status = 'ERRORED'::eval_run_cell_status_enum,
+                  "errorCode" = 'WORKER_LOST',
+                  "errorMessage" = 'eval-svc was restarted while this cell was being processed',
+                  "completedAt" = now()
+              WHERE status = 'RUNNING'
+              RETURNING id
+            `),
+          );
 
-        // Finalize only runs whose cells are now ALL terminal (the NOT EXISTS
-        // guard leaves runs with re-enqueued PENDING cells untouched). Status
-        // is FAILED vs COMPLETED per finalize()'s own contract (BUG-005) —
-        // NOT force-FAILed regardless of how many cells actually passed.
-        const finalizedRunRows = await this.failTerminalRuns(manager);
+          // Finalize every RUNNING run whose cells are now ALL terminal (runs
+          // with re-enqueued PENDING cells are left untouched by the NOT EXISTS
+          // guard). Shares finalize()'s recompute + CASE via RunsService, run
+          // against THIS txn's manager so it commits atomically with the
+          // cell-ERROR write above.
+          const finalizedRunIds = await this.runsService.finalizeRuns(
+            { allRunning: true },
+            manager,
+          );
 
-        return {
-          erroredCells: erroredRows.length,
-          requeuedCells: pendingCells,
-          finalizedRuns: finalizedRunRows.length,
-        };
-      });
+          return {
+            erroredCells: erroredRows.length,
+            requeuedCells: pendingCells,
+            finalizedRunIds,
+          };
+        });
 
-    // Re-enqueue PENDING cells after the txn commits so the cell rows are
-    // consistent and we never enqueue against a rolled-back row.
-    for (const cell of requeuedCells) {
-      await this.queueService.enqueueCell(
-        { cellId: cell.id, runId: cell.runId, attempt: cell.attempt },
-        cell.provider,
+      // Re-enqueue PENDING cells after the txn commits so the cell rows are
+      // consistent and we never enqueue against a rolled-back row. Isolate each
+      // enqueue (startuprecon-1-3) so one bad cell can't skip the rest.
+      for (const cell of requeuedCells) {
+        try {
+          await this.queueService.enqueueCell(
+            { cellId: cell.id, runId: cell.runId, attempt: cell.attempt },
+            cell.provider,
+          );
+        } catch (err) {
+          this.logger.error(
+            `Startup reconciler: failed to re-enqueue PENDING cell ${cell.id} (run ${cell.runId}); ` +
+              `it stays PENDING and a later restart will retry: ${this.describeError(err)}`,
+            err instanceof Error ? err.stack : undefined,
+          );
+        }
+      }
+
+      // Emit a RUN_COMPLETED SSE for each run this reconciler finalized — same
+      // frame the finalize worker publishes (startuprecon-1-2), so a browser
+      // subscribed at boot sees the terminal transition instead of a heartbeat.
+      // Post-commit + per-run isolated for the same reasons as the enqueue loop.
+      for (const runId of finalizedRunIds) {
+        try {
+          await this.emitRunCompleted(runId);
+        } catch (err) {
+          this.logger.error(
+            `Startup reconciler: failed to emit RUN_COMPLETED for finalized run ${runId} ` +
+              `(the run IS finalized in the DB; only the live SSE frame was lost): ${this.describeError(err)}`,
+            err instanceof Error ? err.stack : undefined,
+          );
+        }
+      }
+
+      if (
+        erroredCells === 0 &&
+        requeuedCells.length === 0 &&
+        finalizedRunIds.length === 0
+      ) {
+        this.logger.log('Startup reconciler: no orphan rows');
+        return;
+      }
+      this.logger.warn(
+        `Startup reconciler: ERRORED ${erroredCells} mid-flight cells, ` +
+          `re-enqueued ${requeuedCells.length} PENDING cells, ` +
+          `finalized ${finalizedRunIds.length} runs left with no non-terminal cells (FAILED iff all-ERRORED, else COMPLETED)`,
+      );
+    } catch (err) {
+      // best-effort: never reject the bootstrap hook (would abort app.init()).
+      this.logger.error(
+        `Startup reconciler failed; continuing boot (best-effort recovery — a ` +
+          `later restart retries, and the deterministic jobId keeps a partial ` +
+          `re-enqueue idempotent): ${this.describeError(err)}`,
+        err instanceof Error ? err.stack : undefined,
       );
     }
-
-    if (
-      erroredCells === 0 &&
-      requeuedCells.length === 0 &&
-      finalizedRuns === 0
-    ) {
-      this.logger.log('Startup reconciler: no orphan rows');
-      return;
-    }
-    this.logger.warn(
-      `Startup reconciler: ERRORED ${erroredCells} mid-flight cells, ` +
-        `re-enqueued ${requeuedCells.length} PENDING cells, ` +
-        `finalized ${finalizedRuns} runs left with no non-terminal cells (FAILED iff all-ERRORED, else COMPLETED)`,
-    );
   }
 
   /**
-   * Recompute counters + terminal status for every RUNNING run whose cells are
-   * all terminal, from run_cells in the same statement. Runs with any
-   * PENDING/RUNNING cell (e.g. those we just re-enqueued) are left alone.
-   *
-   * EVALSVC-BUG-005: this used to force every matching run to FAILED
-   * unconditionally. finalize() (runs.service.ts) defines the real
-   * terminal-status contract — FAILED only when erroredCells === totalCells,
-   * otherwise COMPLETED — so a crash leaving e.g. 9 PASSED + 1 ERRORED (the
-   * one RUNNING cell whose worker was suspended mid-invoke) was mislabeled
-   * FAILED despite 9/10 cells passing. Mirrors finalize()'s CASE here so
-   * crash-recovered runs report the same status finalize() would have given
-   * them.
-   *
-   * Aggregates via a plain (non-LATERAL) CTE joined on runId — Postgres
-   * rejects `FROM LATERAL (...)` correlated to the UPDATE's own target table
-   * ("invalid reference to FROM-clause entry for table r"; LATERAL
-   * correlation only works among FROM-clause items, and the target of an
-   * UPDATE is not itself a FROM-clause item). The CTE join is an INNER JOIN
-   * on "runId" — safe under this schema's invariant that every run has
-   * totalCells >= 1 (CreateTestCaseDTO.models is @ArrayMinSize(1)) and thus
-   * at least one run_cells row, so every RUNNING run reaching this WHERE
-   * clause has a matching aggregate row.
+   * Publish the terminal RUN_COMPLETED frame for a reconciler-finalized run,
+   * mirroring eval-run-finalize.worker.ts exactly (same event name + payload
+   * shape) so any client subscribed at boot converges on the terminal state.
    */
-  private failTerminalRuns(
-    manager: EntityManager,
-  ): Promise<Array<{ id: string }>> {
-    return manager.query(`
-      WITH agg AS (
-        SELECT
-          "runId",
-          COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
-          COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
-          COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells"
-        FROM run_cells
-        GROUP BY "runId"
-      )
-      UPDATE runs r
-      SET
-        "completedAt" = now(),
-        "completedCells" = "totalCells",
-        "erroredCells" = agg."erroredCells",
-        "failedCells" = agg."failedCells",
-        "passedCells" = agg."passedCells",
-        status = CASE
-          WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells" THEN 'FAILED'::eval_run_status_enum
-          ELSE 'COMPLETED'::eval_run_status_enum
-        END
-      FROM agg
-      WHERE r.id = agg."runId"
-        AND r.status = 'RUNNING'
-        AND NOT EXISTS (
-          SELECT 1 FROM run_cells c
-          WHERE c."runId" = r.id AND c.status IN ('PENDING','RUNNING')
-        )
-      RETURNING r.id
-    `);
+  private async emitRunCompleted(runId: string): Promise<void> {
+    const run = await this.runsService.getById(runId);
+    this.sseEventBus.publish(runId, {
+      type: SSE_EVENT.RUN_COMPLETED,
+      data: {
+        runId,
+        status: run.status,
+        passedCells: run.passedCells,
+        failedCells: run.failedCells,
+        erroredCells: run.erroredCells,
+        totalCostUsd: run.totalCostUsd,
+      },
+    });
+  }
+
+  private describeError(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
   }
 }
