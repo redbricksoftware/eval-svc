@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { v7 as uuidv7 } from 'uuid';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
@@ -70,9 +71,16 @@ describe('RunsService', () => {
   let costGuard: jest.Mocked<
     Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
   >;
+  // Exposed at describe scope so the batched-cell-save tests (runsservice-1-3)
+  // can assert on em.save call shapes inside the create transaction.
+  let mockManager: {
+    create: jest.Mock;
+    save: jest.Mock;
+    findOne: jest.Mock;
+  };
 
   beforeEach(() => {
-    const mockManager = {
+    mockManager = {
       create: jest.fn((_: unknown, data: unknown) => data),
       save: jest.fn(),
       findOne: jest.fn(),
@@ -159,6 +167,55 @@ describe('RunsService', () => {
       // Nothing enqueued — refused before the transaction.
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
     });
+
+    // runsservice-1-3: cells persist in a SINGLE batched em.save(cells[]) rather
+    // than one round-trip per model. em.save is called for the run (single
+    // entity) and once for the whole cells array — never once per cell.
+    it('persists all run cells in a SINGLE batched save (not one save per cell)', async () => {
+      await service.createForTestCase('tc-1', 'user-1');
+
+      const arraySaves = mockManager.save.mock.calls.filter(([arg]) =>
+        Array.isArray(arg),
+      );
+      // Exactly one array-valued save — the batched cells.
+      expect(arraySaves).toHaveLength(1);
+      const [cells] = arraySaves[0] as [
+        Array<{ runId: string; provider: string; modelId: string }>,
+      ];
+      // makeTestCase() has 2 models → 2 cells in the single batch.
+      expect(cells).toHaveLength(2);
+
+      // No individual RunCellEntity saved outside the batch — the only
+      // non-array save is the run row itself.
+      const nonArraySaves = mockManager.save.mock.calls.filter(
+        ([arg]) => !Array.isArray(arg),
+      );
+      expect(nonArraySaves).toHaveLength(1);
+    });
+
+    it('batched cells carry the correct provider/modelId/runId fields (order preserved)', async () => {
+      const result = await service.createForTestCase('tc-1', 'user-1');
+
+      const arraySave = mockManager.save.mock.calls.find(([arg]) =>
+        Array.isArray(arg),
+      ) as [
+        Array<{
+          runId: string;
+          provider: string;
+          modelId: string;
+          status: string;
+        }>,
+      ];
+      const [cells] = arraySave;
+      expect(
+        cells.map((c) => ({ provider: c.provider, modelId: c.modelId })),
+      ).toEqual([
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+        { provider: EvalProviderENUM.OPENAI, modelId: 'gpt-4' },
+      ]);
+      // Every cell is bound to the created run.
+      expect(cells.every((c) => c.runId === result.runId)).toBe(true);
+    });
   });
 
   describe('getById', () => {
@@ -232,30 +289,86 @@ describe('RunsService', () => {
     });
   });
 
-  describe('listForTestCase cursor validation (L3)', () => {
+  describe('listForTestCase keyset pagination + cursor validation (runsservice-1-2 / L3)', () => {
     function makeListQb(rows: unknown[]) {
       return {
         where: jest.fn().mockReturnThis(),
         orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
         take: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
         getMany: jest.fn().mockResolvedValue(rows),
       };
     }
 
-    it('accepts a well-formed base64 createdAt cursor', async () => {
+    // runsservice-1-2: the keyset must be TOTAL — (createdAt DESC, id DESC) —
+    // so two runs sharing a millisecond createdAt have a deterministic,
+    // gap-free order.
+    it('orders by (createdAt DESC, id DESC) for a total keyset', async () => {
       const qb = makeListQb([]);
       runsRepo.createQueryBuilder.mockReturnValue(qb);
-      const cursor = Buffer.from(
-        new Date('2026-05-22T10:00:00.000Z').toISOString(),
-      ).toString('base64');
 
-      await service.listForTestCase('tc-1', { cursor });
+      await service.listForTestCase('tc-1', {});
 
-      expect(qb.andWhere).toHaveBeenCalledWith(
-        'r."createdAt" < :cursor',
-        expect.objectContaining({ cursor: '2026-05-22T10:00:00.000Z' }),
-      );
+      expect(qb.orderBy).toHaveBeenCalledWith('r."createdAt"', 'DESC');
+      expect(qb.addOrderBy).toHaveBeenCalledWith('r."id"', 'DESC');
+    });
+
+    // Round-trip: a page's nextCursor encodes BOTH createdAt + id, and feeding
+    // it back drives a tuple keyset predicate (strict createdAt OR equal-
+    // createdAt-with-smaller-id). Format-agnostic — we never decode the cursor
+    // by hand, only feed the server's own token back.
+    it('round-trips the cursor: nextCursor encodes createdAt+id and drives a tuple keyset on the next page', async () => {
+      const rowA = makeRunEntity({
+        id: uuidv7(),
+        createdAt: new Date('2026-05-22T10:00:00.123Z'),
+      });
+      const rowB = makeRunEntity({
+        id: uuidv7(),
+        createdAt: new Date('2026-05-22T09:00:00.000Z'),
+      });
+      // limit=1 → take(2); returning 2 rows makes hasMore true so a nextCursor
+      // is minted from the last kept row (rowA).
+      const qb1 = makeListQb([rowA, rowB]);
+      runsRepo.createQueryBuilder.mockReturnValueOnce(qb1);
+
+      const page1 = await service.listForTestCase('tc-1', { limit: 1 });
+      expect(page1.items).toHaveLength(1);
+      expect(page1.nextCursor).toBeTruthy();
+
+      const qb2 = makeListQb([]);
+      runsRepo.createQueryBuilder.mockReturnValueOnce(qb2);
+
+      await service.listForTestCase('tc-1', {
+        limit: 1,
+        cursor: page1.nextCursor as string,
+      });
+
+      // The tuple keyset predicate carries BOTH the createdAt and the id of the
+      // boundary row.
+      expect(qb2.andWhere).toHaveBeenCalledTimes(1);
+      const [clause, params] = qb2.andWhere.mock.calls[0] as [
+        string,
+        { cursorCreatedAt: string; cursorId: string },
+      ];
+      // strict-createdAt branch + equal-createdAt/smaller-id tiebreaker branch.
+      expect(clause).toContain('r."createdAt" < :cursorCreatedAt');
+      expect(clause).toContain('r."createdAt" = :cursorCreatedAt');
+      expect(clause).toContain('r."id" < :cursorId');
+      expect(params).toEqual({
+        cursorCreatedAt: rowA.createdAt.toISOString(),
+        cursorId: rowA.id,
+      });
+    });
+
+    it('returns nextCursor=null when there is no next page', async () => {
+      // One row for limit=1 → hasMore false → no cursor.
+      const qb = makeListQb([
+        makeRunEntity({ id: uuidv7(), createdAt: new Date('2026-05-22') }),
+      ]);
+      runsRepo.createQueryBuilder.mockReturnValue(qb);
+      const page = await service.listForTestCase('tc-1', { limit: 1 });
+      expect(page.nextCursor).toBeNull();
     });
 
     it('rejects a non-base64 cursor with BadRequestException', async () => {
@@ -265,9 +378,39 @@ describe('RunsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('rejects base64 of a non-date with BadRequestException', async () => {
+    it('rejects base64 of a non-JSON payload with BadRequestException', async () => {
       runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
       const cursor = Buffer.from('hello world').toString('base64');
+      await expect(
+        service.listForTestCase('tc-1', { cursor }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects a cursor whose createdAt is not a parseable date', async () => {
+      runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
+      const cursor = Buffer.from(
+        JSON.stringify({ c: 'not-a-date', i: uuidv7() }),
+      ).toString('base64');
+      await expect(
+        service.listForTestCase('tc-1', { cursor }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects a cursor whose id is not a UUID (would 22P02 the uuid param)', async () => {
+      runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
+      const cursor = Buffer.from(
+        JSON.stringify({ c: '2026-05-22T10:00:00.000Z', i: 'not-a-uuid' }),
+      ).toString('base64');
+      await expect(
+        service.listForTestCase('tc-1', { cursor }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects a cursor missing the id field', async () => {
+      runsRepo.createQueryBuilder.mockReturnValue(makeListQb([]));
+      const cursor = Buffer.from(
+        JSON.stringify({ c: '2026-05-22T10:00:00.000Z' }),
+      ).toString('base64');
       await expect(
         service.listForTestCase('tc-1', { cursor }),
       ).rejects.toBeInstanceOf(BadRequestException);
