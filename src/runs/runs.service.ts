@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { v7 as uuidv7 } from 'uuid';
+import { v7 as uuidv7, validate as uuidValidate } from 'uuid';
 import { RunDTO } from '@kineticflux/shared-dto/eval/run.dto';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
@@ -73,9 +73,12 @@ export class RunsService {
       });
       await em.save(run);
 
-      // Create one run_cell per model
-      for (const model of testCase.models) {
-        const cell = em.create(RunCellEntity, {
+      // Create one run_cell per model, then persist them in a SINGLE batched
+      // save (runsservice-1-3). Collecting the entities and issuing one
+      // em.save(cells[]) collapses N sequential INSERT round-trips into one —
+      // behavior-identical (same rows, same fields), just fewer trips.
+      const cells = testCase.models.map((model) =>
+        em.create(RunCellEntity, {
           id: uuidv7(),
           runId,
           provider: model.provider,
@@ -94,9 +97,9 @@ export class RunsService {
           attempt: 0,
           createdAt: now,
           completedAt: null,
-        });
-        await em.save(cell);
-      }
+        }),
+      );
+      await em.save(cells);
     });
 
     // Enqueue cell jobs after transaction — route each cell to its provider's
@@ -126,38 +129,58 @@ export class RunsService {
     const qb = this.runs
       .createQueryBuilder('r')
       .where('r."testCaseId" = :testCaseId', { testCaseId })
+      // runsservice-1-2: a TOTAL keyset ordering. createdAt alone is not unique
+      // (two runs of the same test case can share a millisecond), so we tiebreak
+      // on the unique, time-ordered uuidv7 id. Without this, a same-millisecond
+      // sibling straddling a page boundary was silently dropped.
       .orderBy('r."createdAt"', 'DESC')
+      .addOrderBy('r."id"', 'DESC')
       .take(limit + 1);
 
     if (opts.cursor) {
-      // L3: the cursor is an opaque, client-supplied base64-encoded createdAt
-      // ISO string. A malformed value (bad base64, or base64 of non-date text)
-      // previously decoded to garbage and either returned wrong rows or 500'd
-      // when Postgres rejected the timestamp. Validate it round-trips to a real
-      // date and reject with 400 otherwise.
-      const cursorDate = this.decodeCursor(opts.cursor);
-      qb.andWhere('r."createdAt" < :cursor', { cursor: cursorDate });
+      // The cursor is opaque (see encodeCursor): base64 of a {createdAt, id}
+      // pair. decodeCursor validates it (400 on garbage — L3) and returns both
+      // halves so we can express a total tuple keyset.
+      const { createdAt, id } = this.decodeCursor(opts.cursor);
+      // Row-value keyset `(createdAt, id) < (cursorCreatedAt, cursorId)`, written
+      // OR-expanded so pg infers each param's type from its column comparison
+      // (:cursorCreatedAt → timestamptz, :cursorId → uuid) — the bare row-value
+      // form has no column context for the params and would need explicit casts.
+      qb.andWhere(
+        '(r."createdAt" < :cursorCreatedAt OR (r."createdAt" = :cursorCreatedAt AND r."id" < :cursorId))',
+        { cursorCreatedAt: createdAt, cursorId: id },
+      );
     }
 
     const items = await qb.getMany();
     const hasMore = items.length > limit;
     const sliced = hasMore ? items.slice(0, limit) : items;
     const nextCursor = hasMore
-      ? Buffer.from(sliced[sliced.length - 1].createdAt.toISOString()).toString(
-          'base64',
-        )
+      ? this.encodeCursor(sliced[sliced.length - 1])
       : null;
 
     return { items: sliced.map((r) => this.toDTO(r)), nextCursor };
   }
 
   /**
-   * L3: decode + validate a pagination cursor. The cursor is the base64 of a
-   * createdAt ISO string (see the nextCursor encoding below). We reject any
-   * value that isn't valid base64 of a parseable date with a BadRequestException
-   * (400) rather than letting bad input reach Postgres as a 500.
+   * Encode an opaque pagination cursor from a run's keyset coordinates
+   * (createdAt + id). base64 of a small JSON object; the exact shape is a
+   * private detail — consumers treat the whole string as opaque and pass it
+   * back verbatim.
    */
-  private decodeCursor(cursor: string): string {
+  private encodeCursor(run: RunEntity): string {
+    const payload = { c: run.createdAt.toISOString(), i: run.id };
+    return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+  }
+
+  /**
+   * L3 + runsservice-1-2: decode + validate a pagination cursor. The cursor is
+   * base64 of a `{ c: createdAt-ISO, i: run-id }` JSON pair (see encodeCursor).
+   * Any malformed value — bad base64, non-JSON, an unparseable date, or a
+   * non-UUID id — is rejected with a BadRequestException (400) rather than
+   * reaching Postgres as a 500 (e.g. a non-UUID id → 22P02 on the uuid param).
+   */
+  private decodeCursor(cursor: string): { createdAt: string; id: string } {
     let decoded: string;
     try {
       // base64url-safe check: Buffer is lenient, so re-encode and compare to
@@ -169,11 +192,26 @@ export class RunsService {
     } catch {
       throw new BadRequestException('invalid pagination cursor');
     }
-    const ms = Date.parse(decoded);
-    if (Number.isNaN(ms)) {
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decoded);
+    } catch {
       throw new BadRequestException('invalid pagination cursor');
     }
-    return decoded;
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof (parsed as { c?: unknown }).c !== 'string' ||
+      typeof (parsed as { i?: unknown }).i !== 'string'
+    ) {
+      throw new BadRequestException('invalid pagination cursor');
+    }
+    const { c, i } = parsed as { c: string; i: string };
+    if (Number.isNaN(Date.parse(c)) || !uuidValidate(i)) {
+      throw new BadRequestException('invalid pagination cursor');
+    }
+    return { createdAt: c, id: i };
   }
 
   async getLatestForTestCase(testCaseId: string): Promise<RunDTO | null> {
