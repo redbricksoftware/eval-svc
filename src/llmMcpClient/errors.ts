@@ -10,6 +10,17 @@ export type DriverErrorCode =
   // error distinct from MODEL_TOOL_UNSUPPORTED and NOT retriable.
   | 'PROVIDER_BAD_REQUEST'
   | 'PROVIDER_AUTH_FAIL'
+  // ollamadriver-1-2: the provider answered 2xx but the body is not the JSON
+  // envelope the API promises (an HTML error page injected by a reverse proxy,
+  // a truncated/empty body). NOT retriable — retrying a malformed 200 re-runs a
+  // condition that does not clear on its own, and it must not be laundered into
+  // PROVIDER_5XX (which IS retriable) just because the parse blew up.
+  | 'PROVIDER_INVALID_RESPONSE'
+  // ollamadriver-1-3: the CALLER's own abort signal fired — a deliberate
+  // cancellation, not a provider fault. NOT retriable (re-dispatching work the
+  // caller just cancelled is never right). Distinct from PROVIDER_TIMEOUT, which
+  // means the wall clock expired while the provider was still thinking.
+  | 'CANCELLED'
   | 'MODEL_TOOL_UNSUPPORTED'
   | 'NO_TOOL_CALL'
   | 'MCP_SESSION_LOST'
