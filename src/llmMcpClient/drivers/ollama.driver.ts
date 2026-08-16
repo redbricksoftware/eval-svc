@@ -64,10 +64,23 @@ export class OllamaDriver implements LLMDriver {
         throw new DriverError('SSRF_BLOCKED', e.message, e);
       }
       const msg = (e as { message?: string })?.message ?? 'fetch failed';
-      if (
-        isTimeoutAbort(e) ||
-        (e as { name?: string })?.name === 'AbortError'
-      ) {
+      // ollamadriver-1-3: a wall-clock expiry and a caller-owned cancel are both
+      // aborts, but they are NOT the same error. PROVIDER_TIMEOUT is retriable;
+      // re-dispatching a run the caller deliberately cancelled is not. Order
+      // matters: the TimeoutError reason wins, so a caller that implements its
+      // own wall clock can opt into the timeout bucket by aborting WITH a
+      // TimeoutError reason (the reason propagates through AbortSignal.any).
+      if (isTimeoutAbort(e)) {
+        throw new DriverError('PROVIDER_TIMEOUT', msg, e);
+      }
+      if ((e as { name?: string })?.name === 'AbortError') {
+        // Only the caller's signal can be aborted without a TimeoutError reason;
+        // the composed wall clock always aborts with one. If the caller's signal
+        // is not aborted, the abort came from the wall clock (or an SDK-internal
+        // abort) and stays in the timeout bucket.
+        if (opts.abortSignal?.aborted) {
+          throw new DriverError('CANCELLED', msg, e);
+        }
         throw new DriverError('PROVIDER_TIMEOUT', msg, e);
       }
       // Node fetch errors for ECONNREFUSED surface as a TypeError whose cause
@@ -106,7 +119,34 @@ export class OllamaDriver implements LLMDriver {
       );
     }
 
-    const raw: unknown = await resp.json();
+    // ollamadriver-1-2: parse the 2xx body ourselves instead of calling
+    // resp.json() bare. A 200 carrying a proxy's HTML error page or an empty
+    // body threw a raw SyntaxError straight past the DriverError taxonomy, and
+    // consumers then bucketed it as retriable PROVIDER_5XX / UNKNOWN_ERROR.
+    // Reading the text first (rather than clone()-ing around a failed json())
+    // also keeps the offending body available for the error message.
+    let bodyText: string;
+    try {
+      bodyText = await resp.text();
+    } catch (e) {
+      throw new DriverError(
+        'PROVIDER_INVALID_RESPONSE',
+        `Ollama ${resp.status}: response body could not be read: ${
+          (e as { message?: string })?.message ?? 'read failed'
+        }`,
+        e,
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(bodyText);
+    } catch (e) {
+      throw new DriverError(
+        'PROVIDER_INVALID_RESPONSE',
+        `Ollama ${resp.status}: response body is not JSON: ${truncateBody(bodyText)}`,
+        e,
+      );
+    }
     // M11: validate the fields we read against a minimal Zod schema.
     const { value: parsed } = safeParseResponse(
       OllamaResponseSchema,
@@ -121,10 +161,19 @@ export class OllamaDriver implements LLMDriver {
     // MODEL_TOOL_UNSUPPORTED — no tool_calls AND no prose. The cell loop
     // translates "empty toolCalls + prose" (i.e. text non-empty) to NO_TOOL_CALL
     // upstream — that's not our job here.
+    //
+    // ollamadriver-1-1: this inference is only valid when tools were ACTUALLY
+    // requested. On the prose/JSON-eval path (`tools: []` — how
+    // eval-cell.worker invokes every live cell) no tool call was ever possible,
+    // so an empty completion says nothing about the model's tool support: it is
+    // an empty model output the consumer must grade (the worker's JSON.parse
+    // yields MODEL_OUTPUT_INVALID_JSON → FAILED, and the evaluator's text path
+    // yields NO_MODEL_OUTPUT). Throwing here instead forced the cell to ERRORED
+    // under a diagnosis that was structurally impossible to be true.
     const noToolCalls = toolCalls.length === 0;
     const noProse =
       !message || message.content === '' || message.content == null;
-    if (noToolCalls && noProse) {
+    if (!isProseJsonCall && noToolCalls && noProse) {
       throw new DriverError(
         'MODEL_TOOL_UNSUPPORTED',
         `Ollama model ${opts.modelId} returned no tool call and no prose — likely missing tool support`,
@@ -151,12 +200,25 @@ export class OllamaDriver implements LLMDriver {
  * can't bloat the persisted errorMessage.
  */
 async function readBodySafely(resp: Response): Promise<string> {
-  const MAX = 500;
   try {
-    const text = await resp.text();
-    if (!text) return '<no body>';
-    return text.length > MAX ? `${text.slice(0, MAX)}…` : text;
+    return truncateBody(await resp.text());
   } catch {
     return '<no body>';
   }
+}
+
+/** Max chars of a provider body echoed into a DriverError message. */
+const MAX_BODY_CHARS = 500;
+
+/**
+ * Bound a provider body for inclusion in an error message. Shared by the error
+ * -status path (readBodySafely) and the ollamadriver-1-2 unparseable-2xx path so
+ * both cap identically — a large HTML error page must not bloat the persisted
+ * `errorMessage`, and an empty body must read as `<no body>` rather than ''.
+ */
+function truncateBody(text: string): string {
+  if (!text) return '<no body>';
+  return text.length > MAX_BODY_CHARS
+    ? `${text.slice(0, MAX_BODY_CHARS)}…`
+    : text;
 }
