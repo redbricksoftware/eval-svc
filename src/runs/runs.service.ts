@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, type EntityManager } from 'typeorm';
 import { v7 as uuidv7, validate as uuidValidate } from 'uuid';
 import { RunDTO } from '@kineticflux/shared-dto/eval/run.dto';
 import { EvalRunKindENUM } from '@kineticflux/shared-dto/enums/eval-run-kind.enum';
@@ -16,6 +16,7 @@ import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
 import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import { returningRows } from '../common/returning-rows.js';
 
 export interface PageResult<T> {
   items: T[];
@@ -277,22 +278,61 @@ export class RunsService {
   }
 
   async finalize(id: string): Promise<void> {
-    // Recompute all counters from run_cells aggregation rather than relying on
-    // incremental worker updates. This makes finalize idempotent and safe for
-    // per-cell reruns: the worker may have accumulated double-counts in the
-    // interim, but finalize always resets to the ground truth before setting
-    // terminal status. The CASE expression: all cells errored → FAILED, otherwise
-    // → COMPLETED. The WHERE id = $1 guard makes this a safe no-op if the run
-    // doesn't exist.
-    //
-    // eval-svc-04-F3: the outer WHERE also requires that NO cell is still
-    // PENDING/RUNNING — defense-in-depth so a finalize invoked out of order (a
-    // worker ordering bug or a stray finalize job) cannot prematurely flip the
-    // run to a terminal status while in-flight cells are silently dropped from
-    // the totals. Mirrors the reconciler's NOT EXISTS guard. Correctness still
-    // primarily rests on the caller's batch-done gate; this is the safety net.
-    await this.runs.query(
-      `UPDATE runs r
+    // Delegates to finalizeRuns — the single terminal-finalization source of
+    // truth shared with the boot reconciler (StartupReconciler). Keeping ONE
+    // implementation means the counter recompute (incl. totalCostUsd) and the
+    // FAILED-vs-COMPLETED CASE can never drift between the normal batch-done
+    // path and crash recovery.
+    await this.finalizeRuns({ runId: id });
+  }
+
+  /**
+   * THE terminal-finalization source of truth. Recomputes every run counter
+   * (completed/passed/failed/errored) AND totalCostUsd from the run_cells
+   * ground truth, then sets the terminal status via the BUG-005 CASE — FAILED
+   * only when every terminal cell ERRORED, otherwise COMPLETED. Recomputing
+   * from run_cells (rather than trusting incremental worker deltas) makes this
+   * idempotent and safe for per-cell reruns, and recomputing totalCostUsd
+   * discards any rerun-inflated cumulative cost.
+   *
+   * eval-svc-04-F3: the outer WHERE also requires that NO cell is still
+   * PENDING/RUNNING — defense-in-depth so a finalize invoked out of order (a
+   * worker ordering bug, a stray finalize job, or the boot reconciler racing a
+   * re-enqueued cell) cannot prematurely flip a run terminal while in-flight
+   * cells are silently dropped from the totals.
+   *
+   * Aggregation uses a `FROM (SELECT … GROUP BY "runId") agg` join on runId, so
+   * the SAME statement serves both scopes:
+   *   - `{ runId }`      — finalize exactly that run (normal batch-done path).
+   *                        No status gate: the caller's batch-done gate owns
+   *                        correctness; the NOT EXISTS guard is the safety net.
+   *   - `{ allRunning }` — finalize EVERY run still in RUNNING whose cells are
+   *                        all terminal (the boot reconciler's orphan sweep).
+   *
+   * @param manager run inside the caller's transaction when supplied (the
+   *   reconciler's boot txn, so the cell-ERROR + run-finalize writes commit
+   *   atomically); otherwise the default writer connection.
+   * @returns the ids of the runs actually transitioned to a terminal status —
+   *   the reconciler emits a RUN_COMPLETED SSE for each after its txn commits.
+   */
+  async finalizeRuns(
+    scope: { runId: string } | { allRunning: true },
+    manager?: EntityManager,
+  ): Promise<string[]> {
+    const runner = manager ?? this.runs;
+    const single = 'runId' in scope;
+    // Restrict the aggregate to the one run for finalize()'s hot path; the boot
+    // reconciler aggregates every run (once per process, low volume).
+    const aggWhere = single ? 'WHERE "runId" = $1' : '';
+    // finalize() targets an explicit run id; the reconciler sweeps RUNNING runs.
+    const scopePredicate = single
+      ? 'r.id = $1'
+      : `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`;
+    const params = single ? [scope.runId] : [];
+
+    const rows = returningRows<{ id: string }>(
+      await runner.query(
+        `UPDATE runs r
        SET
          "completedCells" = agg."completedCells",
          "passedCells"    = agg."passedCells",
@@ -300,29 +340,35 @@ export class RunsService {
          "erroredCells"   = agg."erroredCells",
          "totalCostUsd"   = agg."totalCostUsd",
          status = CASE
-           WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells" THEN $2::eval_run_status_enum
-           ELSE $3::eval_run_status_enum
+           WHEN agg."erroredCells" > 0 AND agg."erroredCells" = r."totalCells"
+             THEN '${EvalRunStatusENUM.FAILED}'::eval_run_status_enum
+           ELSE '${EvalRunStatusENUM.COMPLETED}'::eval_run_status_enum
          END,
          "completedAt" = NOW()
        FROM (
          SELECT
+           "runId",
            COUNT(*)                                                              AS "completedCells",
-           COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum) AS "passedCells",
-           COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum) AS "failedCells",
+           COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells",
+           COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
            COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
-           COALESCE(SUM("costUsd"), 0)                                          AS "totalCostUsd"
+           COALESCE(SUM("costUsd"), 0)                                           AS "totalCostUsd"
          FROM run_cells
-         WHERE "runId" = $1
-           AND status IN ('PASSED'::eval_run_cell_status_enum, 'FAILED'::eval_run_cell_status_enum, 'ERRORED'::eval_run_cell_status_enum)
+         ${aggWhere}
+         GROUP BY "runId"
        ) agg
-       WHERE r.id = $1
+       WHERE r.id = agg."runId"
+         AND ${scopePredicate}
          AND NOT EXISTS (
            SELECT 1 FROM run_cells c
-           WHERE c."runId" = $1
+           WHERE c."runId" = r.id
              AND c.status IN ('PENDING'::eval_run_cell_status_enum, 'RUNNING'::eval_run_cell_status_enum)
-         )`,
-      [id, EvalRunStatusENUM.FAILED, EvalRunStatusENUM.COMPLETED],
+         )
+       RETURNING r.id`,
+        params,
+      ),
     );
+    return rows.map((row) => row.id);
   }
 
   toDTO(run: RunEntity): RunDTO {
