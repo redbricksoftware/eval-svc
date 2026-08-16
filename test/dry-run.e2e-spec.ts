@@ -12,6 +12,7 @@ import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
 // at import time, so process.env assignments inside beforeAll are too late.
@@ -50,18 +51,29 @@ async function insertRun(
   ds: DataSource,
   id: string,
   testCaseId: string,
+  // runcellsserv-1-3: addCellAndRun validates membership against the FROZEN
+  // run.testCaseSnapshot, so seed a real snapshot mirroring the test case's
+  // models (not '{}'). Prompts are short — the ceiling tests rely on the
+  // worst-case output-token budget, not prompt length.
+  snapshotModels: Array<{ provider: string; modelId: string }>,
 ): Promise<void> {
+  const snapshot = {
+    systemPrompt: 'sys',
+    userPrompt: 'user',
+    inputData: '{}',
+    models: snapshotModels,
+  };
   await ds.query(
     `INSERT INTO runs (
        id, "testCaseId", "testCaseSnapshot", kind, status,
        "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
        "totalCostUsd", "completedAt", "createdAt"
      ) VALUES (
-       $1, $2, '{}'::jsonb, 'MANUAL', $3,
+       $1, $2, $4::jsonb, 'MANUAL', $3,
        0, 0, 0, 0, 0,
        0, NULL, now()
      )`,
-    [id, testCaseId, EvalRunStatusENUM.COMPLETED],
+    [id, testCaseId, EvalRunStatusENUM.COMPLETED, JSON.stringify(snapshot)],
   );
 }
 
@@ -119,7 +131,9 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
       { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
     ]);
-    await insertRun(ds, runId, testCaseId);
+    await insertRun(ds, runId, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+    ]);
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
@@ -147,7 +161,9 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
       { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
     ]);
-    await insertRun(ds, runId, testCaseId);
+    await insertRun(ds, runId, testCaseId, [
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
+    ]);
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
@@ -171,7 +187,9 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
       { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-future-99' },
     ]);
-    await insertRun(ds, runId, testCaseId);
+    await insertRun(ds, runId, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-future-99' },
+    ]);
 
     const res = await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)
@@ -190,13 +208,59 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     expect(cells).toHaveLength(0);
   });
 
+  it('400 — rerun of an existing cell is refused when its estimate exceeds the ceiling (runcellsserv-1-5)', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+    const cellId = uuidv7();
+    // claude-opus-4-7 has a known non-zero rate; even short snapshot prompts
+    // plus the worst-case output-token budget exceed the tiny ceiling. rerun
+    // estimates against the snapshot for the cell's own (provider, modelId).
+    await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+    ]);
+    await insertRun(ds, runId, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+    ]);
+    // Seed a terminal (PASSED) cell that a rerun would target.
+    await ds.query(
+      `INSERT INTO run_cells (
+         id, "runId", provider, "modelId", status,
+         "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt"
+       ) VALUES ($1, $2, $3, $4, $5, 0, 0, 0, 0, now())`,
+      [
+        cellId,
+        runId,
+        EvalProviderENUM.ANTHROPIC,
+        'claude-opus-4-7',
+        EvalRunCellStatusENUM.PASSED,
+      ],
+    );
+
+    const res = await request(app.getHttpServer() as http.Server)
+      .post(`/runs/${runId}/cells/${cellId}/rerun`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
+      .send();
+
+    expect(res.status).toBe(400);
+
+    // Pre-flight: the guard rejects BEFORE mutating the cell — it is still
+    // PASSED at attempt 0 (never reset to PENDING/attempt+1).
+    const [cellRow] = await ds.query<
+      Array<{ status: string; attempt: string }>
+    >(`SELECT status, attempt FROM run_cells WHERE id = $1`, [cellId]);
+    expect(cellRow.status).toBe(EvalRunCellStatusENUM.PASSED);
+    expect(Number(cellRow.attempt)).toBe(0);
+  });
+
   it('400 from class-validator on invalid provider payload', async () => {
     const testCaseId = uuidv7();
     const runId = uuidv7();
     await insertTestCase(ds, testCaseId, 'tiny', [
       { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
     ]);
-    await insertRun(ds, runId, testCaseId);
+    await insertRun(ds, runId, testCaseId, [
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3:latest' },
+    ]);
 
     await request(app.getHttpServer() as http.Server)
       .post(`/runs/${runId}/cells`)

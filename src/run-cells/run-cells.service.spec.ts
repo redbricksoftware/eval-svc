@@ -33,6 +33,31 @@ function makeCell(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// A frozen run.testCaseSnapshot the add-cell/rerun paths validate against
+// (runcellsserv-1-3 / 1-5). Mirrors the shape RunsService.createForTestCase
+// stores (the full test case): models + prompts.
+function snapshot(
+  models: Array<{ provider: EvalProviderENUM; modelId: string }>,
+) {
+  return {
+    systemPrompt: 'sys',
+    userPrompt: 'user',
+    inputData: 'input',
+    models,
+  };
+}
+
+function makeRun(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'run-1',
+    testCaseId: 'tc-1',
+    testCaseSnapshot: snapshot([
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+    ]),
+    ...overrides,
+  };
+}
+
 describe('RunCellsService', () => {
   let service: RunCellsService;
   let cellsRepo: {
@@ -48,7 +73,6 @@ describe('RunCellsService', () => {
     getById: jest.Mock;
     resetForRerun: jest.Mock;
   };
-  let testCasesService: { findById: jest.Mock };
   let costGuard: { assertEstimateUnderCeiling: jest.Mock };
 
   beforeEach(() => {
@@ -65,36 +89,35 @@ describe('RunCellsService', () => {
       removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
     };
     runsService = {
-      getById: jest.fn(),
+      // Default: a run whose snapshot carries the makeCell default model, so the
+      // rerun cost-ceiling pre-flight has a snapshot to estimate against.
+      getById: jest.fn().mockResolvedValue(makeRun()),
       resetForRerun: jest.fn().mockResolvedValue(undefined),
     };
-    testCasesService = { findById: jest.fn() };
     costGuard = {
       assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
     };
 
+    // Constructor order (runcellsserv-1-3 dropped the TestCasesService dep):
+    // cells, queueService, runsService, costGuard.
     service = new RunCellsService(
       cellsRepo as never,
       queueService as never,
       runsService as never,
-      testCasesService as never,
       costGuard as never,
     );
   });
 
   describe('addCellAndRun', () => {
     it('inserts a PENDING cell, bumps totalCells, resets counters, and enqueues in correct order', async () => {
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [
-          { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
-          { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
-        ],
-      });
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ]),
+        }),
+      );
       // app-level pre-check: no existing cell
       cellsRepo.findOne.mockResolvedValueOnce(null);
 
@@ -151,7 +174,7 @@ describe('RunCellsService', () => {
       expect(result.provider).toBe(EvalProviderENUM.OLLAMA);
 
       // EVALSVC-BUG-001: removeFinalizeJob must fire for the same reason
-      // resetForRerun calls it (runs.service.ts:238) — this transaction just
+      // resetForRerun calls it (runs.service.ts) — this transaction just
       // flipped the run back to RUNNING, so the retained completed
       // finalize-<runId> job must be cleared before the new cell's own
       // finalize can land.
@@ -174,20 +197,13 @@ describe('RunCellsService', () => {
     });
 
     it('removes the retained completed finalize job so a cell added to a just-completed run can re-finalize (EVALSVC-BUG-001)', async () => {
-      // Reproduces the production bug: a run finished (finalize-<runId> is
-      // retained as 'completed' in Redis for up to 1h). A new cell is then
-      // added for a model not yet covered. Without clearing the retained
-      // finalize job, the worker's later enqueueRunFinalize for THIS cell
-      // would be silently deduped by BullMQ against the stale completed
-      // entry, and the run would stay RUNNING forever.
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
-      });
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
       cellsRepo.findOne.mockResolvedValueOnce(null); // no existing cell
 
       const emSave = jest
@@ -212,11 +228,6 @@ describe('RunCellsService', () => {
         'claude-3',
       );
 
-      // The stale finalize-<runId> jobId is explicitly cleared (queue.remove
-      // is itself a no-op if it was already reaped — see
-      // eval-cell-queue.service.spec.ts) so the worker's next
-      // enqueueRunFinalize for this run is NOT deduped and the run can reach
-      // a terminal status again.
       expect(queueService.removeFinalizeJob).toHaveBeenCalledTimes(1);
       expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-1');
       expect(queueService.enqueueCell).toHaveBeenCalledWith(
@@ -225,17 +236,63 @@ describe('RunCellsService', () => {
       );
     });
 
+    it('validates membership against the FROZEN snapshot, not the live test case (runcellsserv-1-3)', async () => {
+      // The snapshot still carries a Gemini model even if the live test case
+      // has since dropped it. The add must succeed off the snapshot alone —
+      // there is no live-test-case lookup anymore.
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.GEMINI, modelId: 'gemini-2.0-flash' },
+          ]),
+        }),
+      );
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: jest.fn().mockResolvedValue(undefined),
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(
+        makeCell({
+          provider: EvalProviderENUM.GEMINI,
+          modelId: 'gemini-2.0-flash',
+        }),
+      );
+
+      await expect(
+        service.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.GEMINI,
+          'gemini-2.0-flash',
+        ),
+      ).resolves.toBeDefined();
+      expect(queueService.enqueueCell).toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when the run snapshot is missing/malformed (runcellsserv-1-3)', async () => {
+      runsService.getById.mockResolvedValue(
+        makeRun({ testCaseSnapshot: null }),
+      );
+
+      await expect(
+        service.addCellAndRun('run-1', EvalProviderENUM.ANTHROPIC, 'claude-3'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
     it('throws ConflictException when a cell already exists for (provider, modelId)', async () => {
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [
-          { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
-        ],
-      });
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ]),
+        }),
+      );
       cellsRepo.findOne.mockResolvedValueOnce(
         makeCell({
           provider: EvalProviderENUM.OLLAMA,
@@ -255,15 +312,14 @@ describe('RunCellsService', () => {
       expect(queueService.removeFinalizeJob).not.toHaveBeenCalled();
     });
 
-    it('throws BadRequestException when (provider, modelId) is not in testCase.models', async () => {
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
-      });
+    it('throws BadRequestException when (provider, modelId) is not in the snapshot models', async () => {
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
 
       await expect(
         service.addCellAndRun(
@@ -289,14 +345,13 @@ describe('RunCellsService', () => {
     });
 
     it('refuses to add a cell when the estimate exceeds the hard ceiling', async () => {
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [{ provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' }],
-      });
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
       cellsRepo.findOne.mockResolvedValueOnce(null);
       costGuard.assertEstimateUnderCeiling.mockRejectedValue(
         new DryRunCostGuardError(99, 0.0001),
@@ -311,16 +366,13 @@ describe('RunCellsService', () => {
     });
 
     it('translates Postgres 23505 (unique_violation) to ConflictException', async () => {
-      runsService.getById.mockResolvedValue({
-        id: 'run-1',
-        testCaseId: 'tc-1',
-      });
-      testCasesService.findById.mockResolvedValue({
-        id: 'tc-1',
-        models: [
-          { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
-        ],
-      });
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ]),
+        }),
+      );
       // app-level pre-check passes (null), but DB constraint fires inside txn
       cellsRepo.findOne.mockResolvedValueOnce(null);
 
@@ -339,6 +391,73 @@ describe('RunCellsService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
       expect(queueService.removeFinalizeJob).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException (not a TypeError) when the post-create re-read is null (runcellsserv-1-6)', async () => {
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ]),
+        }),
+      );
+      cellsRepo.findOne.mockResolvedValueOnce(null); // pre-check: no existing
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: jest.fn().mockResolvedValue(undefined),
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(null); // post-txn re-read vanished
+
+      await expect(
+        service.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('listForRun (runcellsserv-1-2)', () => {
+    it('rejects an out-of-enum status filter with a clean BadRequestException', async () => {
+      await expect(
+        service.listForRun('run-1', {
+          status: 'garbage' as EvalRunCellStatusENUM,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cellsRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('rejects an out-of-enum provider filter with a clean BadRequestException', async () => {
+      await expect(
+        service.listForRun('run-1', {
+          provider: 'garbage' as EvalProviderENUM,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cellsRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('applies validated enum filters to the where clause', async () => {
+      cellsRepo.find.mockResolvedValue([]);
+      await service.listForRun('run-1', {
+        status: EvalRunCellStatusENUM.PASSED,
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-3',
+      });
+      expect(cellsRepo.find).toHaveBeenCalledWith({
+        where: {
+          runId: 'run-1',
+          status: EvalRunCellStatusENUM.PASSED,
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'claude-3',
+        },
+        order: { createdAt: 'ASC' },
+      });
     });
   });
 
@@ -429,6 +548,107 @@ describe('RunCellsService', () => {
         expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
         expect(queueService.enqueueCell).toHaveBeenCalled();
       });
+
+      it('treats a TypeORM UPDATE…RETURNING tuple result as the rows, not [rows,count] (returningRows)', async () => {
+        // Against a REAL DB, query() returns `[rows, affectedCount]`. A matched
+        // rerun therefore yields `[[{id}], 1]`; the guard must read the inner
+        // rows array (length 1 → proceed), not the tuple (length 2).
+        cellsRepo.findOne
+          .mockResolvedValueOnce(
+            makeCell({ status: EvalRunCellStatusENUM.PASSED, attempt: 0 }),
+          )
+          .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+        cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+
+        await expect(service.rerun('cell-1', 'run-1')).resolves.toBeDefined();
+        expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
+      });
+
+      it('rejects with ConflictException on an empty tuple result (no terminal row matched)', async () => {
+        cellsRepo.findOne.mockResolvedValue(
+          makeCell({ status: EvalRunCellStatusENUM.RUNNING }),
+        );
+        // Real-DB shape for a zero-row UPDATE…RETURNING: `[[], 0]`.
+        cellsRepo.query.mockResolvedValue([[], 0]);
+
+        await expect(service.rerun('cell-1', 'run-1')).rejects.toBeInstanceOf(
+          ConflictException,
+        );
+        expect(runsService.resetForRerun).not.toHaveBeenCalled();
+        expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('runcellsserv-1-1 — rerun resets the prior attempt cost/usage', () => {
+      it('nulls costUsd and zeroes tokensIn/tokensOut/latencyMs in the reset UPDATE', async () => {
+        cellsRepo.findOne
+          .mockResolvedValueOnce(
+            makeCell({ status: EvalRunCellStatusENUM.PASSED, costUsd: 0.05 }),
+          )
+          .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+        cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
+
+        await service.rerun('cell-1', 'run-1');
+
+        const calls = cellsRepo.query.mock.calls as Array<[string, unknown[]]>;
+        const sql = calls[0][0];
+        expect(sql).toMatch(/"costUsd"\s*=\s*NULL/);
+        expect(sql).toMatch(/"tokensIn"\s*=\s*0/);
+        expect(sql).toMatch(/"tokensOut"\s*=\s*0/);
+        expect(sql).toMatch(/"latencyMs"\s*=\s*0/);
+      });
+    });
+
+    describe('runcellsserv-1-5 — rerun enforces the cost ceiling', () => {
+      it('refuses a rerun whose estimate exceeds the ceiling, before any mutation', async () => {
+        cellsRepo.findOne.mockResolvedValue(
+          makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+        );
+        costGuard.assertEstimateUnderCeiling.mockRejectedValue(
+          new DryRunCostGuardError(99, 0.0001),
+        );
+
+        await expect(service.rerun('cell-1', 'run-1')).rejects.toBeInstanceOf(
+          DryRunCostGuardError,
+        );
+
+        // Pre-flight: no row mutation, no counter reset, no enqueue.
+        expect(cellsRepo.query).not.toHaveBeenCalled();
+        expect(runsService.resetForRerun).not.toHaveBeenCalled();
+        expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      });
+
+      it('estimates the ceiling against the run snapshot for the cell model', async () => {
+        cellsRepo.findOne
+          .mockResolvedValueOnce(
+            makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+          )
+          .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+        cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
+
+        await service.rerun('cell-1', 'run-1');
+
+        expect(runsService.getById).toHaveBeenCalledWith('run-1');
+        expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: EvalProviderENUM.ANTHROPIC,
+            modelId: 'claude-3',
+          }),
+        );
+      });
+    });
+
+    it('throws NotFoundException (not a TypeError) when the post-rerun re-read is null (runcellsserv-1-6)', async () => {
+      cellsRepo.findOne
+        .mockResolvedValueOnce(
+          makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+        )
+        .mockResolvedValueOnce(null); // re-read vanished
+      cellsRepo.query.mockResolvedValue([{ id: 'cell-1' }]);
+
+      await expect(service.rerun('cell-1', 'run-1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
   });
 });
