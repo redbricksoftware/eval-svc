@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { z } from 'zod';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import {
   CatalogResponseDTO,
@@ -50,10 +51,40 @@ const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
 
 const OLLAMA_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
+/**
+ * F3: schema for the slice of Ollama's /api/tags response we actually read.
+ * The prior `as`-cast let a missing/non-string `name` through as
+ * `modelId: undefined`, and a non-array `models` threw at `.map` (caught by
+ * the generic catch, but under the wrong "discovery failed" log message).
+ * safeParse below degrades through the SAME staleModels path on ANY
+ * validation failure, with an explicit "failed validation" warning.
+ */
+const OllamaTagsResponseSchema = z.object({
+  models: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        details: z.object({ family: z.string().optional() }).optional(),
+      }),
+    )
+    .optional(),
+});
+
 @Injectable()
 export class CatalogService {
   private readonly log = new Logger(CatalogService.name);
   private ollamaCache: CachedOllamaModels | null = null;
+  /**
+   * F2: in-flight probe dedupe, keyed by baseUrl (mirrors
+   * TokenSvcRatesClient's provider-keyed dedupe in token-svc-rates.client.ts).
+   * Without this, concurrent catalog GETs — or a GET racing
+   * POST /catalog/ollama/refresh — each fired their own fetchOllamaPinned
+   * probe against the Ollama box.
+   */
+  private readonly ollamaInFlight = new Map<
+    string,
+    Promise<CatalogModelDTO[]>
+  >();
 
   constructor(
     private readonly settings: EvalSettingsService,
@@ -156,6 +187,30 @@ export class CatalogService {
       return this.ollamaCache.models;
     }
 
+    // F2: a probe already in flight for this baseUrl is shared instead of
+    // duplicated — covers concurrent cache misses AND a miss racing
+    // refreshOllamaCache's forced probe. forceRefresh still bypasses the
+    // cache-hit check above; it does NOT bypass sharing an already-running
+    // probe (redundant to fire two live requests at once regardless).
+    const pending = this.ollamaInFlight.get(baseUrl);
+    if (pending) return pending;
+
+    const probe = this.probeOllama(baseUrl);
+    this.ollamaInFlight.set(baseUrl, probe);
+    try {
+      return await probe;
+    } finally {
+      this.ollamaInFlight.delete(baseUrl);
+    }
+  }
+
+  /**
+   * The live Ollama /api/tags probe — the shared body behind the in-flight
+   * dedupe in getOllamaModels(). Never throws: every failure path (SSRF
+   * guard, non-OK response, fetch/json error, schema validation) degrades to
+   * staleModels, so it's safe for concurrent callers to share this promise.
+   */
+  private async probeOllama(baseUrl: string): Promise<CatalogModelDTO[]> {
     // Last-known-good fallback is only valid for the SAME server: never serve a
     // previous baseUrl's model list after the admin re-points Ollama.
     const staleModels =
@@ -172,18 +227,28 @@ export class CatalogService {
         // Keep the prior good cache on a non-OK response (same-server only).
         return staleModels;
       }
-      const body = (await response.json()) as {
-        models?: Array<{ name: string; details?: { family?: string } }>;
-      };
+      // F3: validate the untrusted response instead of an `as`-cast.
+      const parsed = OllamaTagsResponseSchema.safeParse(await response.json());
+      if (!parsed.success) {
+        this.log.warn(
+          `Ollama /api/tags response failed validation: ${parsed.error.message}`,
+        );
+        return staleModels;
+      }
       // M9: build the fresh list into a LOCAL var and only overwrite the cache
       // once we have a complete, successful result. Any throw above (DNS guard,
-      // fetch, json) skips the assignment and the catch returns the prior cache.
-      const models: CatalogModelDTO[] = (body.models ?? []).map((m) => ({
+      // fetch, json) or a validation failure skips the assignment and returns
+      // the prior cache.
+      const models: CatalogModelDTO[] = (parsed.data.models ?? []).map((m) => ({
         modelId: m.name,
         label: m.name,
         family: m.details?.family ?? undefined,
       }));
-      this.ollamaCache = { baseUrl, models, fetchedAt: now };
+      // F2: stamp fetchedAt at completion time, not the call-time `now` in
+      // getOllamaModels — mirrors TokenSvcRatesClient's `Date.now()`-at-write
+      // idiom so a slower probe can't regress the cache with a timestamp
+      // earlier than a faster one's actual completion.
+      this.ollamaCache = { baseUrl, models, fetchedAt: Date.now() };
       return models;
     } catch (e) {
       this.log.warn(`Ollama discovery failed: ${(e as Error).message}`);

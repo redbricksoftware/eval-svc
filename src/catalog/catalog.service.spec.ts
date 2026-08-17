@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalSettingsResolved } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { CatalogService } from './catalog.service.js';
@@ -293,5 +294,230 @@ describe('CatalogService', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  // F2: in-flight probe dedupe.
+  it('coalesces concurrent probes for the same Ollama baseUrl into a single fetch (F2)', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    let resolveFetch!: (value: Response) => void;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    try {
+      const service = new CatalogService(
+        makeSettings({ ollamaBaseUrl: dbUrl }),
+        makeRatesClient(),
+      );
+
+      // Fire two concurrent getCatalog() calls — both miss the (empty)
+      // cache and should share ONE Ollama probe, not fire two.
+      const p1 = service.getCatalog();
+      const p2 = service.getCatalog();
+
+      // Flush every pending microtask (a macrotask boundary guarantees this
+      // regardless of exactly how many awaits sit between the call and the
+      // fetch) so both calls have had the chance to reach — and share — the
+      // in-flight probe before it resolves.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      resolveFetch(
+        new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+          status: 200,
+        }),
+      );
+
+      const [first, second] = await Promise.all([p1, p2]);
+      for (const catalog of [first, second]) {
+        const ollama = catalog.providers.find(
+          (p) => p.provider === EvalProviderENUM.OLLAMA,
+        )!;
+        expect(ollama.models.map((m) => m.modelId)).toContain('qwen3:latest');
+      }
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  // F5: test gap — second call inside the TTL must not re-probe.
+  it('does not re-probe Ollama on a second getCatalog() call within the TTL (F5)', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      const service = new CatalogService(
+        makeSettings({ ollamaBaseUrl: dbUrl }),
+        makeRatesClient(),
+      );
+      await service.getCatalog();
+      await service.getCatalog();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  // F5: test gap — the `!response.ok` branch.
+  it('falls back to stale models and warns when Ollama /api/tags responds non-OK (F5)', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    const service = new CatalogService(
+      makeSettings({ ollamaBaseUrl: dbUrl }),
+      makeRatesClient(),
+    );
+
+    // 1. First probe succeeds and populates the cache (the staleModels
+    // source for step 2).
+    const okSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      await service.getCatalog();
+    } finally {
+      okSpy.mockRestore();
+    }
+
+    // 2. A forced refresh that gets a non-OK response must keep the prior
+    // good cache and log a warning, not throw or empty the models out.
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const badSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    try {
+      await service.refreshOllamaCache();
+    } finally {
+      badSpy.mockRestore();
+    }
+
+    const after = await service.getCatalog();
+    const ollama = after.providers.find(
+      (p) => p.provider === EvalProviderENUM.OLLAMA,
+    )!;
+    expect(ollama.models.map((m) => m.modelId)).toEqual(['qwen3:latest']);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Ollama /api/tags returned 503'),
+    );
+    warnSpy.mockRestore();
+  });
+
+  // F5: test gap — refreshOllamaCache() early-returns on a null baseUrl.
+  it('refreshOllamaCache is a no-op when ollamaBaseUrl is null (F5)', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    try {
+      const service = new CatalogService(makeSettings(), makeRatesClient());
+      await service.refreshOllamaCache();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      // A guard-less path would still reach fetchOllamaPinned's URL parsing
+      // on a null baseUrl, fail there, and log "Ollama discovery failed:
+      // ..." — so "no warning at all" is the signal that the early return
+      // fired before any of that.
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  // F3: schema validation of the untrusted /api/tags response.
+  it('falls back to stale models and warns when an Ollama model entry has a missing/empty name (F3)', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    const service = new CatalogService(
+      makeSettings({ ollamaBaseUrl: dbUrl }),
+      makeRatesClient(),
+    );
+
+    // 1. Populate the cache with a good probe.
+    const okSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      await service.getCatalog();
+    } finally {
+      okSpy.mockRestore();
+    }
+
+    // 2. A forced refresh whose response has a malformed entry (empty name)
+    // must fail schema validation and degrade to the prior good cache —
+    // never emit an empty/undefined-id model.
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const badSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: '' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      await service.refreshOllamaCache();
+    } finally {
+      badSpy.mockRestore();
+    }
+
+    const after = await service.getCatalog();
+    const ollama = after.providers.find(
+      (p) => p.provider === EvalProviderENUM.OLLAMA,
+    )!;
+    expect(ollama.models.map((m) => m.modelId)).toEqual(['qwen3:latest']);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Ollama /api/tags response failed validation'),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it('falls back to stale models and warns when Ollama returns a non-array `models` field (F3)', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    const service = new CatalogService(
+      makeSettings({ ollamaBaseUrl: dbUrl }),
+      makeRatesClient(),
+    );
+
+    // 1. Populate the cache with a good probe.
+    const okSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: [{ name: 'qwen3:latest' }] }), {
+        status: 200,
+      }),
+    );
+    try {
+      await service.getCatalog();
+    } finally {
+      okSpy.mockRestore();
+    }
+
+    // 2. A malformed, non-array `models` field must fail schema validation
+    // and degrade to the prior good cache — never an uncaught throw.
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const badSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ models: 'not-an-array' }), {
+        status: 200,
+      }),
+    );
+    let refreshError: unknown;
+    try {
+      await service.refreshOllamaCache();
+    } catch (e) {
+      refreshError = e;
+    } finally {
+      badSpy.mockRestore();
+    }
+
+    expect(refreshError).toBeUndefined();
+    const after = await service.getCatalog();
+    const ollama = after.providers.find(
+      (p) => p.provider === EvalProviderENUM.OLLAMA,
+    )!;
+    expect(ollama.models.map((m) => m.modelId)).toEqual(['qwen3:latest']);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Ollama /api/tags response failed validation'),
+    );
+    warnSpy.mockRestore();
   });
 });
