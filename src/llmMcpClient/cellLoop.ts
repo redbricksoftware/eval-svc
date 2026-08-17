@@ -134,7 +134,11 @@ export class CellLoop {
             providerStatus = EvalRunCellStatusENUM.ERRORED;
           } else {
             errorCode = 'PROVIDER_5XX';
-            errorMessage = (e as Error).message ?? 'unknown driver failure';
+            // F2: `e` may be a nullish/non-Error rejection (a driver can
+            // reject with anything) — `instanceof` check first so a bare
+            // `.message` access never throws and escapes this defensive catch.
+            errorMessage =
+              e instanceof Error ? e.message : 'unknown driver failure';
             providerStatus = EvalRunCellStatusENUM.ERRORED;
           }
         }
@@ -164,7 +168,9 @@ export class CellLoop {
               await client.callTool(call, abort.signal);
             } catch (e) {
               errorCode = 'MCP_SESSION_LOST';
-              errorMessage = (e as Error).message;
+              // F2: same nullish/non-Error rejection hazard as the driver
+              // catch above.
+              errorMessage = e instanceof Error ? e.message : String(e);
               providerStatus = EvalRunCellStatusENUM.ERRORED;
             }
           }
@@ -173,9 +179,21 @@ export class CellLoop {
           driverResult.toolCalls.length === 0 &&
           errorCode === null
         ) {
-          errorCode = 'NO_TOOL_CALL';
-          errorMessage = 'LLM responded but called no tool';
-          providerStatus = EvalRunCellStatusENUM.FAILED;
+          if (opts.forceToolUse === 'AUTO') {
+            // F1/N7: in 'AUTO' mode the model is allowed to decline a tool
+            // call, so 0 tool calls is the CORRECT outcome, not a failure.
+            // Leave errorCode null and use the same status a normal
+            // completed cell gets — providerStatus is left at its RUNNING
+            // initializer (see top of function); PASSED/FAILED grading for
+            // a completed cell happens downstream of CellLoop (this file's
+            // header docstring), not inside it. Only 'ANY' (the default)
+            // treats a tool-less response as NO_TOOL_CALL/FAILED below.
+            providerStatus = EvalRunCellStatusENUM.RUNNING;
+          } else {
+            errorCode = 'NO_TOOL_CALL';
+            errorMessage = 'LLM responded but called no tool';
+            providerStatus = EvalRunCellStatusENUM.FAILED;
+          }
         }
       } finally {
         clearTimeout(timer);
