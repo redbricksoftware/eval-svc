@@ -88,6 +88,21 @@ describe('PeriodicReconciler', () => {
       const ttl = PeriodicReconciler.resolveLeaseTtlMs(1000);
       expect(ttl).toBeLessThan(1000);
     });
+
+    // Post-push review finding: a `Math.max(1, ...)` floor is scale-free for
+    // every interval this class is ever realistically configured with, but it
+    // still equals intervalMs exactly at the one pathological value where they
+    // coincide — intervalMs === 1 (RECONCILE_INTERVAL_MS=1 is nonsensical, but
+    // the doc comment's claimed invariant — "for ANY positive intervalMs" —
+    // should not silently depend on nobody ever setting it). Asserted
+    // separately from the array test above: 0 is the only value satisfying
+    // `0 <= ttl < 1`, so it fails that test's `toBeGreaterThan(0)` — this is
+    // the intended degenerate output, not a second bug.
+    it('intervalMs === 1 (pathological): the invariant still holds — degenerate ttl=0, not ttl===intervalMs', () => {
+      const ttl = PeriodicReconciler.resolveLeaseTtlMs(1);
+      expect(ttl).toBeLessThan(1);
+      expect(ttl).toBeGreaterThanOrEqual(0);
+    });
   });
 
   it('finalizes stuck runs on a tick: acquires the lease, sweeps with allRunning + olderThanMs=2x cell timeout, emits RUN_COMPLETED per finalized run', async () => {
