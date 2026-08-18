@@ -1,7 +1,8 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { attachQueueErrorLogger } from '../shared/queue-error-logger.js';
 
 // H2: per-add job options for cell jobs. attempts/backoff drive retry; the
 // removeOnComplete/removeOnFail keys bound Redis growth (BullMQ keeps completed
@@ -82,7 +83,7 @@ export interface RunFinalizePayload {
  * PROVIDER_QUEUE_NAME; the Map and the @InjectQueue decorators pick it up.
  */
 @Injectable()
-export class EvalCellQueueService {
+export class EvalCellQueueService implements OnModuleInit {
   private readonly log = new Logger(EvalCellQueueService.name);
   private readonly providerQueues: Map<EvalProviderENUM, Queue<CellJobPayload>>;
 
@@ -121,6 +122,27 @@ export class EvalCellQueueService {
       if (q) {
         this.providerQueues.set(provider, q);
       }
+    }
+  }
+
+  /**
+   * RES-EVAL-1: attach a sampled 'error' listener to every injected Queue.
+   * Without this, a BullMQ Queue re-emitting an ioredis connection error (any
+   * Redis blip, boot or mid-flight) throws synchronously — Node's
+   * EventEmitter contract for an 'error' event with zero listeners — and
+   * takes down the whole process (EvalQueueModule is @Global, so this isn't
+   * scoped to eval functionality; every route dies). onModuleInit (not the
+   * constructor) so this still runs even if a future refactor builds queues
+   * lazily; today the queues are already live by construction, so either
+   * hook works, but onModuleInit is the documented Nest lifecycle point for
+   * "do something once this provider's dependencies are wired."
+   */
+  onModuleInit(): void {
+    for (const [provider, queue] of this.providerQueues) {
+      attachQueueErrorLogger(queue, PROVIDER_QUEUE_NAME[provider], this.log);
+    }
+    if (this.finalizeQueue) {
+      attachQueueErrorLogger(this.finalizeQueue, EVAL_RUN_FINALIZE_QUEUE, this.log);
     }
   }
 

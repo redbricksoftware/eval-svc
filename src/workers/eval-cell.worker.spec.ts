@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { Logger } from '@nestjs/common';
 import { In } from 'typeorm';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
@@ -1435,6 +1437,29 @@ describe('EvalCellWorkerBase', () => {
       await worker.onModuleDestroy();
 
       expect(close).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // RES-EVAL-1: the worker's underlying BullMQ Worker re-emits its ioredis
+  // connection's 'error' event as its own 'error' event. Without a listener,
+  // Node's EventEmitter contract throws synchronously on an unlistened
+  // 'error' — @OnWorkerEvent('error') / onWorkerError is the fix; this pins
+  // that the handler exists, doesn't throw, and logs.
+  describe('onWorkerError (RES-EVAL-1)', () => {
+    it('does not throw and logs via the sampled error logger', () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation();
+
+      expect(() => worker.onWorkerError(new Error('ECONNREFUSED'))).not.toThrow();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain('ECONNREFUSED');
+    });
+
+    it('control case: an unlistened EventEmitter (the shape of a BullMQ Worker) throws on emit — why onWorkerError must exist', () => {
+      const bareEmitter = new EventEmitter();
+      expect(() => bareEmitter.emit('error', new Error('boom'))).toThrow();
     });
   });
 });

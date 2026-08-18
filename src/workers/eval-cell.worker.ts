@@ -4,7 +4,7 @@ import {
   Logger,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -45,6 +45,7 @@ import {
 } from './eval-cell-queue.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
+import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
 
 // Retriable error codes per spec §13.1.
 // PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
@@ -97,6 +98,27 @@ type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 @Injectable()
 export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   protected readonly log = new Logger(EvalCellWorkerBase.name);
+
+  // RES-EVAL-1: sampled 'error' listener for this instance's underlying
+  // BullMQ Worker. Without it, the Worker re-emitting an ioredis connection
+  // error (any Redis blip) throws synchronously — 'error' with zero
+  // listeners is Node's EventEmitter contract — and kills the whole process.
+  // Wired via @OnWorkerEvent below (not an onModuleInit hook poking
+  // `this.worker`): `this.worker` only becomes valid once BullExplorer's own
+  // onModuleInit constructs it, and cross-provider onModuleInit ordering is
+  // not guaranteed, whereas @OnWorkerEvent is registered by BullExplorer in
+  // the same pass that constructs the worker. `this.constructor.name`
+  // resolves to the actual per-provider subclass (EvalCellAnthropicWorker,
+  // EvalCellOpenAIWorker, ...) so sampled counts/logs stay per-queue.
+  private readonly logWorkerError = createSampledErrorLogger(
+    this.constructor.name,
+    this.log,
+  );
+
+  @OnWorkerEvent('error')
+  onWorkerError(err: Error): void {
+    this.logWorkerError(err);
+  }
 
   // EVALCELLWORK-1-4: per-run cache of the resolved eval settings. The settings
   // are a global singleton, but getResolved() does an uncached findOne + AES
