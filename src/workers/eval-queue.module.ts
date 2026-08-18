@@ -9,6 +9,7 @@ import {
   EVAL_CELL_QUEUE_GEMINI,
   EVAL_CELL_QUEUE_OLLAMA,
 } from './eval-cell-queue.service.js';
+import { RedisHealthService } from './redis-health.service.js';
 
 // H2: bound Redis growth. Without removeOnComplete/removeOnFail, BullMQ keeps
 // every completed + failed job forever, so the queue's Redis sets grow
@@ -98,7 +99,10 @@ export function buildBullRootConfig(cfg: ConfigService) {
       },
     ),
   ],
-  providers: [EvalCellQueueService],
-  exports: [EvalCellQueueService, BullModule],
+  providers: [EvalCellQueueService, RedisHealthService],
+  // RES-EVAL-2: RedisHealthService exported so HealthController (@Global
+  // reach — EvalQueueModule is imported once into AppModule) can ping Redis
+  // for /readyz without opening a dedicated connection.
+  exports: [EvalCellQueueService, RedisHealthService, BullModule],
 })
 export class EvalQueueModule {}
