@@ -116,20 +116,24 @@ export class PeriodicReconciler implements OnModuleInit, OnModuleDestroy {
    * `max(1000, min(intervalMs - 5000, floor(intervalMs / 2)))` — used a fixed
    * 1000ms absolute floor that could equal or exceed a short intervalMs (e.g.
    * a 1s tick, as used in this class's own test suite), silently reproducing
-   * the "every-other-tick skipped forever" bug the comment warns against. An
-   * earlier fix here still used a fixed 100ms floor, which has the exact same
-   * failure mode for an intervalMs below ~100ms. The floor must itself scale
-   * with intervalMs (a bare `Math.max(1, ...)` — never zero/negative, no
-   * fixed constant that can outgrow a tiny interval) for the invariant to
-   * hold for ANY positive intervalMs, while still matching the original
-   * intent (min half the interval, capped ~5s under it) for realistic
-   * multi-minute production intervals.
+   * the "every-other-tick skipped forever" bug the comment warns against. A
+   * follow-up fix here still used a fixed 100ms floor (same failure mode
+   * below ~100ms), then a bare `Math.max(1, ...)` floor — which is scale-free
+   * for every intervalMs the class's own tests exercise, but still equals
+   * `intervalMs` exactly at the pathological `intervalMs === 1` (the only
+   * value where `Math.max(1, ...)` and `intervalMs` themselves coincide).
+   * The explicit `Math.min(candidate, intervalMs - 1)` below is the actual
+   * proof of the invariant for every positive integer intervalMs, not just
+   * the realistic range this class will ever be configured with — a 1ms
+   * RECONCILE_INTERVAL_MS is nonsensical, but the invariant this comment
+   * claims should not depend on nobody ever setting it.
    */
   static resolveLeaseTtlMs(intervalMs: number): number {
     const margin = Math.min(5000, Math.floor(intervalMs / 4));
     const underInterval = intervalMs - margin - 1;
     const halfInterval = Math.floor(intervalMs / 2);
-    return Math.max(1, Math.min(halfInterval, underInterval));
+    const candidate = Math.max(1, Math.min(halfInterval, underInterval));
+    return Math.min(candidate, intervalMs - 1);
   }
 
   onModuleInit(): void {
