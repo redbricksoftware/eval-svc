@@ -512,6 +512,54 @@ describe('RunsService', () => {
       expect(sql).toContain('WHERE "runId" = $1');
       expect(sql).toContain('r.id = $1');
     });
+
+    // RES-EVAL-3: the periodic sweep passes olderThanMs so it can never race a
+    // finalize job still plausibly in flight for a run whose last cell JUST
+    // completed. The single-run scope and the plain all-RUNNING sweep (no
+    // olderThanMs) must NOT gain this predicate — only StartupReconciler's
+    // fresh-per-boot invariant makes an ungated all-RUNNING sweep safe, and
+    // finalize()'s single-run path is never age-gated.
+    it('all-RUNNING scope with olderThanMs: binds it as the last param and gates on lastCellCompletedAt', async () => {
+      runsRepo.query.mockResolvedValue([{ id: 'run-a' }]);
+
+      const ids = await service.finalizeRuns({
+        allRunning: true,
+        olderThanMs: 120_000,
+      });
+
+      expect(ids).toEqual(['run-a']);
+      const [sql, params] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      expect(params).toEqual([120_000]);
+      expect(sql).toContain(
+        `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`,
+      );
+      expect(sql).toContain('agg."lastCellCompletedAt" < NOW()');
+      expect(sql).toContain('$1::bigint * INTERVAL \'1 millisecond\'');
+      // The aggregate itself always computes lastCellCompletedAt (MAX), whether
+      // or not a caller filters on it — this scope just adds the WHERE clause.
+      expect(sql).toContain('MAX("completedAt")');
+    });
+
+    it('all-RUNNING scope WITHOUT olderThanMs omits the age predicate (StartupReconciler behavior unchanged)', async () => {
+      runsRepo.query.mockResolvedValue([{ id: 'run-a' }]);
+
+      await service.finalizeRuns({ allRunning: true });
+
+      const [sql, params] = runsRepo.query.mock.calls[0] as [string, unknown[]];
+      expect(params).toEqual([]);
+      expect(sql).not.toContain('lastCellCompletedAt" <');
+    });
+
+    it('single-run scope ignores olderThanMs even if present on the scope type (finalize() never age-gates)', async () => {
+      const managerQuery = jest.fn().mockResolvedValue([{ id: 'run-x' }]);
+      const manager = { query: managerQuery } as unknown as EntityManager;
+
+      await service.finalizeRuns({ runId: 'run-x' }, manager);
+
+      const [sql, params] = managerQuery.mock.calls[0] as [string, unknown[]];
+      expect(params).toEqual(['run-x']);
+      expect(sql).not.toContain('lastCellCompletedAt" <');
+    });
   });
 
   describe('resetForRerun', () => {

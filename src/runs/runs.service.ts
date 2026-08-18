@@ -316,7 +316,9 @@ export class RunsService {
    *   the reconciler emits a RUN_COMPLETED SSE for each after its txn commits.
    */
   async finalizeRuns(
-    scope: { runId: string } | { allRunning: true },
+    scope:
+      | { runId: string }
+      | { allRunning: true; olderThanMs?: number },
     manager?: EntityManager,
   ): Promise<string[]> {
     const runner = manager ?? this.runs;
@@ -325,10 +327,24 @@ export class RunsService {
     // reconciler aggregates every run (once per process, low volume).
     const aggWhere = single ? 'WHERE "runId" = $1' : '';
     // finalize() targets an explicit run id; the reconciler sweeps RUNNING runs.
-    const scopePredicate = single
-      ? 'r.id = $1'
-      : `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`;
-    const params = single ? [scope.runId] : [];
+    // RES-EVAL-3: the periodic sweep additionally age-gates on the last cell's
+    // completedAt (agg."lastCellCompletedAt") — only touching a run whose cells
+    // finished terminal-izing more than `olderThanMs` ago — so it can never race
+    // a finalize job that is still plausibly in flight for a run that JUST
+    // finished its last cell. A run with any non-terminal cell is already
+    // excluded by the NOT EXISTS guard below regardless of the age gate.
+    const params: unknown[] = [];
+    let scopePredicate: string;
+    if (single) {
+      scopePredicate = 'r.id = $1';
+      params.push(scope.runId);
+    } else {
+      scopePredicate = `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`;
+      if (scope.olderThanMs !== undefined) {
+        params.push(scope.olderThanMs);
+        scopePredicate += ` AND agg."lastCellCompletedAt" < NOW() - ($${params.length}::bigint * INTERVAL '1 millisecond')`;
+      }
+    }
 
     const rows = returningRows<{ id: string }>(
       await runner.query(
@@ -352,7 +368,8 @@ export class RunsService {
            COUNT(*) FILTER (WHERE status = 'PASSED'::eval_run_cell_status_enum)  AS "passedCells",
            COUNT(*) FILTER (WHERE status = 'FAILED'::eval_run_cell_status_enum)  AS "failedCells",
            COUNT(*) FILTER (WHERE status = 'ERRORED'::eval_run_cell_status_enum) AS "erroredCells",
-           COALESCE(SUM("costUsd"), 0)                                           AS "totalCostUsd"
+           COALESCE(SUM("costUsd"), 0)                                           AS "totalCostUsd",
+           MAX("completedAt")                                                    AS "lastCellCompletedAt"
          FROM run_cells
          ${aggWhere}
          GROUP BY "runId"

@@ -2,11 +2,9 @@ import { Logger } from '@nestjs/common';
 import { StartupReconciler } from './startup-reconciler.service.js';
 import type { DataSource, EntityManager } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
-import { SSE_EVENT } from '../sse/sse-event-names.js';
 import type { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import type { RunsService } from '../runs/runs.service.js';
-import type { SseEventBus } from '../sse/sse-event-bus.js';
+import type { RunCompletedNotifier } from './run-completed-notifier.service.js';
 
 /**
  * Build a DataSource whose .transaction(cb) runs cb with a manager whose
@@ -31,10 +29,9 @@ describe('StartupReconciler (M3)', () => {
   let enqueueCell: jest.Mock;
   let queueService: EvalCellQueueService;
   let finalizeRuns: jest.Mock;
-  let getById: jest.Mock;
   let runsService: RunsService;
-  let publish: jest.Mock;
-  let sseEventBus: SseEventBus;
+  let emit: jest.Mock;
+  let notifier: RunCompletedNotifier;
   let errorSpy: jest.SpyInstance;
 
   beforeEach(() => {
@@ -42,10 +39,9 @@ describe('StartupReconciler (M3)', () => {
     queueService = { enqueueCell } as unknown as EvalCellQueueService;
     // Default: no runs finalized. Individual tests override the resolved ids.
     finalizeRuns = jest.fn().mockResolvedValue([]);
-    getById = jest.fn();
-    runsService = { finalizeRuns, getById } as unknown as RunsService;
-    publish = jest.fn();
-    sseEventBus = { publish } as unknown as SseEventBus;
+    runsService = { finalizeRuns } as unknown as RunsService;
+    emit = jest.fn().mockResolvedValue(undefined);
+    notifier = { emit } as unknown as RunCompletedNotifier;
     // Silence (and capture) the best-effort error logs the 1-3 tests trigger.
     errorSpy = jest
       .spyOn(Logger.prototype, 'error')
@@ -55,7 +51,7 @@ describe('StartupReconciler (M3)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   function makeReconciler(ds: DataSource): StartupReconciler {
-    return new StartupReconciler(ds, queueService, runsService, sseEventBus);
+    return new StartupReconciler(ds, queueService, runsService, notifier);
   }
 
   it('ERRORS only RUNNING cells (not PENDING) and re-enqueues PENDING cells', async () => {
@@ -121,38 +117,22 @@ describe('StartupReconciler (M3)', () => {
     expect(enqueueCell).not.toHaveBeenCalled();
   });
 
-  it('startuprecon-1-2: emits a RUN_COMPLETED SSE (post-commit) for each finalized run, mirroring the finalize worker', async () => {
+  it('startuprecon-1-2: emits a RUN_COMPLETED notification (post-commit) for each finalized run via the shared RunCompletedNotifier', async () => {
     const managerQuery = jest
       .fn()
       .mockResolvedValueOnce([]) // no pending cells
       .mockResolvedValueOnce([]); // no RUNNING cells
     finalizeRuns.mockResolvedValue(['run-2']);
-    getById.mockResolvedValue({
-      id: 'run-2',
-      status: EvalRunStatusENUM.COMPLETED,
-      passedCells: 9,
-      failedCells: 0,
-      erroredCells: 1,
-      totalCostUsd: 0.42,
-    });
     const { ds } = makeDataSource(managerQuery);
     const reconciler = makeReconciler(ds);
 
     await reconciler.onApplicationBootstrap();
 
-    expect(getById).toHaveBeenCalledWith('run-2');
-    expect(publish).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledWith('run-2', {
-      type: SSE_EVENT.RUN_COMPLETED,
-      data: {
-        runId: 'run-2',
-        status: EvalRunStatusENUM.COMPLETED,
-        passedCells: 9,
-        failedCells: 0,
-        erroredCells: 1,
-        totalCostUsd: 0.42,
-      },
-    });
+    // The SSE payload shape itself is RunCompletedNotifier's own contract
+    // (run-completed-notifier.service.spec.ts) — this only proves the
+    // reconciler delegates to it instead of re-implementing the emit.
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith('run-2');
   });
 
   it('runs the cell-ERROR + finalize writes inside a single transaction', async () => {
@@ -188,7 +168,7 @@ describe('StartupReconciler (M3)', () => {
 
     await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
     expect(enqueueCell).not.toHaveBeenCalled();
-    expect(publish).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
   });
 
   // startuprecon-1-3: recovery is best-effort. A transient failure during
@@ -249,16 +229,9 @@ describe('StartupReconciler (M3)', () => {
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([]);
       finalizeRuns.mockResolvedValue(['run-a', 'run-b']);
-      getById
+      emit
         .mockRejectedValueOnce(new Error('read replica lag'))
-        .mockResolvedValueOnce({
-          id: 'run-b',
-          status: EvalRunStatusENUM.FAILED,
-          passedCells: 0,
-          failedCells: 0,
-          erroredCells: 2,
-          totalCostUsd: 0,
-        });
+        .mockResolvedValueOnce(undefined);
       const { ds } = makeDataSource(managerQuery);
       const reconciler = makeReconciler(ds);
 
@@ -266,11 +239,9 @@ describe('StartupReconciler (M3)', () => {
         reconciler.onApplicationBootstrap(),
       ).resolves.toBeUndefined();
       // run-a's emit threw; run-b's still fired.
-      expect(publish).toHaveBeenCalledTimes(1);
-      expect(publish).toHaveBeenCalledWith(
-        'run-b',
-        expect.objectContaining({ type: SSE_EVENT.RUN_COMPLETED }),
-      );
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit).toHaveBeenCalledWith('run-a');
+      expect(emit).toHaveBeenCalledWith('run-b');
       expect(errorSpy).toHaveBeenCalled();
     });
   });

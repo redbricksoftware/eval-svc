@@ -4,8 +4,7 @@ import { DataSource } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { RunsService } from '../runs/runs.service.js';
-import { SseEventBus } from '../sse/sse-event-bus.js';
-import { SSE_EVENT } from '../sse/sse-event-names.js';
+import { RunCompletedNotifier } from './run-completed-notifier.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
 interface PendingCellRow {
@@ -72,7 +71,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
     private readonly dataSource: DataSource,
     private readonly queueService: EvalCellQueueService,
     private readonly runsService: RunsService,
-    private readonly sseEventBus: SseEventBus,
+    private readonly notifier: RunCompletedNotifier,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -149,7 +148,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
       // Post-commit + per-run isolated for the same reasons as the enqueue loop.
       for (const runId of finalizedRunIds) {
         try {
-          await this.emitRunCompleted(runId);
+          await this.notifier.emit(runId);
         } catch (err) {
           this.logger.error(
             `Startup reconciler: failed to emit RUN_COMPLETED for finalized run ${runId} ` +
@@ -181,26 +180,6 @@ export class StartupReconciler implements OnApplicationBootstrap {
         err instanceof Error ? err.stack : undefined,
       );
     }
-  }
-
-  /**
-   * Publish the terminal RUN_COMPLETED frame for a reconciler-finalized run,
-   * mirroring eval-run-finalize.worker.ts exactly (same event name + payload
-   * shape) so any client subscribed at boot converges on the terminal state.
-   */
-  private async emitRunCompleted(runId: string): Promise<void> {
-    const run = await this.runsService.getById(runId);
-    this.sseEventBus.publish(runId, {
-      type: SSE_EVENT.RUN_COMPLETED,
-      data: {
-        runId,
-        status: run.status,
-        passedCells: run.passedCells,
-        failedCells: run.failedCells,
-        erroredCells: run.erroredCells,
-        totalCostUsd: run.totalCostUsd,
-      },
-    });
   }
 
   private describeError(err: unknown): string {

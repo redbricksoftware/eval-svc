@@ -19,6 +19,28 @@ config();
 // connection.
 const isTest = process.env.NODE_ENV === 'test';
 
+/**
+ * Env-overridable positive-integer parse with a fallback default. Exported
+ * (mirrors eval-queue.module.ts's buildBullRootConfig) so the parsing rules
+ * are unit-testable without constructing a real DataSource / touching Postgres.
+ */
+export function positiveIntEnv(key: string, fallback: number): number {
+  const raw = process.env[key];
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+// RES-EVAL-3: without these, a wedged/degraded-but-not-fully-down Postgres
+// (lock contention, a slow query) can hang a request or a reconciler tick
+// indefinitely — eval-svc had no query- or connection-level cutoff of its own
+// and relied entirely on svc's proxy timeout as the only backstop.
+// `statement_timeout` is a real `pg` client option (passed through to `SET
+// statement_timeout` on connect); `connectionTimeoutMillis` bounds how long a
+// new pool connection attempt waits before giving up.
+const DB_STATEMENT_TIMEOUT_MS = positiveIntEnv('DB_STATEMENT_TIMEOUT_MS', 30_000);
+const DB_CONNECT_TIMEOUT_MS = positiveIntEnv('DB_CONNECT_TIMEOUT_MS', 10_000);
+
 export const evalDataSource = new DataSource({
   type: 'postgres',
   host: process.env.DB_HOST ?? 'localhost',
@@ -33,4 +55,8 @@ export const evalDataSource = new DataSource({
   migrationsRun: false,
   synchronize: false,
   logging: process.env.DB_LOGGING === 'true',
+  extra: {
+    statement_timeout: DB_STATEMENT_TIMEOUT_MS,
+    connectionTimeoutMillis: DB_CONNECT_TIMEOUT_MS,
+  },
 });
