@@ -1,7 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { Observable, Subject, interval } from 'rxjs';
+import { Observable, Subject, interval, timer } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { SSE_EVENT } from './sse-event-names.js';
+import { SSE_MAX_STREAM_MS } from './sse-max-stream-ms.js';
 
 export interface SseEvent {
   type: string;
@@ -91,6 +92,12 @@ export class SseEventBus implements OnModuleDestroy {
       map(() => ({ type: SSE_EVENT.HEARTBEAT, data: {} })),
     );
 
+    // RW-POLISH-eval-1: force-close streams that outlive SSE_MAX_STREAM_MS
+    // (default 30 min) — see sse-max-stream-ms.ts for the rationale. Fires at
+    // most once per subscribe() call; the heartbeat above keeps ticking right
+    // up until this does.
+    const maxLifetime$ = timer(SSE_MAX_STREAM_MS);
+
     return new Observable<MessageEvent>((subscriber) => {
       // eval-svc-04-F1: increment subscriber count on subscribe.
       this.subscriberCount.set(
@@ -145,6 +152,18 @@ export class SseEventBus implements OnModuleDestroy {
         }
       });
 
+      // RW-POLISH-eval-1: force-close cleanly on max lifetime. This is a
+      // normal (non-error) completion — identical in shape to a client
+      // disconnecting — so it flows through the same teardown below, which
+      // decrements the subscriber count and evicts the Subject when this was
+      // the last one. The client's snapshot-on-connect path covers reconnect.
+      const maxLifetimeSub = maxLifetime$.subscribe(() => {
+        this.log.debug(
+          `[SSE] max stream lifetime (${SSE_MAX_STREAM_MS}ms) reached, force-closing runId=${runId}`,
+        );
+        subscriber.complete();
+      });
+
       // EVALSVC-BUG-007: the live subject subscription above is already wired
       // by the time we get here — synchronously, in the same tick this
       // Observable was subscribed to. Awaiting the snapshot Promise now can
@@ -182,6 +201,7 @@ export class SseEventBus implements OnModuleDestroy {
         this.log.debug(`[SSE] teardown runId=${runId}`);
         sub.unsubscribe();
         heartbeatSub.unsubscribe();
+        maxLifetimeSub.unsubscribe();
         // eval-svc-04-F1: decrement subscriber count on teardown. When the
         // last subscriber for a non-terminal run disconnects (tab close, browser
         // navigation), evict the Subject so the map doesn't grow unbounded.

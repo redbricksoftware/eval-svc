@@ -82,4 +82,25 @@ describe('OpenAIDriver', () => {
       code: 'PROVIDER_AUTH_FAIL',
     });
   });
+
+  it('maps a refused connection to CONNECTION_REFUSED (RW-POLISH-eval-2)', async () => {
+    // Same wrapping shape as the Anthropic SDK (shared Stainless codegen):
+    // the SDK's fetch rejects with a raw TypeError carrying the errno under
+    // `.cause`, then wraps THAT into its own `APIConnectionError` before
+    // rethrowing — mapOpenAIError must walk two `.cause` levels.
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+    );
+    try {
+      await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+        code: 'CONNECTION_REFUSED',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

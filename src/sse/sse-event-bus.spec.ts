@@ -1,4 +1,5 @@
 import { SseEventBus } from './sse-event-bus.js';
+import { SSE_EVENT } from './sse-event-names.js';
 
 describe('SseEventBus', () => {
   let bus: SseEventBus;
@@ -291,6 +292,116 @@ describe('SseEventBus', () => {
       expect(events).toHaveLength(1);
       expect(events[0].type).toBe('run.completed');
       expect(bus.subjectCount()).toBe(0);
+    });
+  });
+
+  describe('RW-POLISH-eval-1 — max stream lifetime cap', () => {
+    // SSE_MAX_STREAM_MS is evaluated at module-load time (same IIFE pattern as
+    // EVAL_CELL_TIMEOUT_MS — see cell-timeout.spec.ts), so each test needs a
+    // fresh module import to pick up a test-local env override.
+    const origEnv = process.env.SSE_MAX_STREAM_MS;
+
+    afterEach(() => {
+      jest.useRealTimers();
+      if (origEnv === undefined) delete process.env.SSE_MAX_STREAM_MS;
+      else process.env.SSE_MAX_STREAM_MS = origEnv;
+    });
+
+    it('keeps delivering heartbeats on schedule up to the cap, then force-completes the stream cleanly', async () => {
+      // Just past two 30s heartbeat ticks, so both ticks are observable before
+      // the cap fires.
+      process.env.SSE_MAX_STREAM_MS = '65000';
+      jest.resetModules();
+      const { SseEventBus: FreshSseEventBus } =
+        await import('./sse-event-bus.js');
+      const freshBus = new FreshSseEventBus();
+
+      jest.useFakeTimers();
+      const events: Array<{ type: string }> = [];
+      let completed = false;
+      const sub = freshBus.subscribe('run-cap').subscribe({
+        next: (e) => events.push(e as { type: string }),
+        complete: () => {
+          completed = true;
+        },
+      });
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(events.filter((e) => e.type === SSE_EVENT.HEARTBEAT)).toHaveLength(
+        1,
+      );
+      expect(completed).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(events.filter((e) => e.type === SSE_EVENT.HEARTBEAT)).toHaveLength(
+        2,
+      );
+      expect(completed).toBe(false);
+      expect(freshBus.subjectCount()).toBe(1);
+
+      // The cap (65s) fires 5s after the second heartbeat.
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(completed).toBe(true);
+      // Force-close is a normal disconnect-shaped teardown — the last
+      // subscriber leaving evicts the Subject, same as any other disconnect.
+      expect(freshBus.subjectCount()).toBe(0);
+
+      sub.unsubscribe();
+      freshBus.onModuleDestroy();
+    });
+
+    it('does not force-close a stream that is still under the cap', async () => {
+      process.env.SSE_MAX_STREAM_MS = '100000';
+      jest.resetModules();
+      const { SseEventBus: FreshSseEventBus } =
+        await import('./sse-event-bus.js');
+      const freshBus = new FreshSseEventBus();
+
+      jest.useFakeTimers();
+      let completed = false;
+      const sub = freshBus.subscribe('run-nocap').subscribe({
+        complete: () => {
+          completed = true;
+        },
+      });
+
+      await jest.advanceTimersByTimeAsync(90_000);
+      expect(completed).toBe(false);
+      expect(freshBus.subjectCount()).toBe(1);
+
+      sub.unsubscribe();
+      freshBus.onModuleDestroy();
+    });
+
+    it('a live run.completed before the cap still wins (cap never fires)', async () => {
+      process.env.SSE_MAX_STREAM_MS = '50000';
+      jest.resetModules();
+      const { SseEventBus: FreshSseEventBus } =
+        await import('./sse-event-bus.js');
+      const freshBus = new FreshSseEventBus();
+
+      jest.useFakeTimers();
+      let completed = false;
+      let completeCount = 0;
+      const sub = freshBus.subscribe('run-early-complete').subscribe({
+        complete: () => {
+          completed = true;
+          completeCount += 1;
+        },
+      });
+
+      freshBus.publish('run-early-complete', {
+        type: SSE_EVENT.RUN_COMPLETED,
+        data: { runId: 'run-early-complete', status: 'COMPLETED' },
+      });
+      expect(completed).toBe(true);
+
+      // Advancing well past the cap must not double-complete or throw.
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(completeCount).toBe(1);
+
+      sub.unsubscribe();
+      freshBus.onModuleDestroy();
     });
   });
 
