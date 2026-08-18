@@ -7,13 +7,17 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { RedisHealthService } from '../workers/redis-health.service.js';
 
 @ApiTags('health')
 @Controller()
 export class HealthController {
   private readonly log = new Logger(HealthController.name);
 
-  constructor(@InjectDataSource() private readonly ds: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly redisHealth: RedisHealthService,
+  ) {}
 
   @Get('healthz')
   @ApiOperation({ summary: 'Liveness probe' })
@@ -32,17 +36,31 @@ export class HealthController {
   }
 
   @Get('readyz')
-  @ApiOperation({ summary: 'Readiness probe (DB)' })
+  @ApiOperation({ summary: 'Readiness probe (DB + Redis)' })
   async readiness() {
-    try {
-      await this.ds.query('SELECT 1');
-    } catch (err) {
-      // H17: readyz is reachable unauthenticated. The raw DB error can carry
-      // host/IP/port detail (e.g. `connect ECONNREFUSED 10.0.4.55:5432`), so log
-      // it internally for operators but return a generic message — never
-      // interpolate err.message into the response body.
-      this.log.error('readyz DB check failed', (err as Error).stack);
+    // RES-EVAL-2: check DB and Redis concurrently (Promise.allSettled — not
+    // a short-circuiting Promise.all) so one slow/wedged dependency doesn't
+    // delay reporting the other's failure, and so both reasons can be
+    // evaluated independently below.
+    const [dbResult, redisResult] = await Promise.allSettled([
+      this.ds.query('SELECT 1'),
+      this.redisHealth.ping(),
+    ]);
+
+    // H17: readyz is reachable unauthenticated. Raw DB/Redis errors can carry
+    // host/IP/port detail (e.g. `connect ECONNREFUSED 10.0.4.55:5432`), so log
+    // internally for operators but return a generic, distinct-per-dependency
+    // message — never interpolate the raw error into the response body.
+    if (dbResult.status === 'rejected') {
+      this.log.error('readyz DB check failed', (dbResult.reason as Error).stack);
       throw new ServiceUnavailableException('Database not ready');
+    }
+    if (redisResult.status === 'rejected') {
+      this.log.error(
+        'readyz Redis check failed',
+        (redisResult.reason as Error).stack,
+      );
+      throw new ServiceUnavailableException('Redis not ready');
     }
     return { status: 'ok' };
   }
