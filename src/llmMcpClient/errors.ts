@@ -52,3 +52,24 @@ export function driverErrorCodeForStatus(
     return 'PROVIDER_5XX';
   return null;
 }
+
+/**
+ * True when `e` (or a `.cause` up to `maxDepth` levels deep) carries a Node
+ * errno `code === 'ECONNREFUSED'`. A bare `fetch()` rejection (ollama.driver.ts
+ * calls fetch directly) puts the errno one level down, at `e.cause.code`. The
+ * Anthropic/OpenAI SDKs wrap that same fetch rejection in their own
+ * `APIConnectionError` before rethrowing (`new APIConnectionError({ cause:
+ * fetchError })`), pushing the errno one level further to
+ * `e.cause.cause.code` — hence the walk instead of a single fixed-depth check.
+ * Without this, "provider host unreachable" surfaces as an opaque PROVIDER_5XX
+ * (still retriable, but the wrong observability bucket — see ollama.driver.ts,
+ * the original CONNECTION_REFUSED source of truth this generalizes).
+ */
+export function isConnectionRefused(e: unknown, maxDepth = 3): boolean {
+  let cur: unknown = e;
+  for (let i = 0; i < maxDepth && cur; i++) {
+    if ((cur as { code?: string }).code === 'ECONNREFUSED') return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}

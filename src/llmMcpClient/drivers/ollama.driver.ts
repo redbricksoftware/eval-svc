@@ -1,6 +1,6 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
-import { DriverError } from '../errors.js';
+import { DriverError, isConnectionRefused } from '../errors.js';
 import {
   extractOpenAICompatibleToolCalls,
   toOpenAICompatibleTools,
@@ -84,10 +84,10 @@ export class OllamaDriver implements LLMDriver {
         throw new DriverError('PROVIDER_TIMEOUT', msg, e);
       }
       // Node fetch errors for ECONNREFUSED surface as a TypeError whose cause
-      // carries the errno. Check both the top-level code and the nested cause.
-      const cause = (e as { cause?: { code?: string } })?.cause;
-      const errno = (e as { code?: string })?.code ?? cause?.code ?? '';
-      if (errno === 'ECONNREFUSED') {
+      // carries the errno — isConnectionRefused walks both the top-level code
+      // and the nested cause (shared with anthropic/openai/gemini drivers,
+      // whose SDKs nest the same errno one level deeper).
+      if (isConnectionRefused(e)) {
         throw new DriverError(
           'CONNECTION_REFUSED',
           `Ollama unreachable: ${msg}`,

@@ -1,7 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
-import { DriverError, driverErrorCodeForStatus } from '../errors.js';
+import {
+  DriverError,
+  driverErrorCodeForStatus,
+  isConnectionRefused,
+} from '../errors.js';
 import {
   extractAnthropicToolCalls,
   toAnthropicTools,
@@ -107,6 +111,15 @@ function mapAnthropicError(e: unknown): DriverError {
     isTimeoutAbort(e)
   ) {
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
+  }
+  // RW-POLISH-eval-2: a refused connection (host down, local proxy misconfig)
+  // reaches here as an `Anthropic.APIConnectionError` with no `.status` — the
+  // SDK wraps the raw fetch rejection one level under `.cause`. Still
+  // retriable (same as the PROVIDER_5XX fallback below) but this gives it the
+  // specific, correctly-named code instead of an opaque catch-all. Mirrors
+  // ollama.driver.ts's explicit ECONNREFUSED branch.
+  if (isConnectionRefused(e)) {
+    return new DriverError('CONNECTION_REFUSED', msg, e);
   }
   return new DriverError('PROVIDER_5XX', msg, e);
 }

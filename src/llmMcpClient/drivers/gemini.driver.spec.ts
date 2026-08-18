@@ -86,4 +86,25 @@ describe('GeminiDriver', () => {
       code: 'PROVIDER_AUTH_FAIL',
     });
   });
+
+  it('maps a refused connection to CONNECTION_REFUSED (RW-POLISH-eval-2)', async () => {
+    // @google/genai's apiCall() calls the global fetch directly with no
+    // SDK-level wrapping (no retryOptions configured) — the raw fetch
+    // rejection propagates as-is, same one-level `.cause` shape as
+    // ollama.driver.ts.
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+    );
+    try {
+      await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+        code: 'CONNECTION_REFUSED',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

@@ -1,7 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
-import { DriverError, driverErrorCodeForStatus } from '../errors.js';
+import {
+  DriverError,
+  driverErrorCodeForStatus,
+  isConnectionRefused,
+} from '../errors.js';
 import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
 import { effectiveSignal } from './timeout.js';
 import { GeminiResponseSchema, safeParseResponse } from './response-schemas.js';
@@ -83,6 +87,16 @@ function mapGeminiError(e: unknown): DriverError {
   // wall-clock/caller signal, so map it to PROVIDER_TIMEOUT.
   if (name === 'AbortError' || name === 'TimeoutError')
     return new DriverError('PROVIDER_TIMEOUT', msg, e);
+
+  // RW-POLISH-eval-2: a refused connection surfaces as a raw fetch TypeError
+  // (`apiCall` calls the global `fetch` directly with no SDK-level wrapping
+  // when no retryOptions are configured) — no `.status`, no ApiError name.
+  // Still retriable (same as the PROVIDER_5XX fallback below) but this gives
+  // it the specific, correctly-named code instead of an opaque catch-all.
+  // Mirrors ollama.driver.ts's explicit ECONNREFUSED branch.
+  if (isConnectionRefused(e)) {
+    return new DriverError('CONNECTION_REFUSED', msg, e);
+  }
 
   // @google/genai ApiError exposes a numeric `status`. Prefer that over
   // message-text matching, which is unreliable because the SDK's error string
