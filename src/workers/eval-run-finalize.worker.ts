@@ -1,5 +1,5 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { RunsService } from '../runs/runs.service.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
@@ -8,6 +8,7 @@ import {
   EVAL_RUN_FINALIZE_QUEUE,
   RunFinalizePayload,
 } from './eval-cell-queue.service.js';
+import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
 
 // Finalize worker is intentionally single-threaded (spec §10/§15): one
 // finalize job must run at a time to avoid double-COMPLETED races.
@@ -18,6 +19,19 @@ export class EvalRunFinalizeWorker
   implements OnModuleDestroy
 {
   private readonly log = new Logger(EvalRunFinalizeWorker.name);
+
+  // RES-EVAL-1: see the matching field in EvalCellWorkerBase for the full
+  // rationale — an unlistened 'error' event on this worker's underlying
+  // BullMQ Worker throws and kills the whole process on any Redis blip.
+  private readonly logWorkerError = createSampledErrorLogger(
+    EvalRunFinalizeWorker.name,
+    this.log,
+  );
+
+  @OnWorkerEvent('error')
+  onWorkerError(err: Error): void {
+    this.logWorkerError(err);
+  }
 
   constructor(
     private readonly runsService: RunsService,

@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { EvalRunFinalizeWorker } from './eval-run-finalize.worker.js';
 import type { RunsService } from '../runs/runs.service.js';
@@ -156,6 +158,27 @@ describe('EvalRunFinalizeWorker', () => {
       // publish should NOT fire when finalize() throws — the run was not
       // successfully finalized and no terminal SSE frame should go out.
       expect(publishMock).not.toHaveBeenCalled();
+    });
+  });
+
+  // RES-EVAL-1: this worker's underlying BullMQ Worker re-emits its ioredis
+  // connection's 'error' event as its own 'error' event. Without a listener,
+  // Node's EventEmitter contract throws synchronously on an unlistened
+  // 'error' — @OnWorkerEvent('error') / onWorkerError is the fix.
+  describe('onWorkerError (RES-EVAL-1)', () => {
+    it('does not throw and logs via the sampled error logger', () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const { worker } = makeWorker({});
+
+      expect(() => worker.onWorkerError(new Error('ECONNREFUSED'))).not.toThrow();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain('ECONNREFUSED');
+    });
+
+    it('control case: an unlistened EventEmitter (the shape of a BullMQ Worker) throws on emit — why onWorkerError must exist', () => {
+      const bareEmitter = new EventEmitter();
+      expect(() => bareEmitter.emit('error', new Error('boom'))).toThrow();
     });
   });
 });

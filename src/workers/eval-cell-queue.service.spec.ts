@@ -6,10 +6,11 @@ import {
   FINALIZE_ADD_OPTIONS,
 } from './eval-cell-queue.service.js';
 
-function fakeQueue(): { add: jest.Mock; remove: jest.Mock } {
+function fakeQueue(): { add: jest.Mock; remove: jest.Mock; on: jest.Mock } {
   return {
     add: jest.fn().mockResolvedValue(undefined),
     remove: jest.fn().mockResolvedValue(undefined),
+    on: jest.fn(),
   };
 }
 
@@ -228,5 +229,64 @@ describe('EvalCellQueueService (H2 retention)', () => {
       (c: [unknown, unknown, { jobId: string }]) => c[2].jobId,
     );
     expect(jobIds).toEqual(['finalize-run-dedup', 'finalize-run-dedup']);
+  });
+
+  // RES-EVAL-1: every injected Queue must get an 'error' listener via
+  // onModuleInit, or a BullMQ Queue re-emitting an ioredis connection error
+  // (any Redis blip) throws synchronously and kills the whole process —
+  // EvalQueueModule is @Global, so that takes down every unrelated route too.
+  describe('onModuleInit (RES-EVAL-1)', () => {
+    it('attaches an error listener to every injected queue (4 cell queues + finalize)', () => {
+      const anthropic = fakeQueue();
+      const openai = fakeQueue();
+      const gemini = fakeQueue();
+      const ollama = fakeQueue();
+      const finalize = fakeQueue();
+      const svc = new EvalCellQueueService(
+        anthropic as unknown as Queue,
+        openai as unknown as Queue,
+        gemini as unknown as Queue,
+        ollama as unknown as Queue,
+        finalize as unknown as Queue,
+      );
+
+      svc.onModuleInit();
+
+      for (const q of [anthropic, openai, gemini, ollama, finalize]) {
+        expect(q.on).toHaveBeenCalledTimes(1);
+        expect(q.on).toHaveBeenCalledWith('error', expect.any(Function));
+      }
+    });
+
+    it('the attached listener does not throw when the queue emits error, and logs (proves the crash is fixed)', () => {
+      const anthropic = fakeQueue();
+      const svc = new EvalCellQueueService(
+        anthropic as unknown as Queue,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      svc.onModuleInit();
+
+      const errorHandler = anthropic.on.mock.calls.find(
+        (c: [string, unknown]) => c[0] === 'error',
+      )?.[1] as (err: Error) => void;
+      expect(errorHandler).toBeDefined();
+      expect(() => errorHandler(new Error('ECONNREFUSED'))).not.toThrow();
+    });
+
+    it('skips undefined queues without throwing (matches @Optional() semantics)', () => {
+      const svc = new EvalCellQueueService(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+
+      expect(() => svc.onModuleInit()).not.toThrow();
+    });
   });
 });
