@@ -170,7 +170,9 @@ describe('EvalRunFinalizeWorker', () => {
       const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       const { worker } = makeWorker({});
 
-      expect(() => worker.onWorkerError(new Error('ECONNREFUSED'))).not.toThrow();
+      expect(() =>
+        worker.onWorkerError(new Error('ECONNREFUSED')),
+      ).not.toThrow();
 
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy.mock.calls[0][0]).toContain('ECONNREFUSED');

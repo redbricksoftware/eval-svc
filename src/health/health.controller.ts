@@ -52,7 +52,10 @@ export class HealthController {
     // internally for operators but return a generic, distinct-per-dependency
     // message — never interpolate the raw error into the response body.
     if (dbResult.status === 'rejected') {
-      this.log.error('readyz DB check failed', (dbResult.reason as Error).stack);
+      this.log.error(
+        'readyz DB check failed',
+        (dbResult.reason as Error).stack,
+      );
       throw new ServiceUnavailableException('Database not ready');
     }
     if (redisResult.status === 'rejected') {

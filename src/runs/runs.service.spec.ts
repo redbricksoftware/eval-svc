@@ -534,7 +534,7 @@ describe('RunsService', () => {
         `r.status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum`,
       );
       expect(sql).toContain('agg."lastCellCompletedAt" < NOW()');
-      expect(sql).toContain('$1::bigint * INTERVAL \'1 millisecond\'');
+      expect(sql).toContain("$1::bigint * INTERVAL '1 millisecond'");
       // The aggregate itself always computes lastCellCompletedAt (MAX), whether
       // or not a caller filters on it — this scope just adds the WHERE clause.
       expect(sql).toContain('MAX("completedAt")');

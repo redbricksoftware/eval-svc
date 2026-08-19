@@ -316,9 +316,7 @@ export class RunsService {
    *   the reconciler emits a RUN_COMPLETED SSE for each after its txn commits.
    */
   async finalizeRuns(
-    scope:
-      | { runId: string }
-      | { allRunning: true; olderThanMs?: number },
+    scope: { runId: string } | { allRunning: true; olderThanMs?: number },
     manager?: EntityManager,
   ): Promise<string[]> {
     const runner = manager ?? this.runs;

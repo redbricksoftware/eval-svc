@@ -19,7 +19,8 @@ const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
  * to inspect/clear the lease imports this constant instead of re-typing the
  * literal.
  */
-export const PERIODIC_RECONCILER_LEASE_KEY = 'eval-svc:periodic-reconciler:lease';
+export const PERIODIC_RECONCILER_LEASE_KEY =
+  'eval-svc:periodic-reconciler:lease';
 
 /**
  * Narrow, locally-typed view of the ioredis SET NX PX overload — see the cast

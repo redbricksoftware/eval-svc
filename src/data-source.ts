@@ -38,7 +38,10 @@ export function positiveIntEnv(key: string, fallback: number): number {
 // `statement_timeout` is a real `pg` client option (passed through to `SET
 // statement_timeout` on connect); `connectionTimeoutMillis` bounds how long a
 // new pool connection attempt waits before giving up.
-const DB_STATEMENT_TIMEOUT_MS = positiveIntEnv('DB_STATEMENT_TIMEOUT_MS', 30_000);
+const DB_STATEMENT_TIMEOUT_MS = positiveIntEnv(
+  'DB_STATEMENT_TIMEOUT_MS',
+  30_000,
+);
 const DB_CONNECT_TIMEOUT_MS = positiveIntEnv('DB_CONNECT_TIMEOUT_MS', 10_000);
 
 export const evalDataSource = new DataSource({

@@ -142,7 +142,11 @@ export class EvalCellQueueService implements OnModuleInit {
       attachQueueErrorLogger(queue, PROVIDER_QUEUE_NAME[provider], this.log);
     }
     if (this.finalizeQueue) {
-      attachQueueErrorLogger(this.finalizeQueue, EVAL_RUN_FINALIZE_QUEUE, this.log);
+      attachQueueErrorLogger(
+        this.finalizeQueue,
+        EVAL_RUN_FINALIZE_QUEUE,
+        this.log,
+      );
     }
   }
 
