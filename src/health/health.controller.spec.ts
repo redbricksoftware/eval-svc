@@ -113,7 +113,9 @@ describe('HealthController', () => {
       queryMock.mockRejectedValueOnce(new Error('connection refused'));
       redisPingMock.mockRejectedValueOnce(new Error('Redis ping timed out'));
 
-      await expect(controller.readiness()).rejects.toThrow('Database not ready');
+      await expect(controller.readiness()).rejects.toThrow(
+        'Database not ready',
+      );
     });
 
     it('checks DB and Redis concurrently, not sequentially (both are called even if DB rejects)', async () => {

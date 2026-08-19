@@ -214,7 +214,11 @@ describe('TestCasesService — duplicate-name race (EVALSVC-BUG-021)', () => {
       new Error('duplicate key value violates unique constraint'),
       { code: '23505' },
     );
-    return new QueryFailedError('INSERT INTO test_cases', undefined, driverError);
+    return new QueryFailedError(
+      'INSERT INTO test_cases',
+      undefined,
+      driverError,
+    );
   }
 
   const dto = {
@@ -253,9 +257,9 @@ describe('TestCasesService — duplicate-name race (EVALSVC-BUG-021)', () => {
     const save = jest.fn().mockRejectedValue(uniqueViolation());
     const service = buildService(save);
 
-    await expect(
-      service.create(dto as never, 'user-1'),
-    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.create(dto as never, 'user-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
     expect(save).toHaveBeenCalled();
   });
 

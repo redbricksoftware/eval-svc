@@ -1447,11 +1447,11 @@ describe('EvalCellWorkerBase', () => {
   // that the handler exists, doesn't throw, and logs.
   describe('onWorkerError (RES-EVAL-1)', () => {
     it('does not throw and logs via the sampled error logger', () => {
-      const warnSpy = jest
-        .spyOn(Logger.prototype, 'warn')
-        .mockImplementation();
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
-      expect(() => worker.onWorkerError(new Error('ECONNREFUSED'))).not.toThrow();
+      expect(() =>
+        worker.onWorkerError(new Error('ECONNREFUSED')),
+      ).not.toThrow();
 
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy.mock.calls[0][0]).toContain('ECONNREFUSED');

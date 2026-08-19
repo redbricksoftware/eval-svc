@@ -109,7 +109,9 @@ export class InternalGuard implements CanActivate {
     const expectedDigest = createHash('sha256')
       .update(expectedToken, 'utf8')
       .digest();
-    const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
+    const providedDigest = createHash('sha256')
+      .update(provided, 'utf8')
+      .digest();
     if (!timingSafeEqual(expectedDigest, providedDigest)) {
       throw new UnauthorizedException('Invalid internal token');
     }

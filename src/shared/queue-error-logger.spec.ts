@@ -21,7 +21,9 @@ describe('baseline: unlistened error semantics (documents the bug RES-EVAL-1 fix
     const logger = { warn: jest.fn() };
     attachQueueErrorLogger(emitter, 'test-queue', logger);
 
-    expect(() => emitter.emit('error', new Error('ECONNREFUSED'))).not.toThrow();
+    expect(() =>
+      emitter.emit('error', new Error('ECONNREFUSED')),
+    ).not.toThrow();
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn.mock.calls[0][0]).toContain('test-queue');
     expect(logger.warn.mock.calls[0][0]).toContain('ECONNREFUSED');

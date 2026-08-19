@@ -73,9 +73,9 @@ describe('InternalGuard', () => {
     expect(() => guard.canActivate(ctxWithHeader('Bearer tok-12'))).toThrow(
       UnauthorizedException,
     );
-    expect(() =>
-      guard.canActivate(ctxWithHeader('Bearer tok-1234')),
-    ).toThrow(UnauthorizedException);
+    expect(() => guard.canActivate(ctxWithHeader('Bearer tok-1234'))).toThrow(
+      UnauthorizedException,
+    );
   });
 
   describe('public health endpoints bypass auth', () => {

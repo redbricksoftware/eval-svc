@@ -141,8 +141,7 @@ export class TestCasesService {
     // pg_trgm GIN index on name/description (or a tsvector column).
     // Acceptable for the current ops-tool scale.
     let where:
-      | FindOptionsWhere<TestCaseEntity>
-      | FindOptionsWhere<TestCaseEntity>[];
+      FindOptionsWhere<TestCaseEntity> | FindOptionsWhere<TestCaseEntity>[];
     if (opts.search) {
       // XC-injection-sandbox-F9: escape LIKE metacharacters in the user term so
       // a `%`/`_` does NOT over-match every row (and a `%` alone can't force a

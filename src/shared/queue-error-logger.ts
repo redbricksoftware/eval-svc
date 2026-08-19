@@ -37,7 +37,8 @@ export function createSampledErrorLogger(
   return (err: Error): void => {
     totalCount += 1;
     const now = Date.now();
-    const dueToLog = lastLoggedAt === 0 || now - lastLoggedAt >= sampleIntervalMs;
+    const dueToLog =
+      lastLoggedAt === 0 || now - lastLoggedAt >= sampleIntervalMs;
     if (!dueToLog) {
       suppressedSinceLastLog += 1;
       return;
@@ -69,5 +70,8 @@ export function attachQueueErrorLogger(
   logger: SampledLogger,
   sampleIntervalMs?: number,
 ): void {
-  emitter.on('error', createSampledErrorLogger(label, logger, sampleIntervalMs));
+  emitter.on(
+    'error',
+    createSampledErrorLogger(label, logger, sampleIntervalMs),
+  );
 }
