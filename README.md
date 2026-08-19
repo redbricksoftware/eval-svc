@@ -107,12 +107,25 @@ npm run migration:run        # against DB_NAME=kineticflux_eval_test
 npm test            # unit tests
 npm run test:e2e    # e2e (boots AppModule against a real DB; workers disabled)
 npm run test:cov    # unit coverage
+npm run test:chaos  # chaos smoke tier (Docker; see below)
 ```
 
 The e2e suites drop + re-create the test DB schema in `beforeAll`. A central
 fail-closed guard in `test/e2e-setup.ts` refuses to run unless
 `DB_NAME=kineticflux_eval_test`, so a stray `.env` `DB_NAME=kineticflux_eval`
 can never wipe the dev DB.
+
+### Chaos smoke tier (RES-X-7)
+
+`npm run test:chaos` boots `AppModule` against **testcontainers** Postgres +
+Redis (its own ephemeral containers — never your local `:5432`/`:6379`) and then
+severs Redis and restores it, to prove RES-EVAL-1 (a Redis blip no longer kills
+the process via a listener-less BullMQ connection) and RES-EVAL-2 (`/readyz`
+flips 503 → 200 when Redis returns) against a real ioredis reconnect. It runs
+with `EVAL_DISABLE_WORKERS=false`, so all ten Queue+Worker Redis connections
+exist. Needs a Docker daemon; has its own config (`jest.chaos.cjs`) and is
+deliberately not part of `npm test` or `npm run test:e2e`. Details and the
+database-safety argument: [`test/chaos/README.md`](test/chaos/README.md).
 
 ## Manual smoke test (Ollama)
 
