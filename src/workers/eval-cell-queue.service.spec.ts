@@ -6,11 +6,15 @@ import {
   FINALIZE_ADD_OPTIONS,
 } from './eval-cell-queue.service.js';
 
-function fakeQueue(): { add: jest.Mock; remove: jest.Mock; on: jest.Mock } {
+// `on` is typed to the EventEmitter registration shape so tests can pull the
+// registered handler out of `on.mock.calls` without landing on `any`.
+type QueueOnMock = jest.Mock<unknown, [string, (err: Error) => void]>;
+
+function fakeQueue(): { add: jest.Mock; remove: jest.Mock; on: QueueOnMock } {
   return {
     add: jest.fn().mockResolvedValue(undefined),
     remove: jest.fn().mockResolvedValue(undefined),
-    on: jest.fn(),
+    on: jest.fn<unknown, [string, (err: Error) => void]>(),
   };
 }
 

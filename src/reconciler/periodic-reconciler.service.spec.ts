@@ -106,7 +106,11 @@ describe('PeriodicReconciler', () => {
   });
 
   it('finalizes stuck runs on a tick: acquires the lease, sweeps with allRunning + olderThanMs=2x cell timeout, emits RUN_COMPLETED per finalized run', async () => {
-    const set = jest.fn().mockResolvedValue('OK');
+    // Typed to the ioredis SET NX PX overload so `mock.calls[0][3]` reads as a
+    // number below instead of `any`.
+    const set = jest
+      .fn<Promise<'OK' | null>, [string, string, 'PX', number, 'NX']>()
+      .mockResolvedValue('OK');
     finalizeRuns.mockResolvedValue(['run-a', 'run-b']);
     const reconciler = new PeriodicReconciler(
       makeQueue(set),
@@ -126,7 +130,7 @@ describe('PeriodicReconciler', () => {
       );
       // The lease TTL must be strictly under the tick interval — otherwise this
       // pod's own lease blocks its own next tick forever (every-other-tick bug).
-      const ttlArg = set.mock.calls[0]?.[3] as number;
+      const ttlArg = set.mock.calls[0]?.[3];
       expect(ttlArg).toBeLessThan(1000);
 
       expect(finalizeRuns).toHaveBeenCalledWith({

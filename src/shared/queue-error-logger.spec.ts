@@ -18,7 +18,7 @@ describe('baseline: unlistened error semantics (documents the bug RES-EVAL-1 fix
 
   it('attaching a listener via attachQueueErrorLogger makes the same emit a no-throw', () => {
     const emitter = new EventEmitter();
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
     attachQueueErrorLogger(emitter, 'test-queue', logger);
 
     expect(() =>
@@ -40,7 +40,7 @@ describe('createSampledErrorLogger', () => {
   });
 
   it('logs the first error immediately', () => {
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
     const handle = createSampledErrorLogger('anthropic-queue', logger);
 
     handle(new Error('boom'));
@@ -51,7 +51,7 @@ describe('createSampledErrorLogger', () => {
   });
 
   it('suppresses subsequent errors within the sample interval and reports the suppressed count on the next logged line', () => {
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
     const handle = createSampledErrorLogger('anthropic-queue', logger);
 
     handle(new Error('e1')); // logged (#1)
@@ -72,7 +72,7 @@ describe('createSampledErrorLogger', () => {
   });
 
   it('resets the suppressed counter after each logged line', () => {
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
     const handle = createSampledErrorLogger('q', logger);
 
     handle(new Error('e1')); // logged
@@ -89,7 +89,7 @@ describe('createSampledErrorLogger', () => {
   });
 
   it('honors a custom sample interval', () => {
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
     const handle = createSampledErrorLogger('q', logger, 5_000);
 
     handle(new Error('e1')); // logged
@@ -106,7 +106,7 @@ describe('createSampledErrorLogger', () => {
 describe('attachQueueErrorLogger', () => {
   it('wires the sampled logger as the emitter\'s "error" listener', () => {
     const emitter = new EventEmitter();
-    const logger = { warn: jest.fn() };
+    const logger = { warn: jest.fn<void, [string, ...unknown[]]>() };
 
     attachQueueErrorLogger(emitter, 'eval-cell-openai', logger);
 

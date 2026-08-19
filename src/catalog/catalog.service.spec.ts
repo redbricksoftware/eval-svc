@@ -224,7 +224,10 @@ describe('CatalogService', () => {
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')
       .mockImplementation((input) => {
-        const url = String(input);
+        // fetchOllamaPinned always passes a string URL, but the RequestInfo
+        // union also admits Request — narrow it so the Request arm can't
+        // stringify to '[object Object]' and silently pick the wrong branch.
+        const url = input instanceof Request ? input.url : String(input);
         const name = url.startsWith('http://8.8.8.8')
           ? 'server-a:latest'
           : 'server-b:latest';
