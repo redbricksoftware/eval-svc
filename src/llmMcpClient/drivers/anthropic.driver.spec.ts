@@ -1,4 +1,5 @@
 import nock from 'nock';
+import Anthropic from '@anthropic-ai/sdk';
 import { AnthropicDriver } from './anthropic.driver.js';
 
 describe('AnthropicDriver', () => {
@@ -69,6 +70,42 @@ describe('AnthropicDriver', () => {
     const result = await driver.invoke(baseOpts);
     expect(result.toolCalls).toEqual([]);
     expect(result.textContent).toBe('I refuse to call any tool.');
+  });
+
+  // eval-svc-03-F4: textContent must survive a Zod schema mismatch the same way
+  // toolCalls already do — both are read from the untyped `raw` body, not from
+  // the parsed `r` (which is null on mismatch). Here `usage.input_tokens` is a
+  // string, so AnthropicResponseSchema fails and `r` is null; the raw body still
+  // carries a text block AND a tool_use block, both of which must come through.
+  it('keeps textContent and toolCalls from raw when the response trips the Zod schema (eval-svc-03-F4)', async () => {
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(200, {
+        content: [
+          { type: 'text', text: 'Here is the invoice.' },
+          {
+            type: 'tool_use',
+            id: 'tu_2',
+            name: 'create_invoice',
+            input: { customer_name: 'Acme' },
+          },
+        ],
+        // A string where the schema expects a number → whole parse fails → r=null.
+        usage: { input_tokens: 'not-a-number', output_tokens: 35 },
+      });
+
+    const result = await driver.invoke(baseOpts);
+    expect(result.textContent).toBe('Here is the invoice.');
+    expect(result.toolCalls).toEqual([
+      {
+        name: 'create_invoice',
+        args: { customer_name: 'Acme' },
+        malformed: false,
+      },
+    ]);
+    // M11 loud-fail-to-zero: a schema mismatch zeroes tokens on purpose — the
+    // F4 fix intentionally does NOT recover tokens from raw.
+    expect(result.tokens).toMatchObject({ in: 0, out: 0 });
   });
 
   it('throws PROVIDER_RATE_LIMIT on 429', async () => {
@@ -150,4 +187,43 @@ describe('AnthropicDriver', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  // eval-svc-03-F3: mapAnthropicError classifies the SDK's own abort/timeout
+  // error CLASSES (not message text) as PROVIDER_TIMEOUT. nock cannot express a
+  // pre-body stream timeout, so — mirroring the gemini/ollama timeout specs —
+  // we fabricate the SDK error directly. The driver builds its own Anthropic
+  // client internally, so we intercept at the shared Messages.prototype.create
+  // (the driver's client uses the same prototype). The fabricated errors carry
+  // name 'Error' and no `.cause`, so isTimeoutAbort() does NOT match them — only
+  // the `instanceof` branch can, which is what this proves (and what the
+  // mutation-verify breaks).
+  const messagesProto = Object.getPrototypeOf(
+    new Anthropic({ apiKey: 'test-key', maxRetries: 0 }).messages,
+  ) as { create: (...args: unknown[]) => Promise<unknown> };
+
+  it.each([
+    [
+      'APIConnectionTimeoutError (wall-clock timeout)',
+      () => new Anthropic.APIConnectionTimeoutError(),
+    ],
+    [
+      'APIUserAbortError (aborted request)',
+      () => new Anthropic.APIUserAbortError(),
+    ],
+  ])(
+    'maps a %s from the SDK to PROVIDER_TIMEOUT (eval-svc-03-F3)',
+    async (_label, makeError) => {
+      const createSpy = jest
+        .spyOn(messagesProto, 'create')
+        .mockRejectedValue(makeError());
+      try {
+        await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+          name: 'DriverError',
+          code: 'PROVIDER_TIMEOUT',
+        });
+      } finally {
+        createSpy.mockRestore();
+      }
+    },
+  );
 });

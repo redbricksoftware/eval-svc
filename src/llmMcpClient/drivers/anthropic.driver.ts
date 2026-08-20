@@ -7,6 +7,7 @@ import {
   isConnectionRefused,
 } from '../errors.js';
 import {
+  extractAnthropicText,
   extractAnthropicToolCalls,
   toAnthropicTools,
 } from '../toolTranslator.js';
@@ -71,12 +72,14 @@ export class AnthropicDriver implements LLMDriver {
       raw,
       'anthropic',
     );
-    const content = r?.content ?? [];
-    const textBlock = content.find((b) => b.type === 'text');
     return {
       rawResponse: raw,
       toolCalls: extractAnthropicToolCalls(raw),
-      textContent: textBlock?.text ?? null,
+      // eval-svc-03-F4: read text from the untyped `raw` (like toolCalls) so a
+      // Zod schema mismatch that nulls `r` doesn't ALSO drop the model's text.
+      // `tokens` stay sourced from the validated `r` — the M11 loud-fail-to-zero
+      // on schema mismatch is intentional for token/cost accuracy.
+      textContent: extractAnthropicText(raw),
       tokens: {
         in: r?.usage?.input_tokens ?? 0,
         out: r?.usage?.output_tokens ?? 0,
