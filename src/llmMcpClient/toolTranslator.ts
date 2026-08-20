@@ -30,6 +30,22 @@ export function extractAnthropicToolCalls(raw: unknown): ToolCall[] {
     }));
 }
 
+// eval-svc-03-F4: read the model's text straight from the untyped `raw` body —
+// the sibling of extractAnthropicToolCalls for text blocks. The driver used to
+// read text from the Zod-parsed response, which is null on a schema mismatch,
+// so any parse failure (a renamed usage field, etc.) ALSO dropped the text.
+// Walking `raw` here keeps the text surviving whenever the tool calls do.
+export function extractAnthropicText(raw: unknown): string | null {
+  const r = raw as {
+    content?: Array<{ type: string; text?: unknown }>;
+  };
+  if (!r?.content) return null;
+  const textBlock = r.content.find(
+    (b) => b.type === 'text' && typeof b.text === 'string',
+  );
+  return textBlock ? (textBlock.text as string) : null;
+}
+
 /* ----- OpenAI (Responses API) ----- */
 
 // Typed to the SDK's Responses function-tool param so the driver call site no
