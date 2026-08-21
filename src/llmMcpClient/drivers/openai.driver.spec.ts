@@ -103,4 +103,57 @@ describe('OpenAIDriver', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  // Phase B: Responses API uses status + incomplete_details.reason (NOT the
+  // Chat-Completions finish_reason) — map those to a normalized finishReason.
+  it('maps incomplete_details max_output_tokens to length', async () => {
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, {
+        output: [],
+        output_text: 'partial',
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+      });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('length');
+  });
+
+  it('maps incomplete_details content_filter to refusal', async () => {
+    nock('https://api.openai.com').post('/v1/responses').reply(200, {
+      output: [],
+      status: 'incomplete',
+      incomplete_details: { reason: 'content_filter' },
+    });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('refusal');
+  });
+
+  it('maps a completed response with no tool call to stop', async () => {
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, { output: [], output_text: 'done', status: 'completed' });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('stop');
+  });
+
+  it('maps a completed response with a function_call to tool_use', async () => {
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, {
+        output: [
+          {
+            type: 'function_call',
+            name: 'create_invoice',
+            arguments: '{"customer_name":"Acme"}',
+          },
+        ],
+        status: 'completed',
+      });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('tool_use');
+  });
+
+  it('defaults finishReason to other when status is absent', async () => {
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, { output: [], output_text: 'x' });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('other');
+  });
 });

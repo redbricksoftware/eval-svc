@@ -14,6 +14,7 @@ import {
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 import {
   AnthropicResponseSchema,
+  anthropicFinishReason,
   safeParseResponse,
 } from './response-schemas.js';
 import { MAX_OUTPUT_TOKENS } from './output-budget.js';
@@ -86,6 +87,9 @@ export class AnthropicDriver implements LLMDriver {
         cached: r?.usage?.cache_read_input_tokens,
       },
       latencyMs: Date.now() - start,
+      // Phase B: normalized finish reason so the cell-scoring path can bucket a
+      // truncated (max_tokens) or refused response as ERRORED, not FAILED.
+      finishReason: anthropicFinishReason(r),
     };
   }
 }

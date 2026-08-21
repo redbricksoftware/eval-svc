@@ -8,7 +8,11 @@ import {
 } from '../errors.js';
 import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
 import { effectiveSignal } from './timeout.js';
-import { GeminiResponseSchema, safeParseResponse } from './response-schemas.js';
+import {
+  GeminiResponseSchema,
+  geminiFinishReason,
+  safeParseResponse,
+} from './response-schemas.js';
 
 export class GeminiDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.GEMINI;
@@ -74,6 +78,9 @@ export class GeminiDriver implements LLMDriver {
         cached: r?.usageMetadata?.cachedContentTokenCount,
       },
       latencyMs: Date.now() - start,
+      // Phase B: bucket MAX_TOKENS truncation and SAFETY/RECITATION refusals as
+      // ERRORED downstream, not FAILED.
+      finishReason: geminiFinishReason(r),
     };
   }
 }

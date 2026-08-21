@@ -442,4 +442,31 @@ describe('OllamaDriver', () => {
     expect(capturedBody).toHaveProperty('tools');
     expect(capturedBody).toHaveProperty('tool_choice');
   });
+
+  // Phase B: map the OpenAI-compatible per-choice finish_reason to a
+  // normalized finishReason.
+  it.each([
+    ['stop', 'stop'],
+    ['length', 'length'],
+    ['content_filter', 'refusal'],
+    ['tool_calls', 'tool_use'],
+  ])('maps finish_reason %s to %s', async (raw, expected) => {
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions')
+      .reply(200, {
+        choices: [{ message: { content: '{"a":1}' }, finish_reason: raw }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    expect((await driver.invoke(proseOpts)).finishReason).toBe(expected);
+  });
+
+  it('defaults finishReason to other when finish_reason absent', async () => {
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions')
+      .reply(200, {
+        choices: [{ message: { content: '{"a":1}' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    expect((await driver.invoke(proseOpts)).finishReason).toBe('other');
+  });
 });

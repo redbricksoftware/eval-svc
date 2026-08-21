@@ -1,3 +1,5 @@
+import type { DriverFinishReason } from '../llmMcpClient/types.js';
+
 /**
  * Evaluator-produced `run_cells.errorCode` values that live in eval-svc rather
  * than in shared-dto's `EvalErrorCodeENUM`.
@@ -44,7 +46,38 @@ export const EVALUATOR_ERROR_CODE = {
    * judge call on the literal string "null".
    */
   NO_MODEL_OUTPUT: 'NO_MODEL_OUTPUT',
+
+  /**
+   * The provider stopped the response at the output-token cap (finishReason
+   * 'length'). The output is incomplete through no fault of the model's
+   * mapping ability, so the cell is scored ERRORED (its own bucket, counted via
+   * erroredCells) rather than FAILED — a genuine miss must not be conflated
+   * with a truncation artifact.
+   */
+  MODEL_OUTPUT_TRUNCATED: 'MODEL_OUTPUT_TRUNCATED',
+
+  /**
+   * The provider (or its safety layer) refused to answer (finishReason
+   * 'refusal'). Like truncation, this is not a graded mapping miss — scored
+   * ERRORED, not FAILED.
+   */
+  MODEL_REFUSED: 'MODEL_REFUSED',
 } as const;
 
 export type EvaluatorErrorCode =
   (typeof EVALUATOR_ERROR_CODE)[keyof typeof EVALUATOR_ERROR_CODE];
+
+/**
+ * Maps a driver's normalized finishReason to the ERRORED-bucket errorCode for a
+ * truncated ('length') or refused ('refusal') response, or `null` for any other
+ * reason (a complete answer that STAYS graded PASSED/FAILED). The single seam
+ * both the live cell worker and the dry-run CellLoop use to reclassify a
+ * would-be FAILED outcome as ERRORED.
+ */
+export function truncationErrorCodeForFinishReason(
+  reason: DriverFinishReason,
+): EvaluatorErrorCode | null {
+  if (reason === 'length') return EVALUATOR_ERROR_CODE.MODEL_OUTPUT_TRUNCATED;
+  if (reason === 'refusal') return EVALUATOR_ERROR_CODE.MODEL_REFUSED;
+  return null;
+}

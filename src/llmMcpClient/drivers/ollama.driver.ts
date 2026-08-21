@@ -10,7 +10,11 @@ import {
   OllamaSsrfBlockedError,
 } from '../ollama-ssrf.guard.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
-import { OllamaResponseSchema, safeParseResponse } from './response-schemas.js';
+import {
+  OllamaResponseSchema,
+  ollamaFinishReason,
+  safeParseResponse,
+} from './response-schemas.js';
 
 export class OllamaDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OLLAMA;
@@ -189,6 +193,9 @@ export class OllamaDriver implements LLMDriver {
         out: parsed?.usage?.completion_tokens ?? 0,
       },
       latencyMs: Date.now() - start,
+      // Phase B: bucket a `length` finish_reason (truncation) or a
+      // `content_filter` refusal as ERRORED downstream, not FAILED.
+      finishReason: ollamaFinishReason(parsed),
     };
   }
 }

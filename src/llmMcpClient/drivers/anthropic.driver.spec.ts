@@ -226,4 +226,35 @@ describe('AnthropicDriver', () => {
       }
     },
   );
+
+  // Phase B: map the Messages API stop_reason to a normalized finishReason.
+  it.each([
+    ['end_turn', 'stop'],
+    ['stop_sequence', 'stop'],
+    ['tool_use', 'tool_use'],
+    ['max_tokens', 'length'],
+    ['refusal', 'refusal'],
+    ['pause_turn', 'other'],
+  ])('maps stop_reason %s to finishReason %s', async (stopReason, expected) => {
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(200, {
+        content: [{ type: 'text', text: 'hi' }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+        stop_reason: stopReason,
+      });
+    const result = await driver.invoke(baseOpts);
+    expect(result.finishReason).toBe(expected);
+  });
+
+  it('defaults finishReason to other when stop_reason is absent', async () => {
+    nock('https://api.anthropic.com')
+      .post('/v1/messages')
+      .reply(200, {
+        content: [{ type: 'text', text: 'hi' }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    const result = await driver.invoke(baseOpts);
+    expect(result.finishReason).toBe('other');
+  });
 });

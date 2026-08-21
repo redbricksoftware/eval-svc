@@ -72,4 +72,35 @@ describe('MockLLMDriver', () => {
     expect(driver.invocations).toHaveLength(1);
     expect(driver.invocations[0].userPrompt).toBe('user');
   });
+
+  // Phase B: the mock reports a normalized finishReason like a real driver.
+  it('defaults finishReason to stop when unset', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({ toolCalls: [], textContent: '{"a":1}' });
+    const result = await driver.invoke({
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+      tools: [],
+      modelId: 'm',
+      timeoutMs: 1000,
+      forceToolUse: 'ANY',
+      abortSignal: new AbortController().signal,
+    });
+    expect(result.finishReason).toBe('stop');
+  });
+
+  it('returns the queued finishReason override', async () => {
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({ toolCalls: [], finishReason: 'length' });
+    const result = await driver.invoke({
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+      tools: [],
+      modelId: 'm',
+      timeoutMs: 1000,
+      forceToolUse: 'ANY',
+      abortSignal: new AbortController().signal,
+    });
+    expect(result.finishReason).toBe('length');
+  });
 });

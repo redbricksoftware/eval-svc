@@ -58,7 +58,26 @@ export interface DriverInvokeOpts {
   seed?: number;
 }
 
-export type DriverResult = EvalDriverResultDTO;
+/**
+ * Normalized finish reason for the model's turn, mapped from each provider's
+ * raw stop/finish reason. eval-svc-LOCAL (NOT persisted, NOT in shared-dto):
+ * a transient scoring signal the cell-scoring path reads to distinguish a
+ * response that was truncated at the output cap (`length`) or refused
+ * (`refusal`) — an infra/cap artifact scored ERRORED — from a genuine,
+ * complete model answer (`stop`) that STAYS graded PASSED/FAILED.
+ * `other` is the safe default for an absent/unrecognized raw reason (it never
+ * redirects a FAILED to ERRORED).
+ */
+export type DriverFinishReason =
+  | 'stop'
+  | 'length'
+  | 'refusal'
+  | 'tool_use'
+  | 'other';
+
+export type DriverResult = EvalDriverResultDTO & {
+  finishReason: DriverFinishReason;
+};
 export type ToolCall = EvalToolCallDTO;
 export type Tokens = EvalDriverTokensDTO;
 

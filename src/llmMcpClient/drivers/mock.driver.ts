@@ -1,5 +1,10 @@
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { DriverInvokeOpts, DriverResult, LLMDriver } from '../types.js';
+import type {
+  DriverFinishReason,
+  DriverInvokeOpts,
+  DriverResult,
+  LLMDriver,
+} from '../types.js';
 import { DriverError } from '../errors.js';
 
 export interface MockResponseSpec {
@@ -12,6 +17,8 @@ export interface MockResponseSpec {
   tokens?: { in: number; out: number; cached?: number };
   latencyMs?: number;
   rawResponse?: unknown;
+  /** Defaults to 'stop' (a complete answer) when unset. */
+  finishReason?: DriverFinishReason;
 }
 
 type Queued =
@@ -55,6 +62,7 @@ export class MockLLMDriver implements LLMDriver {
       textContent: s.textContent ?? null,
       tokens: s.tokens ?? { in: 0, out: 0 },
       latencyMs: s.latencyMs ?? 0,
+      finishReason: s.finishReason ?? 'stop',
     });
   }
 }
