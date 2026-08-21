@@ -136,4 +136,45 @@ describe('GeminiDriver', () => {
       });
     expect((await driver.invoke(baseOpts)).finishReason).toBe('other');
   });
+
+  // Phase A: thinking models (2.5 Flash/Pro) and the Gemini 3.x suite deprecate
+  // temperature/top_p/top_k (3.x 400s on them) — the driver must omit
+  // temperature. Gemini 2.0/1.5 still receive it.
+  describe('temperature gate for thinking models (Phase A)', () => {
+    function captureBody(): { body: () => string } {
+      let captured: unknown = {};
+      nock('https://generativelanguage.googleapis.com')
+        .post(/generateContent/, (b: unknown) => {
+          captured = b;
+          return true;
+        })
+        .reply(200, {
+          candidates: [{ content: { parts: [{ text: 'hi' }] } }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+        });
+      // Stringify so the assertion is robust to where the SDK nests temperature
+      // (it maps config.temperature to generationConfig.temperature on the wire).
+      return { body: () => JSON.stringify(captured) };
+    }
+
+    it('omits temperature for a thinking model (gemini-2.5-pro) even when set', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'gemini-2.5-pro',
+        temperature: 0,
+      });
+      expect(body()).not.toContain('"temperature"');
+    });
+
+    it('includes temperature for a non-thinking model (gemini-2.0-flash)', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'gemini-2.0-flash',
+        temperature: 0,
+      });
+      expect(body()).toContain('"temperature"');
+    });
+  });
 });

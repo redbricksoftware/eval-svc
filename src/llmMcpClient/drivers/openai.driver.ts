@@ -13,6 +13,7 @@ import {
   openaiFinishReason,
   safeParseResponse,
 } from './response-schemas.js';
+import { omitsSamplingParams } from './sampling-params-policy.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;
@@ -35,10 +36,13 @@ export class OpenAIDriver implements LLMDriver {
           input: opts.userPrompt,
           tools: toOpenAITools(opts.tools),
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
-          // Responses API supports temperature (H10). It has NO top-level
-          // `seed` parameter (unlike the legacy Chat Completions API), so seed
-          // is intentionally not forwarded here.
-          ...(opts.temperature !== undefined
+          // Responses API has NO top-level `seed` parameter (unlike the legacy
+          // Chat Completions API), so seed is intentionally not forwarded here.
+          // Phase A: reasoning models (o-series, GPT-5 reasoning family) reject
+          // a non-default temperature — omit it there; they steer via
+          // reasoning.effort, not sampling.
+          ...(opts.temperature !== undefined &&
+          !omitsSamplingParams(this.provider, opts.modelId)
             ? { temperature: opts.temperature }
             : {}),
         },

@@ -156,4 +156,37 @@ describe('OpenAIDriver', () => {
       .reply(200, { output: [], output_text: 'x' });
     expect((await driver.invoke(baseOpts)).finishReason).toBe('other');
   });
+
+  // Phase A: reasoning models (o-series, GPT-5 reasoning family) reject a
+  // non-default temperature — the driver must omit it. Chat models keep it.
+  describe('temperature gate for reasoning models (Phase A)', () => {
+    function captureBody(): { body: () => Record<string, unknown> } {
+      let captured: Record<string, unknown> = {};
+      nock('https://api.openai.com')
+        .post('/v1/responses', (b: Record<string, unknown>) => {
+          captured = b;
+          return true;
+        })
+        .reply(200, { output: [], output_text: 'done', status: 'completed' });
+      return { body: () => captured };
+    }
+
+    it('omits temperature for a reasoning model (gpt-5) even when set', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, modelId: 'gpt-5', temperature: 0 });
+      expect(body()).not.toHaveProperty('temperature');
+    });
+
+    it('omits temperature for an o-series model (o3-mini)', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, modelId: 'o3-mini', temperature: 0 });
+      expect(body()).not.toHaveProperty('temperature');
+    });
+
+    it('includes temperature for a chat model (gpt-4o)', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, modelId: 'gpt-4o', temperature: 0 });
+      expect(body()).toMatchObject({ temperature: 0 });
+    });
+  });
 });

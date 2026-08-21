@@ -13,6 +13,7 @@ import {
   geminiFinishReason,
   safeParseResponse,
 } from './response-schemas.js';
+import { omitsSamplingParams } from './sampling-params-policy.js';
 
 export class GeminiDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.GEMINI;
@@ -47,8 +48,15 @@ export class GeminiDriver implements LLMDriver {
         timeoutMs: opts.timeoutMs,
       }),
     };
-    // Gemini supports both temperature and seed (H10).
-    if (opts.temperature !== undefined) config.temperature = opts.temperature;
+    // Gemini supports seed (H10). Phase A: thinking models (2.5 Flash/Pro) and
+    // the Gemini 3.x suite deprecate temperature/top_p/top_k (3.x 400s on them)
+    // — omit temperature there; determinism relies on the fixed system+prompt.
+    if (
+      opts.temperature !== undefined &&
+      !omitsSamplingParams(this.provider, opts.modelId)
+    ) {
+      config.temperature = opts.temperature;
+    }
     if (opts.seed !== undefined) config.seed = opts.seed;
 
     const start = Date.now();

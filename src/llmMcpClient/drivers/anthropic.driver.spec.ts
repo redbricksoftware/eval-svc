@@ -257,4 +257,43 @@ describe('AnthropicDriver', () => {
     const result = await driver.invoke(baseOpts);
     expect(result.finishReason).toBe('other');
   });
+
+  // Phase A: thinking/reasoning models (Opus 4.7+, Opus/Sonnet 5, Fable/Mythos
+  // 5) 400 on any temperature — the driver must omit it. Non-thinking models
+  // (Opus 4.6 and earlier) still receive it (temperature 0 = judge reproducibility).
+  describe('temperature gate for thinking models (Phase A)', () => {
+    function captureBody(): { body: () => Record<string, unknown> } {
+      let captured: Record<string, unknown> = {};
+      nock('https://api.anthropic.com')
+        .post('/v1/messages', (b: Record<string, unknown>) => {
+          captured = b;
+          return true;
+        })
+        .reply(200, {
+          content: [{ type: 'text', text: 'hi' }],
+          usage: { input_tokens: 1, output_tokens: 1 },
+        });
+      return { body: () => captured };
+    }
+
+    it('omits temperature for a thinking model (claude-opus-4-7) even when set', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'claude-opus-4-7',
+        temperature: 0,
+      });
+      expect(body()).not.toHaveProperty('temperature');
+    });
+
+    it('includes temperature for a non-thinking model (claude-opus-4-6)', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'claude-opus-4-6',
+        temperature: 0,
+      });
+      expect(body()).toMatchObject({ temperature: 0 });
+    });
+  });
 });
