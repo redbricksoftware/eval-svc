@@ -235,6 +235,28 @@ describe('RunsService', () => {
     });
   });
 
+  describe('getLatestForTestCase (singular)', () => {
+    it('returns the mapped RunDTO for the most recent run', async () => {
+      runsRepo.findOne.mockResolvedValue(makeRunEntity({ id: 'run-latest' }));
+
+      const result = await service.getLatestForTestCase('tc-1');
+
+      expect(runsRepo.findOne).toHaveBeenCalledWith({
+        where: { testCaseId: 'tc-1' },
+        order: { createdAt: 'DESC' },
+      });
+      expect(result?.id).toBe('run-latest');
+    });
+
+    it('returns null when the test case has no runs', async () => {
+      runsRepo.findOne.mockResolvedValue(null);
+
+      const result = await service.getLatestForTestCase('tc-1');
+
+      expect(result).toBeNull();
+    });
+  });
+
   describe('getLatestForTestCases (batch)', () => {
     it('returns [] without touching the DB when ids is empty', async () => {
       const result = await service.getLatestForTestCases([]);
