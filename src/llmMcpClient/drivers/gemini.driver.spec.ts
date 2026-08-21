@@ -107,4 +107,33 @@ describe('GeminiDriver', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  // Phase B: map the per-candidate finishReason to a normalized finishReason.
+  it.each([
+    ['STOP', 'stop'],
+    ['MAX_TOKENS', 'length'],
+    ['SAFETY', 'refusal'],
+    ['RECITATION', 'refusal'],
+    ['OTHER', 'other'],
+  ])('maps candidate finishReason %s to %s', async (raw, expected) => {
+    nock('https://generativelanguage.googleapis.com')
+      .post(/generateContent/)
+      .reply(200, {
+        candidates: [
+          { content: { parts: [{ text: 'hi' }] }, finishReason: raw },
+        ],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+      });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe(expected);
+  });
+
+  it('defaults finishReason to other when absent', async () => {
+    nock('https://generativelanguage.googleapis.com')
+      .post(/generateContent/)
+      .reply(200, {
+        candidates: [{ content: { parts: [{ text: 'hi' }] } }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+      });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('other');
+  });
 });

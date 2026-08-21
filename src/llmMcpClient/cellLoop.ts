@@ -19,6 +19,7 @@ import { McpServerService } from './mcpServer/mcp-server.service.js';
 import { McpSessionRegistry } from './mcpServer/mcp-session.registry.js';
 import { McpClientWrapper } from './mcpClient.js';
 import { EVAL_CELL_TIMEOUT_MS } from './cell-timeout.js';
+import { truncationErrorCodeForFinishReason } from '../evaluator/evaluator-error-codes.js';
 
 export interface CellInputSnapshot {
   testCaseId: string | null;
@@ -190,9 +191,26 @@ export class CellLoop {
             // treats a tool-less response as NO_TOOL_CALL/FAILED below.
             providerStatus = EvalRunCellStatusENUM.RUNNING;
           } else {
-            errorCode = 'NO_TOOL_CALL';
-            errorMessage = 'LLM responded but called no tool';
-            providerStatus = EvalRunCellStatusENUM.FAILED;
+            // Phase B: a tool-less response that was truncated at the output
+            // cap ('length') or refused ('refusal') is an infra/cap artifact,
+            // not a genuine "model declined to call a tool" miss — bucket it
+            // ERRORED, not FAILED. A model that completed ('stop') without a
+            // tool call is a real NO_TOOL_CALL failure.
+            const truncationCode = truncationErrorCodeForFinishReason(
+              driverResult.finishReason,
+            );
+            if (truncationCode) {
+              errorCode = truncationCode;
+              errorMessage =
+                truncationCode === 'MODEL_OUTPUT_TRUNCATED'
+                  ? 'model output was truncated at the output-token cap (finishReason: length)'
+                  : 'model refused to answer (finishReason: refusal)';
+              providerStatus = EvalRunCellStatusENUM.ERRORED;
+            } else {
+              errorCode = 'NO_TOOL_CALL';
+              errorMessage = 'LLM responded but called no tool';
+              providerStatus = EvalRunCellStatusENUM.FAILED;
+            }
           }
         }
       } finally {

@@ -8,7 +8,11 @@ import {
 } from '../errors.js';
 import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
-import { OpenAIResponseSchema, safeParseResponse } from './response-schemas.js';
+import {
+  OpenAIResponseSchema,
+  openaiFinishReason,
+  safeParseResponse,
+} from './response-schemas.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;
@@ -56,9 +60,10 @@ export class OpenAIDriver implements LLMDriver {
     // input_tokens_details.cached_tokens (NOT the Chat-Completions
     // prompt_tokens/completion_tokens names — using those zeroed all cost, C1).
     const { value: r } = safeParseResponse(OpenAIResponseSchema, raw, 'openai');
+    const toolCalls = extractOpenAIToolCalls(raw);
     return {
       rawResponse: raw,
-      toolCalls: extractOpenAIToolCalls(raw),
+      toolCalls,
       textContent: r?.output_text ?? null,
       tokens: {
         in: r?.usage?.input_tokens ?? 0,
@@ -66,6 +71,9 @@ export class OpenAIDriver implements LLMDriver {
         cached: r?.usage?.input_tokens_details?.cached_tokens,
       },
       latencyMs: Date.now() - start,
+      // Phase B: bucket truncation (incomplete_details.reason=max_output_tokens)
+      // and content-filter refusals as ERRORED downstream, not FAILED.
+      finishReason: openaiFinishReason(r, toolCalls.length > 0),
     };
   }
 }

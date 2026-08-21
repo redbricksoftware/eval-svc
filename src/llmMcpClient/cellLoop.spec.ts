@@ -254,6 +254,55 @@ describe('CellLoop forceToolUse AUTO (F1)', () => {
   });
 });
 
+describe('CellLoop forceToolUse ANY — truncation/refusal → ERRORED (Phase B)', () => {
+  const clientFactory = () =>
+    ({
+      connect: jest.fn().mockResolvedValue(undefined),
+      callTool: jest.fn().mockResolvedValue(undefined),
+      close: jest.fn().mockResolvedValue(undefined),
+    }) as unknown as McpClientWrapper;
+
+  it('scores a truncated tool-less response ERRORED/MODEL_OUTPUT_TRUNCATED, not NO_TOOL_CALL/FAILED', async () => {
+    const { loop } = makeLoop();
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({
+      toolCalls: [],
+      tokens: { in: 1, out: 1 },
+      finishReason: 'length',
+    });
+
+    const result = await loop.execute(makeSnap(), {
+      driver,
+      modelId: 'claude-3',
+      forceToolUse: 'ANY',
+      clientFactory,
+    });
+
+    expect(result.errorCode).toBe('MODEL_OUTPUT_TRUNCATED');
+    expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+  });
+
+  it('scores a refused tool-less response ERRORED/MODEL_REFUSED', async () => {
+    const { loop } = makeLoop();
+    const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+    driver.queueResponse({
+      toolCalls: [],
+      tokens: { in: 1, out: 1 },
+      finishReason: 'refusal',
+    });
+
+    const result = await loop.execute(makeSnap(), {
+      driver,
+      modelId: 'claude-3',
+      forceToolUse: 'ANY',
+      clientFactory,
+    });
+
+    expect(result.errorCode).toBe('MODEL_REFUSED');
+    expect(result.status).toBe(EvalRunCellStatusENUM.ERRORED);
+  });
+});
+
 describe('CellLoop error-branch coverage (F2/F3)', () => {
   it('errors the cell with MCP_SESSION_LOST when callTool rejects', async () => {
     const { loop } = makeLoop();

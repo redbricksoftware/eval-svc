@@ -23,6 +23,10 @@ import {
 import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { isTextEval } from '../evaluator/eval-type.util.js';
+import {
+  EVALUATOR_ERROR_CODE,
+  truncationErrorCodeForFinishReason,
+} from '../evaluator/evaluator-error-codes.js';
 import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
@@ -381,6 +385,27 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         errorCode = evalResult.errorCode;
       }
 
+      // Phase B: a response truncated at the output-token cap (finishReason
+      // 'length') or refused (finishReason 'refusal') is an infra/cap artifact,
+      // not a genuine model mapping miss — reclassify a would-be FAILED to
+      // ERRORED (its own erroredCells bucket, NOT held against pass/fail). A
+      // PASSED result stays PASSED, and a complete-but-wrong answer
+      // (finishReason 'stop', bad/absent JSON) stays FAILED.
+      let errorMessage: string | null = null;
+      if (status === EvalRunCellStatusENUM.FAILED) {
+        const truncationCode = truncationErrorCodeForFinishReason(
+          result.finishReason,
+        );
+        if (truncationCode) {
+          status = EvalRunCellStatusENUM.ERRORED;
+          errorCode = truncationCode;
+          errorMessage =
+            truncationCode === EVALUATOR_ERROR_CODE.MODEL_OUTPUT_TRUNCATED
+              ? 'model output was truncated at the output-token cap (finishReason: length)'
+              : 'model refused to answer (finishReason: refusal)';
+        }
+      }
+
       // 5. Compute cost
       let costUsd: number | null = null;
       try {
@@ -422,6 +447,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         latencyMs,
         costUsd,
         errorCode,
+        // Phase B: carries the truncation/refusal diagnostic when the finish-
+        // reason gate above reclassified the cell to ERRORED; null otherwise.
+        errorMessage,
         completedAt: new Date(),
       });
 

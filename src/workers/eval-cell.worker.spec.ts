@@ -369,6 +369,126 @@ describe('EvalCellWorkerBase', () => {
     expect(evaluator.evaluate).not.toHaveBeenCalled();
   });
 
+  // Phase B: a truncated (output cap) or refused response is scored ERRORED
+  // (its own erroredCells bucket), NOT FAILED — while a complete-but-wrong
+  // answer stays FAILED and a PASSED result stays PASSED.
+  describe('Phase B — truncation/refusal → ERRORED (not FAILED)', () => {
+    it('scores a max_tokens-truncated response ERRORED/MODEL_OUTPUT_TRUNCATED, erroredDelta 1 failedDelta 0', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      // Truncated JSON — parse fails; the finishReason, not the parse error,
+      // decides the bucket.
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: '{"amount": 24',
+        tokens: { in: 10, out: 5 },
+        finishReason: 'length',
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'MODEL_OUTPUT_TRUNCATED',
+        }),
+      );
+      // erroredDelta 1, passedDelta 0, failedDelta 0 (the ERRORED bucket).
+      expect(runsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('"erroredCells" = "erroredCells" + $3'),
+        [0, 0, 1, expect.any(Number), 'run-1'],
+      );
+    });
+
+    it('scores a refusal ERRORED/MODEL_REFUSED', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: 'I cannot help with that request.',
+        tokens: { in: 10, out: 5 },
+        finishReason: 'refusal',
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'MODEL_REFUSED',
+        }),
+      );
+    });
+
+    it('a complete-but-wrong response (finishReason stop, invalid JSON) stays FAILED', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: 'Sorry, I cannot produce JSON right now.',
+        tokens: { in: 10, out: 5 },
+        finishReason: 'stop',
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.FAILED,
+          errorCode: 'MODEL_OUTPUT_INVALID_JSON',
+        }),
+      );
+      // failedDelta 1, erroredDelta 0.
+      expect(runsRepo.query).toHaveBeenCalledWith(
+        expect.stringContaining('"failedCells" = "failedCells" + $2'),
+        [0, 1, 0, expect.any(Number), 'run-1'],
+      );
+    });
+
+    it('does NOT reclassify a PASSED result even when finishReason is length', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+      // Valid JSON → evaluator returns PASSED (beforeEach default). The gate
+      // only redirects a FAILED, so PASSED is untouched.
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 10, out: 5 },
+        finishReason: 'length',
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({ status: EvalRunCellStatusENUM.PASSED }),
+      );
+    });
+  });
+
   it('does not parse output as JSON for a text eval (RUBRIC) and threads expectedText (H15)', async () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
