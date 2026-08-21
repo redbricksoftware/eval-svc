@@ -18,6 +18,7 @@ import {
   safeParseResponse,
 } from './response-schemas.js';
 import { MAX_OUTPUT_TOKENS } from './output-budget.js';
+import { omitsSamplingParams } from './sampling-params-policy.js';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;
@@ -48,8 +49,12 @@ export class AnthropicDriver implements LLMDriver {
           tools: toAnthropicTools(opts.tools),
           tool_choice:
             opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
-          // Anthropic supports temperature; it has no seed parameter (H10).
-          ...(opts.temperature !== undefined
+          // Anthropic has no seed parameter (H10). Phase A: thinking/reasoning
+          // models (Opus 4.7+, Opus/Sonnet 5, Fable/Mythos 5) 400 on any
+          // temperature — omit it there; determinism relies on the fixed
+          // system+prompt, not temperature.
+          ...(opts.temperature !== undefined &&
+          !omitsSamplingParams(this.provider, opts.modelId)
             ? { temperature: opts.temperature }
             : {}),
         },
