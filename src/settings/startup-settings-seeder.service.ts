@@ -38,7 +38,7 @@ export class StartupSettingsSeeder implements OnApplicationBootstrap {
     const seed = this.repo.create({
       id: EVAL_SETTINGS_SINGLETON_ID,
       judgeModelProvider: provider,
-      judgeModelId: process.env['JUDGE_MODEL_ID'] ?? 'claude-sonnet-4-6',
+      judgeModelId: process.env['JUDGE_MODEL_ID'] ?? 'claude-sonnet-5-6',
       ollamaBaseUrl: process.env['OLLAMA_BASE_URL'] ?? 'http://localhost:11434',
       anthropicApiKey: encryptKeyForStorage(
         process.env['ANTHROPIC_API_KEY'] || null,

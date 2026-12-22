@@ -114,7 +114,7 @@ describe('StartupSettingsSeeder', () => {
 
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
-        judgeModelId: 'claude-sonnet-4-6',
+        judgeModelId: 'claude-sonnet-5-6',
         ollamaBaseUrl: 'http://localhost:11434',
       }),
     );
@@ -122,14 +122,14 @@ describe('StartupSettingsSeeder', () => {
 
   it('honors JUDGE_MODEL_ID / OLLAMA_BASE_URL when set', async () => {
     findOne.mockResolvedValue(null);
-    process.env.JUDGE_MODEL_ID = 'claude-opus-4-7';
+    process.env.JUDGE_MODEL_ID = 'claude-opus-5-6';
     process.env.OLLAMA_BASE_URL = 'http://ollama.internal:11434';
 
     await seeder.onApplicationBootstrap();
 
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
-        judgeModelId: 'claude-opus-4-7',
+        judgeModelId: 'claude-opus-5-6',
         ollamaBaseUrl: 'http://ollama.internal:11434',
       }),
     );
