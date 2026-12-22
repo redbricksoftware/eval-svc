@@ -44,6 +44,12 @@ export interface DriverInvokeOpts {
   abortSignal?: AbortSignal;
   /** Provider API key resolved from env at call time. Undefined => driver throws PROVIDER_AUTH_FAIL up front. */
   apiKey?: string;
+  /**
+   * 'json' when the caller parses the answer as JSON. Only Ollama can be held to
+   * it, and only without tools. Leave it out for text: the answer is graded as
+   * the model writes it.
+   */
+  responseFormat?: 'json';
   /** For Ollama only — base URL of the local server. */
   baseUrl?: string;
   /**

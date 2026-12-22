@@ -391,7 +391,21 @@ describe('OllamaDriver', () => {
     });
   });
 
-  it('sends response_format json_object and no tools when tools array is empty (prose/JSON eval path)', async () => {
+  it('does not ask for JSON when the caller wants text (RUBRIC / TEXT_CLOSE)', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (body: Record<string, unknown>) => {
+        capturedBody = body;
+        return true;
+      })
+      .reply(200, { choices: [{ message: { content: 'Plain prose.' } }] });
+    const result = await driver.invoke(proseOpts);
+    expect(capturedBody).not.toHaveProperty('response_format');
+    expect(capturedBody).not.toHaveProperty('tools');
+    expect(result.textContent).toBe('Plain prose.');
+  });
+
+  it('sends response_format json_object and no tools for a JSON eval', async () => {
     let capturedBody: Record<string, unknown> = {};
     nock('http://localhost:11434')
       .post('/v1/chat/completions', (body: Record<string, unknown>) => {
@@ -402,7 +416,10 @@ describe('OllamaDriver', () => {
         choices: [{ message: { content: '{"result":42}' } }],
         usage: { prompt_tokens: 10, completion_tokens: 5 },
       });
-    const result = await driver.invoke(proseOpts);
+    const result = await driver.invoke({
+      ...proseOpts,
+      responseFormat: 'json',
+    });
     expect(capturedBody).toMatchObject({
       response_format: { type: 'json_object' },
     });
