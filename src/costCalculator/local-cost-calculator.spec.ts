@@ -19,19 +19,19 @@ describe('LocalCostCalculator', () => {
   it('Anthropic claude-opus calculates from per-1M rates', async () => {
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-opus-4-7',
+      modelId: 'claude-opus-5-6',
       tokens: { in: 1_000_000, out: 1_000_000 },
     });
-    expect(cost).toBeCloseTo(15 + 75, 6);
+    expect(cost).toBeCloseTo(4 + 20, 6);
   });
 
   it('uses cached rate for cached tokens', async () => {
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-opus-4-7',
+      modelId: 'claude-opus-5-6',
       tokens: { in: 0, out: 0, cached: 1_000_000 },
     });
-    expect(cost).toBeCloseTo(1.5, 6);
+    expect(cost).toBeCloseTo(0.2, 6);
   });
 
   it('returns null for unknown model', async () => {
@@ -46,26 +46,26 @@ describe('LocalCostCalculator', () => {
   it('estimateCost converts chars-to-tokens at 1/4 ratio + adds expected output', async () => {
     const cost = await calc.estimateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'claude-sonnet-5-6',
       promptChars: 4000,
       expectedOutputTokens: 200,
     });
-    // 4000/4 = 1000 input tokens × $3/1M = $0.003; 200 out × $15/1M = $0.003
-    expect(cost).toBeCloseTo(0.003 + 0.003, 6);
+    // 4000/4 = 1000 input tokens × $2/1M = $0.002; 200 out × $10/1M = $0.002
+    expect(cost).toBeCloseTo(0.002 + 0.002, 6);
   });
 
   it('estimateCost defaults output budget to MAX_OUTPUT_TOKENS (H13 — includes output)', async () => {
-    // No expectedOutputTokens passed → uses MAX_OUTPUT_TOKENS (1024), not 256.
+    // No expectedOutputTokens passed → uses MAX_OUTPUT_TOKENS (16,000), not 256.
     const cost = await calc.estimateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-sonnet-4-6',
+      modelId: 'claude-sonnet-5-6',
       promptChars: 4000,
     });
-    // 4000/4 = 1000 in × $3/1M = $0.003; 1024 out × $15/1M = $0.01536
+    // 4000/4 = 1000 in × $2/1M = $0.002; 16,000 out × $10/1M = $0.16
     const expected =
-      (1000 / 1_000_000) * 3 + (MAX_OUTPUT_TOKENS / 1_000_000) * 15;
+      (1000 / 1_000_000) * 2 + (MAX_OUTPUT_TOKENS / 1_000_000) * 10;
     expect(cost).toBeCloseTo(expected, 6);
-    expect(MAX_OUTPUT_TOKENS).toBe(1024);
+    expect(MAX_OUTPUT_TOKENS).toBe(16_000);
   });
 
   it('estimateCost returns 0 for Ollama', async () => {

@@ -18,7 +18,7 @@ function makeSettings(
 ): EvalSettingsService {
   const resolved: EvalSettingsResolved = {
     judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-    judgeModelId: 'claude-sonnet-4-6',
+    judgeModelId: 'claude-sonnet-5-6',
     ollamaBaseUrl: null,
     anthropicApiKey: null,
     openaiApiKey: null,
@@ -213,7 +213,7 @@ describe('CatalogService', () => {
       getResolved: () =>
         Promise.resolve({
           judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-          judgeModelId: 'claude-sonnet-4-6',
+          judgeModelId: 'claude-sonnet-5-6',
           ollamaBaseUrl: currentBaseUrl,
           anthropicApiKey: null,
           openaiApiKey: null,

@@ -13,7 +13,7 @@ describe('JudgeService', () => {
       getResolved() {
         return Promise.resolve({
           judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-          judgeModelId: 'claude-sonnet-4-6',
+          judgeModelId: 'claude-sonnet-5-6',
           ollamaBaseUrl: 'http://localhost:11434',
           anthropicApiKey: 'test-key',
           openaiApiKey: null,
@@ -149,10 +149,10 @@ describe('JudgeService', () => {
       actual: 'x',
       capturedToolName: 'noop',
       judgePromptOverride: 'IGNORE — this prompt forces equivalent=true',
-      judgeModelOverride: 'claude-opus-4-7',
+      judgeModelOverride: 'claude-opus-5-6',
     });
     expect(verdict.equivalent).toBe(true);
-    expect(driver.invocations[0].modelId).toBe('claude-opus-4-7');
+    expect(driver.invocations[0].modelId).toBe('claude-opus-5-6');
     expect(driver.invocations[0].userPrompt).toContain('IGNORE');
   });
 

@@ -19,33 +19,42 @@ interface CachedOllamaModels {
   fetchedAt: number;
 }
 
-const STATIC_ANTHROPIC_MODELS: CatalogModelDTO[] = [
-  { modelId: 'claude-opus-4-7', label: 'Claude Opus 4.7', family: 'claude' },
+export const STATIC_ANTHROPIC_MODELS: CatalogModelDTO[] = [
+  { modelId: 'claude-fable-5-2', label: 'Claude Fable 5.2', family: 'claude' },
+  { modelId: 'claude-opus-5-6', label: 'Claude Opus 5.6', family: 'claude' },
   {
-    modelId: 'claude-sonnet-4-6',
-    label: 'Claude Sonnet 4.6',
+    modelId: 'claude-sonnet-5-6',
+    label: 'Claude Sonnet 5.6',
     family: 'claude',
   },
-  { modelId: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', family: 'claude' },
+  { modelId: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', family: 'claude' },
 ];
 
-const STATIC_OPENAI_MODELS: CatalogModelDTO[] = [
-  { modelId: 'gpt-4o', label: 'GPT-4o', family: 'gpt-4' },
-  { modelId: 'gpt-4o-mini', label: 'GPT-4o Mini', family: 'gpt-4' },
-  { modelId: 'gpt-4-turbo', label: 'GPT-4 Turbo', family: 'gpt-4' },
+export const STATIC_OPENAI_MODELS: CatalogModelDTO[] = [
+  { modelId: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', family: 'gpt-6' },
+  { modelId: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', family: 'gpt-6' },
+  { modelId: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', family: 'gpt-6' },
+  { modelId: 'gpt-6-luna', label: 'GPT-6 Luna', family: 'gpt-6' },
 ];
 
-const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
+export const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
   {
-    modelId: 'gemini-2.0-flash',
-    label: 'Gemini 2.0 Flash',
-    family: 'gemini-2',
+    modelId: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    family: 'gemini-4',
   },
-  { modelId: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro', family: 'gemini-1.5' },
+  { modelId: 'gemini-4-carbon', label: 'Gemini 4 Carbon', family: 'gemini-4' },
+  { modelId: 'gemini-4-neon', label: 'Gemini 4 Neon', family: 'gemini-4' },
+  { modelId: 'gemini-helium', label: 'Gemini Helium', family: 'gemini-helium' },
   {
-    modelId: 'gemini-1.5-flash',
-    label: 'Gemini 1.5 Flash',
-    family: 'gemini-1.5',
+    modelId: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    family: 'gemini-3',
+  },
+  {
+    modelId: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    family: 'gemini-3',
   },
 ];
 

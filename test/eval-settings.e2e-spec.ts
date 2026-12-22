@@ -88,7 +88,7 @@ describe('GET/PATCH /settings (e2e)', () => {
       .patch('/settings')
       .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({
-        judgeModelId: 'claude-opus-4-7',
+        judgeModelId: 'claude-opus-5-6',
         anthropicApiKey: 'sk-ant-e2e-test-key',
       })
       .expect(200);
@@ -97,7 +97,7 @@ describe('GET/PATCH /settings (e2e)', () => {
       judgeModelId: string;
       hasAnthropicKey: boolean;
     };
-    expect(patchBody.judgeModelId).toBe('claude-opus-4-7');
+    expect(patchBody.judgeModelId).toBe('claude-opus-5-6');
     expect(patchBody.hasAnthropicKey).toBe(true);
     // The PATCH response itself must never echo the key or its ciphertext.
     expect(patchRes.body).not.toHaveProperty('anthropicApiKey');
@@ -111,7 +111,7 @@ describe('GET/PATCH /settings (e2e)', () => {
       judgeModelId: string;
       hasAnthropicKey: boolean;
     };
-    expect(getBody.judgeModelId).toBe('claude-opus-4-7');
+    expect(getBody.judgeModelId).toBe('claude-opus-5-6');
     expect(getBody.hasAnthropicKey).toBe(true);
   });
 

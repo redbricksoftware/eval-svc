@@ -121,7 +121,7 @@ describe('EvalCellWorkerBase', () => {
     settingsService = {
       getResolved: jest.fn().mockResolvedValue({
         judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-        judgeModelId: 'claude-sonnet-4-6',
+        judgeModelId: 'claude-sonnet-5-6',
         ollamaBaseUrl: 'http://localhost:11434',
         anthropicApiKey: 'test-key',
         openaiApiKey: null,

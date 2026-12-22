@@ -25,7 +25,7 @@ function catalogResponse(
 
 const ANTHROPIC_BODY = catalogResponse([
   {
-    slug: 'claude-opus-4-7',
+    slug: 'claude-opus-5-6',
     currentPrice: {
       inputMicroCentsPerToken: '1500',
       outputMicroCentsPerToken: '7500',
@@ -33,7 +33,7 @@ const ANTHROPIC_BODY = catalogResponse([
     },
   },
   {
-    slug: 'claude-haiku-4-5',
+    slug: 'claude-haiku-5-5',
     currentPrice: {
       inputMicroCentsPerToken: '100',
       outputMicroCentsPerToken: '500',
@@ -68,7 +68,7 @@ describe('TokenSvcRatesClient', () => {
     const client = new TokenSvcRatesClient();
     expect(client.isConfigured()).toBe(false);
     expect(
-      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7'),
+      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6'),
     ).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -80,7 +80,7 @@ describe('TokenSvcRatesClient', () => {
     const client = new TokenSvcRatesClient();
     const rate = await client.getRate(
       EvalProviderENUM.ANTHROPIC,
-      'claude-opus-4-7',
+      'claude-opus-5-6',
     );
 
     // 1500 µ¢ → $15/1M in, 7500 → $75/1M out, 150 → $1.5/1M cached.
@@ -118,8 +118,8 @@ describe('TokenSvcRatesClient', () => {
       .mockResolvedValue(ANTHROPIC_BODY.clone());
 
     const client = new TokenSvcRatesClient();
-    await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7');
-    await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-4-5');
+    await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6');
+    await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-5-5');
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -130,7 +130,7 @@ describe('TokenSvcRatesClient', () => {
 
     const client = new TokenSvcRatesClient();
     expect(
-      await client.getRate(EvalProviderENUM.ANTHROPIC, 'gpt-4o'),
+      await client.getRate(EvalProviderENUM.ANTHROPIC, 'gpt-6.1-terra'),
     ).toBeNull();
   });
 
@@ -198,8 +198,8 @@ describe('TokenSvcRatesClient', () => {
     const client = new TokenSvcRatesClient();
     // Two concurrent lookups race the cold cache; they must share one GET.
     const [a, b] = await Promise.all([
-      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7'),
-      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-4-5'),
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6'),
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-5-5'),
     ]);
 
     expect(a).not.toBeNull();
@@ -215,7 +215,7 @@ describe('TokenSvcRatesClient', () => {
 
     const client = new TokenSvcRatesClient();
     expect(
-      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7'),
+      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6'),
     ).toBeNull();
   });
 
@@ -227,14 +227,14 @@ describe('TokenSvcRatesClient', () => {
 
     const client = new TokenSvcRatesClient();
     expect(
-      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-4-7'),
+      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6'),
     ).not.toBeNull();
 
     // Within the TTL the cache is reused (no second fetch), so a forced
     // failure can't be observed via getRate — instead assert the cache holds by
     // a second successful lookup against the same provider.
     expect(
-      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-4-5'),
+      await client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-5-5'),
     ).toEqual({ inUsdPer1M: 1, outUsdPer1M: 5, cachedUsdPer1M: 0.1 });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });

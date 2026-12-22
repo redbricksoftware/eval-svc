@@ -157,8 +157,8 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
       // cost-rates.ts) — an unrecognized modelId fails the pre-flight cost
       // ceiling closed (400) before any cell is even created.
       await insertTestCase(ds, testCaseId, [
-        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-haiku-4-5' },
-        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-haiku-5-5' },
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
       ]);
 
       // One cell will PASS (matches expectedJson), the other FAILS (doesn't).
@@ -236,8 +236,8 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     const runId = uuidv7();
     const authFailCellId = uuidv7();
     await insertTestCase(ds, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-haiku-4-5' },
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-haiku-5-5' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
     ]);
     await ds.query(
       `INSERT INTO runs (
@@ -254,14 +254,14 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     );
     await ds.query(
       `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
-         VALUES ($1, $2, $3, 'claude-haiku-4-5', 'PENDING', 0, 0, 0, 0, now())`,
+         VALUES ($1, $2, $3, 'claude-haiku-5-5', 'PENDING', 0, 0, 0, 0, now())`,
       [authFailCellId, runId, EvalProviderENUM.ANTHROPIC],
     );
     // The CostGuard-drained sibling. It is terminal, so nothing may re-claim
     // it and the run must be free to finalize once the other cell resolves.
     await ds.query(
       `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
-         VALUES ($1, $2, $3, 'claude-sonnet-4-6', 'SKIPPED', 0, 0, 0, 0, now())`,
+         VALUES ($1, $2, $3, 'claude-sonnet-5-6', 'SKIPPED', 0, 0, 0, 0, now())`,
       [uuidv7(), runId, EvalProviderENUM.ANTHROPIC],
     );
 
@@ -462,7 +462,7 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     const testCaseId = uuidv7();
     const runId = uuidv7();
     const cellId = uuidv7();
-    const modelId = 'claude-haiku-4-5'; // known cost-rate row
+    const modelId = 'claude-haiku-5-5'; // known cost-rate row
     await insertTestCase(ds, testCaseId, [
       { provider: EvalProviderENUM.ANTHROPIC, modelId },
     ]);
