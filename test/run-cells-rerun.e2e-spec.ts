@@ -25,7 +25,7 @@ if (!isEvalTestDbName(process.env.DB_NAME)) {
 // A known, cheap, non-Ollama model so the rerun cost-ceiling pre-flight
 // (runcellsserv-1-5) resolves a real rate and passes under a high ceiling —
 // while still carrying a non-zero recorded cost we can prove gets discarded.
-const MODEL_ID = 'claude-haiku-4-5';
+const MODEL_ID = 'claude-haiku-5-5';
 
 async function insertTestCase(ds: DataSource, id: string): Promise<void> {
   await ds.query(

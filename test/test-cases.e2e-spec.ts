@@ -54,7 +54,7 @@ describe('test-cases e2e', () => {
     evalType: EvalTypeENUM.JSON_EXACT,
     expectedJson: { customer_name: 'Acme Corp', amount_usd: 2400 },
     models: [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
     ],
     tags: ['billing'],
     enabled: true,
@@ -232,7 +232,7 @@ describe('test-cases e2e', () => {
       evalType: EvalTypeENUM.TEXT_CLOSE,
       expectedText: 'Smith, Jane',
       models: [
-        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
       ],
       tags: ['text-close'],
       enabled: true,
@@ -267,7 +267,7 @@ describe('test-cases e2e', () => {
       inputData: 'Contact Jane Smith.',
       evalType: EvalTypeENUM.TEXT_CLOSE,
       models: [
-        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+        { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
       ],
     };
     await request(app.getHttpServer() as http.Server)

@@ -14,7 +14,7 @@ describe('DryRunCostGuard', () => {
     await expect(
       guard.assertEstimateUnderCeiling({
         provider: EvalProviderENUM.ANTHROPIC,
-        modelId: 'claude-sonnet-4-6',
+        modelId: 'claude-sonnet-5-6',
         promptChars: 1000,
       }),
     ).resolves.toBeUndefined();
@@ -25,7 +25,7 @@ describe('DryRunCostGuard', () => {
     await expect(
       guard.assertEstimateUnderCeiling({
         provider: EvalProviderENUM.ANTHROPIC,
-        modelId: 'claude-opus-4-7',
+        modelId: 'claude-opus-5-6',
         promptChars: 100_000,
       }),
     ).rejects.toBeInstanceOf(DryRunCostGuardError);

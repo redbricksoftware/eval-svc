@@ -11,32 +11,26 @@
  * returns the zero-rate, so no Ollama model can be missing.
  */
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { rateFor } from './cost-rates.js';
-
-// Mirror of catalog.service.ts STATIC_*_MODELS (providers where rateFor must
-// never return null, because the dry-run guard is fail-closed for non-Ollama).
-const STATIC_ANTHROPIC_MODELS = [
-  'claude-opus-4-7',
-  'claude-sonnet-4-6',
-  'claude-haiku-4-5',
-];
-const STATIC_OPENAI_MODELS = ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'];
-const STATIC_GEMINI_MODELS = [
-  'gemini-2.0-flash',
-  'gemini-1.5-pro',
-  'gemini-1.5-flash',
-];
+import {
+  STATIC_ANTHROPIC_MODELS,
+  STATIC_GEMINI_MODELS,
+  STATIC_OPENAI_MODELS,
+} from '../catalog/catalog.service.js';
+import { COST_RATES, rateFor } from './cost-rates.js';
 
 describe('cost-rates catalog consistency (eval-svc-1)', () => {
   const cases: Array<[EvalProviderENUM, string]> = [
     ...STATIC_ANTHROPIC_MODELS.map(
-      (m) => [EvalProviderENUM.ANTHROPIC, m] as [EvalProviderENUM, string],
+      ({ modelId: m }) =>
+        [EvalProviderENUM.ANTHROPIC, m] as [EvalProviderENUM, string],
     ),
     ...STATIC_OPENAI_MODELS.map(
-      (m) => [EvalProviderENUM.OPENAI, m] as [EvalProviderENUM, string],
+      ({ modelId: m }) =>
+        [EvalProviderENUM.OPENAI, m] as [EvalProviderENUM, string],
     ),
     ...STATIC_GEMINI_MODELS.map(
-      (m) => [EvalProviderENUM.GEMINI, m] as [EvalProviderENUM, string],
+      ({ modelId: m }) =>
+        [EvalProviderENUM.GEMINI, m] as [EvalProviderENUM, string],
     ),
   ];
 
@@ -47,4 +41,24 @@ describe('cost-rates catalog consistency (eval-svc-1)', () => {
       expect(rate).not.toBeNull();
     },
   );
+
+  it('prices no model that the catalog does not offer', () => {
+    const priced = Object.values(COST_RATES).flatMap((r) => Object.keys(r));
+    expect(priced.sort()).toEqual(cases.map(([, modelId]) => modelId).sort());
+  });
+
+  it('offers exactly the current Claude and GPT models', () => {
+    expect(STATIC_ANTHROPIC_MODELS.map((m) => m.modelId)).toEqual([
+      'claude-fable-5-2',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+    ]);
+    expect(STATIC_OPENAI_MODELS.map((m) => m.modelId)).toEqual([
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6-luna',
+    ]);
+  });
 });

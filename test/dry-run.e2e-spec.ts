@@ -126,13 +126,13 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
   it('400 when the per-model estimate exceeds EVAL_HARD_CEILING_MAX_USD', async () => {
     const testCaseId = uuidv7();
     const runId = uuidv7();
-    // claude-opus-4-7 has a known cost rate; with a tiny ceiling and a
+    // claude-opus-5-6 has a known cost rate; with a tiny ceiling and a
     // non-trivial prompt the estimate exceeds it.
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-5-6' },
     ]);
     await insertRun(ds, runId, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-5-6' },
     ]);
 
     const res = await request(app.getHttpServer() as http.Server)
@@ -140,7 +140,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
       .set('Authorization', INTERNAL_AUTH_HEADER)
       .send({
         provider: EvalProviderENUM.ANTHROPIC,
-        modelId: 'claude-opus-4-7',
+        modelId: 'claude-opus-5-6',
       });
 
     expect(res.status).toBe(400);
@@ -212,14 +212,14 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
     const testCaseId = uuidv7();
     const runId = uuidv7();
     const cellId = uuidv7();
-    // claude-opus-4-7 has a known non-zero rate; even short snapshot prompts
+    // claude-opus-5-6 has a known non-zero rate; even short snapshot prompts
     // plus the worst-case output-token budget exceed the tiny ceiling. rerun
     // estimates against the snapshot for the cell's own (provider, modelId).
     await insertTestCase(ds, testCaseId, 'x'.repeat(5000), [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-5-6' },
     ]);
     await insertRun(ds, runId, testCaseId, [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-4-7' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-opus-5-6' },
     ]);
     // Seed a terminal (PASSED) cell that a rerun would target.
     await ds.query(
@@ -231,7 +231,7 @@ describe('cost-ceiling enforcement on POST /runs/:id/cells (e2e)', () => {
         cellId,
         runId,
         EvalProviderENUM.ANTHROPIC,
-        'claude-opus-4-7',
+        'claude-opus-5-6',
         EvalRunCellStatusENUM.PASSED,
       ],
     );

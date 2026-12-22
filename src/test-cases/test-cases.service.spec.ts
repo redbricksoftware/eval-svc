@@ -64,7 +64,7 @@ describe('TestCasesService', () => {
     expectedJson: { customer_name: 'Acme Corp', amount_usd: 2400 },
     evalPrompt: undefined,
     models: [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
     ],
     tags: ['billing'],
     enabled: true,
@@ -232,7 +232,7 @@ describe('TestCasesService — duplicate-name race (EVALSVC-BUG-021)', () => {
     expectedText: null,
     evalPrompt: null,
     models: [
-      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-4-6' },
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
     ],
     fieldOverrides: null,
     tags: [],

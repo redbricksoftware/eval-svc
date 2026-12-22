@@ -7,7 +7,7 @@ function makeRow(overrides: Record<string, unknown> = {}) {
   return {
     id: '00000000-0000-0000-0000-000000000001',
     judgeModelProvider: EvalProviderENUM.ANTHROPIC,
-    judgeModelId: 'claude-sonnet-4-6',
+    judgeModelId: 'claude-sonnet-5-6',
     ollamaBaseUrl: 'http://localhost:11434',
     // stored encrypted at rest (round-tripped by getResolved)
     anthropicApiKey: encryptKey('sk-test-anth'),
@@ -79,7 +79,7 @@ describe('EvalSettingsService', () => {
 
       expect(existing.judgeModelProvider).toBe(EvalProviderENUM.OLLAMA);
       // unrelated fields untouched
-      expect(existing.judgeModelId).toBe('claude-sonnet-4-6');
+      expect(existing.judgeModelId).toBe('claude-sonnet-5-6');
       expect(existing.anthropicApiKey).toBe(storedKeyBefore);
       expect(repo.save).toHaveBeenCalledTimes(1);
     });

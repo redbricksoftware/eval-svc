@@ -16,17 +16,17 @@ describe('TokenSvcCostCalculator', () => {
   });
 
   it('uses the LIVE rate when token-svc prices the model', async () => {
-    // Distinct from the static table (claude-opus-4-7 = 15/75) so we can prove
+    // Distinct from the static table (claude-opus-5-6 = 4/20) so we can prove
     // the live value won.
     getRate.mockResolvedValue({ inUsdPer1M: 20, outUsdPer1M: 80 });
 
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-opus-4-7',
+      modelId: 'claude-opus-5-6',
       tokens: { in: 1_000_000, out: 1_000_000 },
     });
 
-    expect(cost).toBe(100); // 20 + 80, not the static 15 + 75 = 90
+    expect(cost).toBe(100); // 20 + 80, not the static 4 + 20 = 24
   });
 
   it('falls back to the static table when token-svc does not price the model', async () => {
@@ -34,11 +34,11 @@ describe('TokenSvcCostCalculator', () => {
 
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-opus-4-7', // present in the static table (15/75)
+      modelId: 'claude-opus-5-6', // present in the static table (4/20)
       tokens: { in: 1_000_000, out: 1_000_000 },
     });
 
-    expect(cost).toBe(90);
+    expect(cost).toBe(24);
   });
 
   it('returns null (fail-closed) when neither live nor static has a rate', async () => {
@@ -47,7 +47,7 @@ describe('TokenSvcCostCalculator', () => {
     const cost = await calc.calculateCost({
       provider: EvalProviderENUM.OPENAI,
       // Use a model ID that is genuinely absent from COST_RATES (eval-svc-1 added
-      // gpt-4o-mini; use a clearly fictional slug so the test stays stable).
+      // gpt-6-luna; use a clearly fictional slug so the test stays stable).
       modelId: 'gpt-99-unknown-model',
       tokens: { in: 1000, out: 1000 },
     });
@@ -91,7 +91,7 @@ describe('TokenSvcCostCalculator', () => {
 
     const estimate = await calc.estimateCost({
       provider: EvalProviderENUM.ANTHROPIC,
-      modelId: 'claude-opus-4-7',
+      modelId: 'claude-opus-5-6',
       promptChars: 4_000_000, // ÷4 = 1_000_000 input tokens
       expectedOutputTokens: 1_000_000,
     });
