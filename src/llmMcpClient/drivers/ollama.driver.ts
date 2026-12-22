@@ -23,12 +23,8 @@ export class OllamaDriver implements LLMDriver {
     const baseUrl = opts.baseUrl ?? 'http://localhost:11434';
     const start = Date.now();
 
-    // JSON-eval prose calls (no tools requested) expect JSON output. Pass
-    // response_format to constrain Ollama to valid JSON; omit it on tool-use
-    // calls (e.g. the judge) because structured tool-call format and json_object
-    // mode conflict. Text evals (RUBRIC / TEXT_CLOSE) judge the raw prose and
-    // never hit this path with response_format expectations.
-    const isProseJsonCall = opts.tools.length === 0;
+    // Tools and json_object mode conflict, so a call has one or the other.
+    const hasTools = opts.tools.length > 0;
 
     let resp: Response;
     try {
@@ -44,12 +40,14 @@ export class OllamaDriver implements LLMDriver {
             { role: 'system', content: opts.systemPrompt },
             { role: 'user', content: opts.userPrompt },
           ],
-          ...(isProseJsonCall
-            ? { response_format: { type: 'json_object' } }
-            : {
+          ...(hasTools
+            ? {
                 tools: toOpenAICompatibleTools(opts.tools),
                 tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
-              }),
+              }
+            : opts.responseFormat === 'json'
+              ? { response_format: { type: 'json_object' } }
+              : {}),
           // OpenAI-compatible chat endpoint accepts temperature + seed (H10).
           ...(opts.temperature !== undefined
             ? { temperature: opts.temperature }
@@ -177,7 +175,7 @@ export class OllamaDriver implements LLMDriver {
     const noToolCalls = toolCalls.length === 0;
     const noProse =
       !message || message.content === '' || message.content == null;
-    if (!isProseJsonCall && noToolCalls && noProse) {
+    if (hasTools && noToolCalls && noProse) {
       throw new DriverError(
         'MODEL_TOOL_UNSUPPORTED',
         `Ollama model ${opts.modelId} returned no tool call and no prose — likely missing tool support`,

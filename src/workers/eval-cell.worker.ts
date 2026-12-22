@@ -336,6 +336,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         systemPrompt: snapshot.systemPrompt,
         userPrompt: `${snapshot.userPrompt}\n\nInput Data:\n${snapshot.inputData}`,
         tools: [],
+        ...(isTextEval(snapshot.evalType)
+          ? {}
+          : { responseFormat: 'json' as const }),
         modelId: cell.modelId,
         // eval-svc-8: env-configurable timeout shared with CellLoop.
         // Override via EVAL_CELL_TIMEOUT_MS (default 60s).
