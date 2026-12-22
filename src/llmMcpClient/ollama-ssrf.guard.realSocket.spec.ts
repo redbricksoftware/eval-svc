@@ -119,6 +119,15 @@ describe('fetchOllamaPinned over real sockets', () => {
     expect(requests).toEqual([{ url: '/api/tags', host: `${HOST}:${port}` }]);
   });
 
+  it('ignores a user name in the base URL', async () => {
+    const port = await listen(http.createServer(answer));
+    const res = await fetchOllamaPinned(
+      `http://user:pass@${HOST}:${port}`,
+      '/api/tags',
+    );
+    expect(res.status).toBe(200);
+  });
+
   it('tries the next address when the first cannot be reached', async () => {
     lookupMock.mockResolvedValue([
       { address: '::1', family: 6 },

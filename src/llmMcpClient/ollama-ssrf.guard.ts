@@ -169,8 +169,12 @@ export async function fetchOllamaPinned(
       lookup: (_hostname, _options, callback) => callback(null, addresses),
     },
   });
+  const url = new URL(path, original);
+  // fetch refuses a URL with a user name, and Ollama has no use for one.
+  url.username = '';
+  url.password = '';
   try {
-    return await pinnedFetch(new URL(path, original).toString(), {
+    return await pinnedFetch(url.toString(), {
       ...init,
       redirect: 'error',
       dispatcher: agent,
