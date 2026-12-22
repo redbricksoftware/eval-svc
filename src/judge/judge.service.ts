@@ -44,9 +44,9 @@ const RecordVerdictArgsSchema = z.object({
 
 const JUDGE_TIMEOUT_MS = 30_000;
 
-// H10: the judge must be reproducible. temperature 0 + a fixed seed (honored
-// by the providers that support it — OpenAI Responses has no seed, Anthropic
-// ignores it) make verdicts deterministic for a given model.
+// H10: the judge should be reproducible, so it asks for temperature 0 and a
+// fixed seed. Each driver sends only what its provider and model accept:
+// Anthropic takes neither, and OpenAI Responses has no seed.
 const JUDGE_TEMPERATURE = 0;
 const JUDGE_SEED = 1;
 

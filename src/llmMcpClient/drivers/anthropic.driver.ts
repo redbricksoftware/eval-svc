@@ -18,10 +18,7 @@ import {
   safeParseResponse,
 } from './response-schemas.js';
 import { MAX_OUTPUT_TOKENS } from './output-budget.js';
-import {
-  omitsSamplingParams,
-  rejectsForcedToolChoice,
-} from './sampling-params-policy.js';
+import { rejectsForcedToolChoice } from './sampling-params-policy.js';
 
 /**
  * Stands in for a forced tool on models that reject one. The call is then not
@@ -65,13 +62,9 @@ export class AnthropicDriver implements LLMDriver {
           tools: toAnthropicTools(opts.tools),
           tool_choice:
             mustCallTool && canForce ? { type: 'any' } : { type: 'auto' },
-          // Anthropic has no seed parameter (H10). Phase A: current models 400 on
-          // any temperature — omit it there; determinism relies on the fixed
-          // system+prompt, not temperature.
-          ...(opts.temperature !== undefined &&
-          !omitsSamplingParams(this.provider, opts.modelId)
-            ? { temperature: opts.temperature }
-            : {}),
+          // opts.temperature and opts.seed are not sent: API version 2026-10-21
+          // returns a 400 for a sampling parameter on every model, and Anthropic
+          // has no seed (H10). Verdicts rely on the fixed system + prompt.
         },
         // H6: route timeout through a composed AbortSignal so behavior is
         // uniform across drivers and not dependent on the SDK's own timeout arg.

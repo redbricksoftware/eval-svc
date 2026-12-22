@@ -4,8 +4,7 @@ import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.en
  * Whether a provider/model rejects (or deprecates-with-400) the sampling
  * parameters `temperature` / `top_p` / `top_k`, so a driver must OMIT them from
  * the request. Thinking/reasoning-capable models lock sampling to their tuned
- * defaults and 400 on any explicit value — this currently 400s every judge run
- * on a current-gen Anthropic model, because the judge sets temperature=0 for
+ * defaults and 400 on any explicit value, while the judge sets temperature=0 for
  * reproducibility (H10).
  *
  * Determinism on these models relies on the fixed system + prompt, not on
@@ -21,7 +20,9 @@ export function omitsSamplingParams(
 ): boolean {
   switch (provider) {
     case EvalProviderENUM.ANTHROPIC:
-      return anthropicOmitsSamplingParams(modelId);
+      // From API version 2026-10-21 on, any value returns a 400 on every model
+      // (source: Anthropic API migration guide, "Sampling parameters").
+      return true;
     case EvalProviderENUM.OPENAI:
       return openaiOmitsSamplingParams(modelId);
     case EvalProviderENUM.GEMINI:
@@ -42,15 +43,6 @@ function claudeVersion(
     );
   if (!m) return null;
   return { family: m[1], version: Number(m[2]) * 100 + Number(m[3] ?? 0) };
-}
-
-/**
- * Anthropic removed `temperature`/`top_p`/`top_k` from version 4.7 on in every
- * family: any value returns a 400 (source: Anthropic migration guide, "Sampling
- * parameters removed").
- */
-function anthropicOmitsSamplingParams(modelId: string): boolean {
-  return (claudeVersion(modelId)?.version ?? 0) >= 407;
 }
 
 /**

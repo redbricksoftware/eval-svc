@@ -47,8 +47,9 @@ export interface DriverInvokeOpts {
   /** For Ollama only — base URL of the local server. */
   baseUrl?: string;
   /**
-   * Sampling temperature. Threaded to every provider. The judge sets 0 for
-   * reproducible verdicts (H10). Undefined => provider default.
+   * Sampling temperature. The judge sets 0 for reproducible verdicts (H10).
+   * Sent only where the provider and model accept it; Anthropic never does.
+   * Undefined => provider default.
    */
   temperature?: number;
   /**
@@ -69,11 +70,7 @@ export interface DriverInvokeOpts {
  * redirects a FAILED to ERRORED).
  */
 export type DriverFinishReason =
-  | 'stop'
-  | 'length'
-  | 'refusal'
-  | 'tool_use'
-  | 'other';
+  'stop' | 'length' | 'refusal' | 'tool_use' | 'other';
 
 export type DriverResult = EvalDriverResultDTO & {
   finishReason: DriverFinishReason;
