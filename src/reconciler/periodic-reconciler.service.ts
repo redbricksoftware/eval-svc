@@ -221,7 +221,7 @@ export class PeriodicReconciler implements OnModuleInit, OnModuleDestroy {
       // `overrides.set`). This cast widens the TYPE to that documented,
       // verified runtime behavior — it is not a blind escape hatch — so the
       // call below really does issue one atomic SET NX PX round-trip.
-      const client = (await this.finalizeQueue
+      const client = (await this.finalizeQueue.getBackend()
         .client) as unknown as LeaseCapableRedisClient;
       const result = await client.set(
         PERIODIC_RECONCILER_LEASE_KEY,

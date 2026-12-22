@@ -15,8 +15,8 @@ const REDIS_HEALTH_CHECK_KEY = 'eval-svc:readyz-ping';
 /**
  * RES-EVAL-2: lightweight Redis reachability check for /readyz.
  *
- * Reuses the finalize queue's already-open ioredis connection (`queue.client`
- * — a Promise<Redis>, per bullmq's QueueBase) rather than opening an 11th
+ * Reuses the finalize queue's already-open ioredis connection
+ * (`queue.getBackend().client`, bullmq's Redis escape hatch) rather than opening an 11th
  * connection to Redis (eval-svc already opens 10 independent connections for
  * its 5 Queues + 5 Workers — see eval-queue.module.ts). /readyz only needs to
  * know the shared Redis is reachable, not that one specific queue's
@@ -46,9 +46,9 @@ export class RedisHealthService {
     });
     try {
       await Promise.race([
-        this.finalizeQueue.client.then((client) =>
-          client.get(REDIS_HEALTH_CHECK_KEY),
-        ),
+        this.finalizeQueue
+          .getBackend()
+          .client.then((client) => client.get(REDIS_HEALTH_CHECK_KEY)),
         timeout,
       ]);
     } finally {

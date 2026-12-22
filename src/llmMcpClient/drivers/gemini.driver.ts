@@ -29,7 +29,9 @@ export class GeminiDriver implements LLMDriver {
     // abortSignal) lives under a single `config` key. The response shape
     // (candidates[].content.parts[].{text,functionCall} + usageMetadata) is
     // unchanged, so the toolTranslator + GeminiResponseSchema port as-is.
-    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+    // Stay on v1beta: SDK 3 defaults to v1, which does not serve the
+    // `*-latest` aliases or some `-preview` models an eval may target.
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey, apiVersion: 'v1beta' });
 
     const config: Record<string, unknown> = {
       systemInstruction: opts.systemPrompt,

@@ -6,7 +6,9 @@ import type { RunsService } from '../runs/runs.service.js';
 import type { RunCompletedNotifier } from './run-completed-notifier.service.js';
 
 function makeQueue(set: jest.Mock): Queue {
-  return { client: Promise.resolve({ set }) } as unknown as Queue;
+  return {
+    getBackend: () => ({ client: Promise.resolve({ set }) }),
+  } as unknown as Queue;
 }
 
 describe('PeriodicReconciler', () => {
