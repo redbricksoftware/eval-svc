@@ -2,9 +2,8 @@ import type { Queue } from 'bullmq';
 import { RedisHealthService } from './redis-health.service.js';
 
 function fakeQueue(clientResolution: () => Promise<{ get: jest.Mock }>) {
-  return {
-    client: clientResolution(),
-  };
+  const client = clientResolution();
+  return { getBackend: () => ({ client }) };
 }
 
 describe('RedisHealthService (RES-EVAL-2)', () => {
@@ -25,7 +24,7 @@ describe('RedisHealthService (RES-EVAL-2)', () => {
     await expect(svc.ping()).rejects.toThrow('ECONNREFUSED');
   });
 
-  it('rejects when the queue.client promise itself never resolves within the timeout', async () => {
+  it('rejects when the backend client promise itself never resolves within the timeout', async () => {
     jest.useFakeTimers();
     try {
       const neverResolving = new Promise<{ get: jest.Mock }>(() => {
