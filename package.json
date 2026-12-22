@@ -1,6 +1,6 @@
 {
   "name": "@kineticflux/eval-svc",
-  "version": "0.0.169",
+  "version": "0.0.170",
   "type": "module",
   "description": "LLM mapping-accuracy evaluation service (kineticflux)",
   "author": "",
@@ -32,7 +32,7 @@
     "seed:dev": "NODE_OPTIONS=\"--loader ts-node/esm --no-warnings\" node scripts/seed-dev-fixtures.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.112.4",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@google/genai": "^3.9.0",
     "@kineticflux/shared-dto": "github:redbricksoftware/kineticflux-shared-dto",
     "@modelcontextprotocol/sdk": "^1.29.0",

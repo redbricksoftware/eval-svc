@@ -259,47 +259,52 @@ describe('AnthropicDriver', () => {
     expect(result.finishReason).toBe('other');
   });
 
-  // Phase A: current models 400 on any temperature — the driver must omit it.
-  // Models from before 4.7 still receive it (temperature 0 = judge reproducibility).
-  describe('temperature gate for thinking models (Phase A)', () => {
-    function captureBody(): { body: () => Record<string, unknown> } {
+  describe('request shape (API version 2026-10-21)', () => {
+    function captureRequest(): {
+      body: () => Record<string, unknown>;
+      headers: () => Record<string, unknown>;
+    } {
       let captured: Record<string, unknown> = {};
+      let headers: Record<string, unknown> = {};
       nock('https://api.anthropic.com')
         .post('/v1/messages', (b: Record<string, unknown>) => {
           captured = b;
           return true;
         })
-        .reply(200, {
-          content: [{ type: 'text', text: 'hi' }],
-          usage: { input_tokens: 1, output_tokens: 1 },
+        .reply(200, function () {
+          headers = this.req.headers;
+          return {
+            content: [{ type: 'text', text: 'hi' }],
+            usage: { input_tokens: 1, output_tokens: 1 },
+          };
         });
-      return { body: () => captured };
+      return { body: () => captured, headers: () => headers };
     }
 
-    it('omits temperature for a thinking model (claude-opus-5-6) even when set', async () => {
-      const { body } = captureBody();
-      await driver.invoke({
-        ...baseOpts,
-        modelId: 'claude-opus-5-6',
-        temperature: 0,
-      });
-      expect(body()).not.toHaveProperty('temperature');
+    it('sends API version 2026-10-21 and the key as a bearer token', async () => {
+      const { headers } = captureRequest();
+      await driver.invoke(baseOpts);
+      expect(String(headers()['anthropic-version'])).toBe('2026-10-21');
+      expect(String(headers()['authorization'])).toBe('Bearer test-key');
+      expect(headers()).not.toHaveProperty('x-api-key');
     });
 
-    it('includes temperature for a non-thinking model (claude-opus-4-6)', async () => {
-      const { body } = captureBody();
-      await driver.invoke({
-        ...baseOpts,
-        modelId: 'claude-opus-4-6',
-        temperature: 0,
-      });
-      expect(body()).toMatchObject({ temperature: 0 });
-    });
+    // This API version returns a 400 for a sampling parameter on every model,
+    // the older ones included; the judge still asks for temperature 0.
+    it.each(['claude-opus-5-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'])(
+      'never sends temperature (%s)',
+      async (modelId) => {
+        const { body } = captureRequest();
+        await driver.invoke({ ...baseOpts, modelId, temperature: 0 });
+        expect(body().model).toBe(modelId);
+        expect(body()).not.toHaveProperty('temperature');
+      },
+    );
 
     // Opus and Sonnet from 5.5 and Fable from 5.1 return a 400 for a forced
     // tool, so the driver asks for the call in the system prompt instead.
     it('asks for a tool call instead of forcing it on claude-opus-5-6', async () => {
-      const { body } = captureBody();
+      const { body } = captureRequest();
       await driver.invoke({ ...baseOpts, modelId: 'claude-opus-5-6' });
       expect(body().tool_choice).toEqual({ type: 'auto' });
       expect(body().system).toContain(baseOpts.systemPrompt);
@@ -308,14 +313,14 @@ describe('AnthropicDriver', () => {
     });
 
     it('forces the tool on claude-haiku-5-5', async () => {
-      const { body } = captureBody();
+      const { body } = captureRequest();
       await driver.invoke({ ...baseOpts, modelId: 'claude-haiku-5-5' });
       expect(body().tool_choice).toEqual({ type: 'any' });
       expect(body().system).toBe(baseOpts.systemPrompt);
     });
 
     it('leaves the system prompt alone when a tool call is optional', async () => {
-      const { body } = captureBody();
+      const { body } = captureRequest();
       await driver.invoke({
         ...baseOpts,
         modelId: 'claude-opus-5-6',
