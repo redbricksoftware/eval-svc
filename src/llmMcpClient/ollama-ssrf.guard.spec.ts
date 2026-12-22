@@ -121,42 +121,8 @@ describe('ollama-ssrf.guard', () => {
   });
 
   describe('EVALSVC-SEC-001 — fetchOllamaPinned pins the actual connection', () => {
-    it('connects to the validated resolved IP, not a second independent resolution of the hostname', async () => {
-      process.env.NODE_ENV = 'test';
-      // A genuinely public-looking address so this exercises the "pin" branch
-      // (not the dev-loopback carve-out, which fetches the original URL as-is).
-      lookupMock.mockResolvedValue([{ address: '8.8.8.8', family: 4 }]);
-
-      const scope = nock('http://8.8.8.8:11434')
-        .get('/api/tags')
-        .reply(200, { models: [] });
-
-      const res = await fetchOllamaPinned(
-        'http://ollama.example.com:11434',
-        '/api/tags',
-      );
-
-      expect(res.status).toBe(200);
-      expect(scope.isDone()).toBe(true);
-    });
-
-    it('preserves the original Host header on the pinned request', async () => {
-      process.env.NODE_ENV = 'test';
-      lookupMock.mockResolvedValue([{ address: '8.8.8.8', family: 4 }]);
-
-      let capturedHost: string | undefined;
-      nock('http://8.8.8.8:11434')
-        .get('/api/tags')
-        .reply(function reply() {
-          capturedHost = this.req.headers.host;
-          return [200, { models: [] }];
-        });
-
-      await fetchOllamaPinned('http://ollama.example.com:11434', '/api/tags');
-
-      expect(capturedHost).toBe('ollama.example.com:11434');
-    });
-
+    // That it connects to the validated addresses, with the original host name:
+    // ollama-ssrf.guard.realSocket.spec.ts.
     it('does not pin (fetches the original URL) for the dev-loopback carve-out, keeping localhost fixtures matching', async () => {
       process.env.NODE_ENV = 'test';
       lookupMock.mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
