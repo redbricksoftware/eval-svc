@@ -50,9 +50,8 @@ export class GeminiDriver implements LLMDriver {
         timeoutMs: opts.timeoutMs,
       }),
     };
-    // Gemini supports seed (H10). Phase A: thinking models (2.5 Flash/Pro) and
-    // the Gemini 3.x suite deprecate temperature/top_p/top_k (3.x 400s on them)
-    // — omit temperature there; determinism relies on the fixed system+prompt.
+    // Gemini supports seed (H10). Phase A: models from Gemini 3 on
+    // deprecate or ignore temperature/top_p/top_k — omit temperature there; determinism relies on the fixed system+prompt.
     if (
       opts.temperature !== undefined &&
       !omitsSamplingParams(this.provider, opts.modelId)
@@ -84,7 +83,9 @@ export class GeminiDriver implements LLMDriver {
       textContent: textPart?.text ?? null,
       tokens: {
         in: r?.usageMetadata?.promptTokenCount ?? 0,
-        out: r?.usageMetadata?.candidatesTokenCount ?? 0,
+        out:
+          (r?.usageMetadata?.candidatesTokenCount ?? 0) +
+          (r?.usageMetadata?.thoughtsTokenCount ?? 0),
         cached: r?.usageMetadata?.cachedContentTokenCount,
       },
       latencyMs: Date.now() - start,

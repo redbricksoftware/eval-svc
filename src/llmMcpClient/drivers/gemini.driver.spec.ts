@@ -127,6 +127,22 @@ describe('GeminiDriver', () => {
     expect((await driver.invoke(baseOpts)).finishReason).toBe(expected);
   });
 
+  it('counts thinking as output and reports a blocked prompt as a refusal', async () => {
+    nock('https://generativelanguage.googleapis.com')
+      .post(/generateContent/)
+      .reply(200, {
+        promptFeedback: { blockReason: 'SAFETY' },
+        usageMetadata: {
+          promptTokenCount: 1,
+          candidatesTokenCount: 2,
+          thoughtsTokenCount: 5,
+        },
+      });
+    const result = await driver.invoke(baseOpts);
+    expect(result.finishReason).toBe('refusal');
+    expect(result.tokens).toMatchObject({ in: 1, out: 7 });
+  });
+
   it('defaults finishReason to other when absent', async () => {
     nock('https://generativelanguage.googleapis.com')
       .post(/generateContent/)
@@ -157,11 +173,11 @@ describe('GeminiDriver', () => {
       return { body: () => JSON.stringify(captured) };
     }
 
-    it('omits temperature for a thinking model (gemini-2.5-pro) even when set', async () => {
+    it('omits temperature for a thinking model (gemini-4-hydrogen) even when set', async () => {
       const { body } = captureBody();
       await driver.invoke({
         ...baseOpts,
-        modelId: 'gemini-2.5-pro',
+        modelId: 'gemini-4-hydrogen',
         temperature: 0,
       });
       expect(body()).not.toContain('"temperature"');
