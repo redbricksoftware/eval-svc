@@ -10,6 +10,7 @@ import { EncryptApiKeys1779600000000 } from './1779600000000-encrypt-api-keys.js
 import { TextEvalTypes1779700000000 } from './1779700000000-text-eval-types.js';
 import { RunsCreatedAtIndex1779800000000 } from './1779800000000-runs-createdAt-index.js';
 import { EvalEnumGaps1779900000000 } from './1779900000000-eval-enum-gaps.js';
+import { CurrentModels1779910000000 } from './1779910000000-current-models.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
@@ -19,4 +20,5 @@ export const MIGRATIONS = [
   TextEvalTypes1779700000000,
   RunsCreatedAtIndex1779800000000,
   EvalEnumGaps1779900000000,
+  CurrentModels1779910000000,
 ];
