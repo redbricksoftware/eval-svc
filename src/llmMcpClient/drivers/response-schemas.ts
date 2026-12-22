@@ -195,6 +195,8 @@ export function openaiFinishReason(
       return 'length';
     case 'content_filter':
       return 'refusal';
+    default:
+      break;
   }
   if (r?.status === 'completed') return hasToolCall ? 'tool_use' : 'stop';
   return 'other';
