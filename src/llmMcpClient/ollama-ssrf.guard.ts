@@ -1,6 +1,9 @@
 import { lookup } from 'node:dns/promises';
 import * as net from 'node:net';
 import { isBlockedIp } from '@kineticflux/shared-dto/network';
+import { Agent, fetch as undiciFetch } from 'undici';
+
+const pinnedFetch = undiciFetch as unknown as typeof fetch;
 
 /**
  * SSRF guard + DNS-pinning fetch for the admin-configurable Ollama baseUrl.
@@ -21,8 +24,7 @@ import { isBlockedIp } from '@kineticflux/shared-dto/network';
  * DNS resolution — a low-TTL attacker-controlled record could flip a public
  * A-record to a private/metadata IP between the two lookups (DNS rebinding).
  * `fetchOllamaPinned` below resolves ONCE, validates every returned address,
- * and connects directly to the validated IP (with the original Host header
- * preserved) so no second, unvalidated resolution ever happens. Pinning only
+ * and connects only to those, so no second, unvalidated resolution ever happens. Pinning only
  * matters for the DNS-name case — a literal IP has no second resolution to
  * race, and the loopback dev carve-out is fetched via the original URL
  * unpinned (loopback cannot be meaningfully DNS-rebound to something else;
@@ -47,8 +49,8 @@ function isLoopbackAddress(address: string): boolean {
 }
 
 interface PinnedTarget {
-  /** Validated IP address to connect to instead of re-resolving the hostname. */
-  address: string;
+  /** Validated addresses to connect to instead of re-resolving the hostname. */
+  addresses: Array<{ address: string; family: number }>;
 }
 
 /**
@@ -90,7 +92,7 @@ async function resolvePinnedOllamaTarget(
     return null;
   }
 
-  let results: Array<{ address: string }>;
+  let results: PinnedTarget['addresses'];
   try {
     results = await lookup(hostname, { all: true });
   } catch {
@@ -114,11 +116,10 @@ async function resolvePinnedOllamaTarget(
       throw new OllamaSsrfBlockedError(`${field}: host not allowed`);
     }
   }
-  // Pin to the FIRST validated address — every candidate above passed the
-  // blocklist, so any of them is safe to connect to; picking one deterministic
-  // candidate (rather than trusting a second, independent resolution) is what
-  // closes the rebinding window.
-  return { address: results[0].address };
+  // Every address passed the blocklist, so any of them is safe to connect to.
+  // Using these, and no second, independent resolution, is what closes the
+  // rebinding window.
+  return { addresses: results };
 }
 
 /**
@@ -136,8 +137,8 @@ export async function assertOllamaUrlSafe(
 /**
  * DNS-pinned fetch against the Ollama baseUrl (EVALSVC-SEC-001). Resolves +
  * validates once, then — for the DNS-name, non-loopback case — connects
- * directly to the validated IP with the original Host header preserved,
- * instead of letting `fetch()` re-resolve the hostname independently.
+ * only to the validated addresses, instead of letting `fetch()` re-resolve the
+ * hostname independently.
  *
  * `path` is resolved against `baseUrl` (e.g. `/api/tags`,
  * `/v1/chat/completions`). Always sets `redirect: 'error'` so a 3xx response
@@ -159,21 +160,23 @@ export async function fetchOllamaPinned(
     return fetch(url.toString(), { ...init, redirect: 'error' });
   }
 
-  const bracketedAddress = target.address.includes(':')
-    ? `[${target.address}]`
-    : target.address;
-  const port = original.port ? `:${original.port}` : '';
-  const pinnedBase = `${original.protocol}//${bracketedAddress}${port}`;
-  const url = new URL(path, pinnedBase);
-
-  const headers = new Headers(init.headers);
-  if (!headers.has('host')) {
-    headers.set(
-      'host',
-      original.port
-        ? `${original.hostname}:${original.port}`
-        : original.hostname,
-    );
+  // The URL keeps the host name, which TLS needs for SNI and the certificate;
+  // only the lookup is replaced. undici's own fetch, because Node's built-in one
+  // may not accept an Agent from another undici version.
+  const { addresses } = target;
+  const agent = new Agent({
+    connect: {
+      lookup: (_hostname, _options, callback) => callback(null, addresses),
+    },
+  });
+  try {
+    return await pinnedFetch(new URL(path, original).toString(), {
+      ...init,
+      redirect: 'error',
+      dispatcher: agent,
+    } as RequestInit);
+  } finally {
+    // Waits until the body has been read.
+    agent.close().catch(() => undefined);
   }
-  return fetch(url.toString(), { ...init, headers, redirect: 'error' });
 }
