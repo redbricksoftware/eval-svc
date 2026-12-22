@@ -18,7 +18,17 @@ import {
   safeParseResponse,
 } from './response-schemas.js';
 import { MAX_OUTPUT_TOKENS } from './output-budget.js';
-import { omitsSamplingParams } from './sampling-params-policy.js';
+import {
+  omitsSamplingParams,
+  rejectsForcedToolChoice,
+} from './sampling-params-policy.js';
+
+/**
+ * Stands in for a forced tool on models that reject one. The call is then not
+ * guaranteed; a reply without one is handled by the caller as a missing call.
+ */
+const CALL_A_TOOL_INSTRUCTION =
+  'Respond only by calling one of the provided tools. Do not answer in text.';
 
 export class AnthropicDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.ANTHROPIC;
@@ -37,6 +47,9 @@ export class AnthropicDriver implements LLMDriver {
     const client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0 });
     const start = Date.now();
 
+    const mustCallTool = opts.forceToolUse === 'ANY';
+    const canForce = !rejectsForcedToolChoice(opts.modelId);
+
     let raw: unknown;
     try {
       raw = await client.messages.create(
@@ -44,14 +57,16 @@ export class AnthropicDriver implements LLMDriver {
           model: opts.modelId,
           // L5: shared cap (also the cost estimator's worst-case output budget).
           max_tokens: MAX_OUTPUT_TOKENS,
-          system: opts.systemPrompt,
+          system:
+            mustCallTool && !canForce
+              ? `${opts.systemPrompt}\n\n${CALL_A_TOOL_INSTRUCTION}`
+              : opts.systemPrompt,
           messages: [{ role: 'user', content: opts.userPrompt }],
           tools: toAnthropicTools(opts.tools),
           tool_choice:
-            opts.forceToolUse === 'ANY' ? { type: 'any' } : { type: 'auto' },
-          // Anthropic has no seed parameter (H10). Phase A: thinking/reasoning
-          // models (Opus 4.7+, Opus/Sonnet 5, Fable/Mythos 5) 400 on any
-          // temperature — omit it there; determinism relies on the fixed
+            mustCallTool && canForce ? { type: 'any' } : { type: 'auto' },
+          // Anthropic has no seed parameter (H10). Phase A: current models 400 on
+          // any temperature — omit it there; determinism relies on the fixed
           // system+prompt, not temperature.
           ...(opts.temperature !== undefined &&
           !omitsSamplingParams(this.provider, opts.modelId)

@@ -119,11 +119,13 @@ describe('OpenAIDriver', () => {
   });
 
   it('maps incomplete_details content_filter to refusal', async () => {
-    nock('https://api.openai.com').post('/v1/responses').reply(200, {
-      output: [],
-      status: 'incomplete',
-      incomplete_details: { reason: 'content_filter' },
-    });
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, {
+        output: [],
+        status: 'incomplete',
+        incomplete_details: { reason: 'content_filter' },
+      });
     expect((await driver.invoke(baseOpts)).finishReason).toBe('refusal');
   });
 
@@ -150,6 +152,22 @@ describe('OpenAIDriver', () => {
     expect((await driver.invoke(baseOpts)).finishReason).toBe('tool_use');
   });
 
+  it('maps a refusal in a completed message to refusal', async () => {
+    nock('https://api.openai.com')
+      .post('/v1/responses')
+      .reply(200, {
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            content: [{ type: 'refusal', refusal: 'No.' }],
+          },
+        ],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    expect((await driver.invoke(baseOpts)).finishReason).toBe('refusal');
+  });
+
   it('defaults finishReason to other when status is absent', async () => {
     nock('https://api.openai.com')
       .post('/v1/responses')
@@ -171,9 +189,13 @@ describe('OpenAIDriver', () => {
       return { body: () => captured };
     }
 
-    it('omits temperature for a reasoning model (gpt-5) even when set', async () => {
+    it('omits temperature for a reasoning model (gpt-6.1-terra) even when set', async () => {
       const { body } = captureBody();
-      await driver.invoke({ ...baseOpts, modelId: 'gpt-5', temperature: 0 });
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'gpt-6.1-terra',
+        temperature: 0,
+      });
       expect(body()).not.toHaveProperty('temperature');
     });
 
@@ -183,9 +205,9 @@ describe('OpenAIDriver', () => {
       expect(body()).not.toHaveProperty('temperature');
     });
 
-    it('includes temperature for a chat model (gpt-4o)', async () => {
+    it('includes temperature for a chat model (gpt-4.1)', async () => {
       const { body } = captureBody();
-      await driver.invoke({ ...baseOpts, modelId: 'gpt-4o', temperature: 0 });
+      await driver.invoke({ ...baseOpts, modelId: 'gpt-4.1', temperature: 0 });
       expect(body()).toMatchObject({ temperature: 0 });
     });
   });

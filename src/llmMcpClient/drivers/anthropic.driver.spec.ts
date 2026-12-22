@@ -22,7 +22,7 @@ describe('AnthropicDriver', () => {
         },
       },
     ],
-    modelId: 'claude-opus-4-7',
+    modelId: 'claude-opus-5-6',
     timeoutMs: 5000,
     forceToolUse: 'ANY' as const,
     abortSignal: new AbortController().signal,
@@ -233,6 +233,7 @@ describe('AnthropicDriver', () => {
     ['stop_sequence', 'stop'],
     ['tool_use', 'tool_use'],
     ['max_tokens', 'length'],
+    ['model_context_window_exceeded', 'length'],
     ['refusal', 'refusal'],
     ['pause_turn', 'other'],
   ])('maps stop_reason %s to finishReason %s', async (stopReason, expected) => {
@@ -258,9 +259,8 @@ describe('AnthropicDriver', () => {
     expect(result.finishReason).toBe('other');
   });
 
-  // Phase A: thinking/reasoning models (Opus 4.7+, Opus/Sonnet 5, Fable/Mythos
-  // 5) 400 on any temperature — the driver must omit it. Non-thinking models
-  // (Opus 4.6 and earlier) still receive it (temperature 0 = judge reproducibility).
+  // Phase A: current models 400 on any temperature — the driver must omit it.
+  // Models from before 4.7 still receive it (temperature 0 = judge reproducibility).
   describe('temperature gate for thinking models (Phase A)', () => {
     function captureBody(): { body: () => Record<string, unknown> } {
       let captured: Record<string, unknown> = {};
@@ -276,11 +276,11 @@ describe('AnthropicDriver', () => {
       return { body: () => captured };
     }
 
-    it('omits temperature for a thinking model (claude-opus-4-7) even when set', async () => {
+    it('omits temperature for a thinking model (claude-opus-5-6) even when set', async () => {
       const { body } = captureBody();
       await driver.invoke({
         ...baseOpts,
-        modelId: 'claude-opus-4-7',
+        modelId: 'claude-opus-5-6',
         temperature: 0,
       });
       expect(body()).not.toHaveProperty('temperature');
@@ -294,6 +294,35 @@ describe('AnthropicDriver', () => {
         temperature: 0,
       });
       expect(body()).toMatchObject({ temperature: 0 });
+    });
+
+    // Opus and Sonnet from 5.5 and Fable from 5.1 return a 400 for a forced
+    // tool, so the driver asks for the call in the system prompt instead.
+    it('asks for a tool call instead of forcing it on claude-opus-5-6', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, modelId: 'claude-opus-5-6' });
+      expect(body().tool_choice).toEqual({ type: 'auto' });
+      expect(body().system).toContain(baseOpts.systemPrompt);
+      expect(body().system).toContain('calling one of the provided tools');
+      expect(body().max_tokens).toBe(16_000);
+    });
+
+    it('forces the tool on claude-haiku-5-5', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, modelId: 'claude-haiku-5-5' });
+      expect(body().tool_choice).toEqual({ type: 'any' });
+      expect(body().system).toBe(baseOpts.systemPrompt);
+    });
+
+    it('leaves the system prompt alone when a tool call is optional', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'claude-opus-5-6',
+        forceToolUse: 'AUTO',
+      });
+      expect(body().tool_choice).toEqual({ type: 'auto' });
+      expect(body().system).toBe(baseOpts.systemPrompt);
     });
   });
 });

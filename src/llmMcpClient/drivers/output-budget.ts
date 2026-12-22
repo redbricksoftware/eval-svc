@@ -11,9 +11,12 @@
  *
  * eval-svc-19 (NIT): MAX_OUTPUT_TOKENS is a HARD CAP for Anthropic (enforced
  * by the driver). For OpenAI and Gemini it is ONLY an estimate assumption used
- * by the dry-run ceiling guard — actual usage CAN exceed 1024 tokens for those
+ * by the dry-run ceiling guard — actual usage CAN exceed it for those
  * providers, so the ceiling may be slightly under-protective. The cost magnitude
  * per cell is small enough that this is acceptable; add max_output_tokens to
  * OpenAI/Gemini drivers if tighter enforcement is ever needed.
+ *
+ * Claude thinks by default and its thinking counts towards `max_tokens`, so the
+ * cap leaves room for both the thinking and the answer.
  */
-export const MAX_OUTPUT_TOKENS = 1024;
+export const MAX_OUTPUT_TOKENS = 16_000;

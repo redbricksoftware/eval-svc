@@ -59,6 +59,14 @@ export const OpenAIResponseSchema = z.object({
   // 'content_filter'), NOT the Chat-Completions `finish_reason` vocabulary.
   status: z.string().nullish(),
   incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
+  // A refusal is a content part of a `completed` message, with no output_text.
+  output: z
+    .array(
+      z.object({
+        content: z.array(z.object({ type: z.string() })).nullish(),
+      }),
+    )
+    .nullish(),
 });
 export type OpenAIResponse = z.infer<typeof OpenAIResponseSchema>;
 
@@ -80,10 +88,14 @@ export const GeminiResponseSchema = z.object({
       }),
     )
     .optional(),
+  // Set, with no candidates, when the prompt itself was blocked.
+  promptFeedback: z.object({ blockReason: z.string().nullish() }).nullish(),
   usageMetadata: z
     .object({
       promptTokenCount: tokenNumber,
       candidatesTokenCount: tokenNumber,
+      // Billed as output but not part of candidatesTokenCount.
+      thoughtsTokenCount: tokenNumber,
       cachedContentTokenCount: tokenNumber,
     })
     .optional(),
@@ -172,6 +184,7 @@ export function anthropicFinishReason(
     case 'tool_use':
       return 'tool_use';
     case 'max_tokens':
+    case 'model_context_window_exceeded':
       return 'length';
     case 'refusal':
       return 'refusal';
@@ -198,6 +211,10 @@ export function openaiFinishReason(
     default:
       break;
   }
+  const refused = r?.output?.some((item) =>
+    item.content?.some((part) => part.type === 'refusal'),
+  );
+  if (refused) return 'refusal';
   if (r?.status === 'completed') return hasToolCall ? 'tool_use' : 'stop';
   return 'other';
 }
@@ -206,6 +223,7 @@ export function openaiFinishReason(
 export function geminiFinishReason(
   r: GeminiResponse | null,
 ): DriverFinishReason {
+  if (r?.promptFeedback?.blockReason) return 'refusal';
   switch (r?.candidates?.[0]?.finishReason) {
     case 'STOP':
       return 'stop';
@@ -213,6 +231,9 @@ export function geminiFinishReason(
       return 'length';
     case 'SAFETY':
     case 'RECITATION':
+    case 'BLOCKLIST':
+    case 'PROHIBITED_CONTENT':
+    case 'SPII':
       return 'refusal';
     default:
       return 'other';
