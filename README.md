@@ -89,7 +89,7 @@ npm run migration:generate   # author a new migration from entity drift
 ```bash
 npm install
 npm run start:dev   # watch mode (exports a dev EVAL_INTERNAL_TOKEN)
-npm run start:prod  # node dist/main.js (after `npm run build`)
+npm run start:prod  # node --import ./dist/instrument.js dist/main.js (after `npm run build`)
 ```
 
 ## Tests
