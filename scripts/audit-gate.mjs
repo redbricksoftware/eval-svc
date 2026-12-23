@@ -32,7 +32,15 @@ try {
   process.exit(2);
 }
 
-const vulns = report.vulnerabilities ?? {};
+// When the audit itself fails, npm still prints JSON: an error, without these.
+const isObject = (value) => typeof value === 'object' && value !== null;
+if (report?.error || !isObject(report?.vulnerabilities) || !isObject(report.metadata)) {
+  const reason = report?.error?.summary || report?.message || 'the report is incomplete';
+  console.error(`audit-gate: npm audit did not run: ${reason}`);
+  process.exit(2);
+}
+
+const vulns = report.vulnerabilities;
 const ghsaOf = (url) => (typeof url === 'string' ? url.split('/').pop() : undefined);
 
 const blocking = [];
