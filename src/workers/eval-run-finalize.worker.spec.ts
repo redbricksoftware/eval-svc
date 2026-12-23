@@ -64,6 +64,15 @@ describe('EvalRunFinalizeWorker', () => {
 
       expect(close).toHaveBeenCalledTimes(1);
     });
+
+    it('has nothing to close when the boot failed before the start (eval-svc-005-01)', async () => {
+      await expect(
+        new EvalRunFinalizeWorker(
+          {} as unknown as RunsService,
+          {} as unknown as SseEventBus,
+        ).onModuleDestroy(),
+      ).resolves.toBeUndefined();
+    });
   });
 
   // eval-svc-06-F2: the core process() logic had zero coverage — only

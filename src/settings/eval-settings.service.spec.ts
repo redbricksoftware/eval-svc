@@ -51,6 +51,34 @@ describe('EvalSettingsService', () => {
     it('throws NotFoundException when the singleton row is missing', async () => {
       repo.findOne.mockResolvedValue(null);
       await expect(service.getResolved()).rejects.toThrow(NotFoundException);
+      // A failure is not kept.
+      repo.findOne.mockResolvedValue(makeRow());
+      await expect(service.getResolved()).resolves.toBeDefined();
+    });
+
+    it('reads and decrypts once for calls that come together (eval-svc-010-02)', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      repo.findOne.mockResolvedValue(makeRow());
+      await Promise.all([service.getResolved(), service.getResolved()]);
+      now.mockReturnValue(1_029_999);
+      await service.getResolved();
+      expect(repo.findOne).toHaveBeenCalledTimes(1);
+
+      // Another process may have changed them.
+      now.mockReturnValue(1_030_000);
+      await service.getResolved();
+      expect(repo.findOne).toHaveBeenCalledTimes(2);
+      now.mockRestore();
+    });
+
+    it('has the new values after an update (eval-svc-010-02)', async () => {
+      const row = makeRow();
+      repo.findOne.mockResolvedValue(row);
+      await service.getResolved();
+      await service.update({ anthropicApiKey: 'sk-corrected' });
+      expect((await service.getResolved()).anthropicApiKey).toBe(
+        'sk-corrected',
+      );
     });
   });
 

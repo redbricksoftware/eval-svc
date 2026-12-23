@@ -219,6 +219,49 @@ describe('TokenSvcRatesClient', () => {
     ).toBeNull();
   });
 
+  it('asks an unreachable token-svc once a minute, not once per cell (eval-svc-002-04)', async () => {
+    configure();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('The operation was aborted due to timeout'));
+    const client = new TokenSvcRatesClient();
+    const rate = () =>
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-opus-5-6');
+
+    expect(await rate()).toBeNull();
+    now.mockReturnValue(1_059_999);
+    expect(await rate()).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Another provider has its own catalog.
+    await client.getRate(EvalProviderENUM.OPENAI, 'gpt-6-luna');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    now.mockReturnValue(1_060_000);
+    fetchSpy.mockResolvedValue(ANTHROPIC_BODY.clone());
+    expect(await rate()).not.toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers from an expired catalog while token-svc is down (eval-svc-002-04)', async () => {
+    configure();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(ANTHROPIC_BODY.clone())
+      .mockResolvedValue(new Response('nope', { status: 503 }));
+    const client = new TokenSvcRatesClient();
+    const rate = () =>
+      client.getRate(EvalProviderENUM.ANTHROPIC, 'claude-haiku-5-5');
+
+    const fresh = await rate();
+    now.mockReturnValue(1_000_000 + 2 * 60 * 60 * 1000);
+    expect(await rate()).toEqual(fresh);
+    expect(await rate()).toEqual(fresh);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it('serves the last-known-good cache when a later refresh fails', async () => {
     configure();
     const fetchSpy = jest.spyOn(globalThis, 'fetch');

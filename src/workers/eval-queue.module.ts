@@ -69,6 +69,10 @@ export function buildBullRootConfig(cfg: ConfigService) {
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: buildBullRootConfig,
+      // StartupReconciler starts the workers, after it has recovered the rows of
+      // the last process. By themselves they start in onModuleInit, before it,
+      // and it would take the cells they work on for lost (eval-svc-005-01).
+      extraOptions: { manualRegistration: true },
     }),
     // Per-provider sub-queues (spec §10). Rate limiters are applied on the
     // worker side (NestWorkerOptions.limiter) via the @Processor decorator —

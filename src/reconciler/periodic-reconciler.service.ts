@@ -9,6 +9,7 @@ import { Queue } from 'bullmq';
 import { EVAL_RUN_FINALIZE_QUEUE } from '../workers/eval-cell-queue.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import { RunsService } from '../runs/runs.service.js';
+import { LostCellRecovery } from './lost-cell-recovery.service.js';
 import { RunCompletedNotifier } from './run-completed-notifier.service.js';
 
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -50,23 +51,15 @@ interface LeaseCapableRedisClient {
  *
  * This periodic sweep re-runs the SAME finalize query StartupReconciler and
  * the live finalize worker use — `RunsService.finalizeRuns` — rather than
- * re-implementing any of that SQL. It deliberately does NOT repeat
- * StartupReconciler's cell-level orphan recovery (ERROR mid-flight RUNNING
- * cells, re-enqueue PENDING cells): that logic is sound only at boot, where
- * the fact the process just started proves nothing can legitimately be
- * RUNNING. On a live, continuously-running process a cell showing RUNNING may
- * just be a worker genuinely mid-`driver.invoke()` — blindly ERRORing it would
- * corrupt real in-flight work, and neither RunCellEntity nor RunEntity carries
- * a per-cell "started running at" column that would let a periodic sweep tell
- * the two cases apart.
- *
- * The finalize-stuck-runs sweep IS safe to run periodically without that
- * signal, because `finalizeRuns({ allRunning: true })`'s own NOT EXISTS guard
- * already excludes any run with a PENDING/RUNNING cell — a candidate run by
- * definition has every cell in a terminal state already. The `olderThanMs` age
- * gate (default 2x EVAL_CELL_TIMEOUT_MS) exists purely so this sweep can never
+ * re-implementing any of that SQL. `finalizeRuns({ allRunning: true })`'s own
+ * NOT EXISTS guard excludes any run with a PENDING/RUNNING cell. The `olderThanMs`
+ * age gate (default 2x EVAL_CELL_TIMEOUT_MS) exists purely so this sweep can never
  * race a finalize job that is still plausibly in flight for a run whose last
  * cell JUST completed — see finalizeRuns' `lastCellCompletedAt` predicate.
+ *
+ * A run whose cell is lost is for LostCellRecovery, which runs first
+ * (eval-svc-012-05). It is not StartupReconciler's recovery: that one ends every
+ * RUNNING cell, which is right only before the workers start.
  *
  * Single-replica by design (eval-svc has no read replica / horizontal
  * scale-out — see data-source.ts), so the Redis SET NX PX lease below is
@@ -98,6 +91,7 @@ export class PeriodicReconciler implements OnModuleInit, OnModuleDestroy {
     private readonly finalizeQueue: Queue,
     private readonly runsService: RunsService,
     private readonly notifier: RunCompletedNotifier,
+    private readonly lostCells: LostCellRecovery,
   ) {
     this.intervalMs = PeriodicReconciler.resolveIntervalMs();
     this.staleAfterMs = 2 * EVAL_CELL_TIMEOUT_MS;
@@ -166,12 +160,13 @@ export class PeriodicReconciler implements OnModuleInit, OnModuleDestroy {
       const leased = await this.acquireLease();
       if (!leased) return;
 
+      const recoveredRunIds = await this.recoverLostCells();
       const finalizedRunIds = await this.runsService.finalizeRuns({
         allRunning: true,
         olderThanMs: this.staleAfterMs,
       });
 
-      for (const runId of finalizedRunIds) {
+      for (const runId of [...recoveredRunIds, ...finalizedRunIds]) {
         try {
           await this.notifier.emit(runId);
         } catch (err) {
@@ -200,6 +195,19 @@ export class PeriodicReconciler implements OnModuleInit, OnModuleDestroy {
       );
     } finally {
       this.inFlight = false;
+    }
+  }
+
+  /** A failure must not keep the tick from finalizing stuck runs. */
+  private async recoverLostCells(): Promise<string[]> {
+    try {
+      return await this.lostCells.recover();
+    } catch (err) {
+      this.logger.error(
+        `Periodic reconciler: could not look for lost cells: ${this.describeError(err)}`,
+        err instanceof Error ? err.stack : undefined,
+      );
+      return [];
     }
   }
 

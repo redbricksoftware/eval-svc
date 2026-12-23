@@ -8,8 +8,8 @@ import { MAX_OUTPUT_TOKENS } from '../llmMcpClient/drivers/output-budget.js';
 /**
  * Worst-case output token budget for a cost ESTIMATE (H13). The previous fixed
  * 256 under-counted real tool-calling output and broke the "never
- * under-estimate" invariant. This is the SAME named const the Anthropic driver
- * applies as its `max_tokens` cap (L5) — re-exported here so callers and the
+ * under-estimate" invariant. This is the SAME named const every driver
+ * sends as its output cap (L5) — re-exported here so callers and the
  * spec that already import it from this module keep working.
  */
 export { MAX_OUTPUT_TOKENS };

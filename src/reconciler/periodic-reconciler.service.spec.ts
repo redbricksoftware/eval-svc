@@ -3,6 +3,7 @@ import type { Queue } from 'bullmq';
 import { PeriodicReconciler } from './periodic-reconciler.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import type { RunsService } from '../runs/runs.service.js';
+import type { LostCellRecovery } from './lost-cell-recovery.service.js';
 import type { RunCompletedNotifier } from './run-completed-notifier.service.js';
 
 function makeQueue(set: jest.Mock): Queue {
@@ -15,6 +16,8 @@ describe('PeriodicReconciler', () => {
   const ORIGINAL_ENV = process.env.RECONCILE_INTERVAL_MS;
   let finalizeRuns: jest.Mock;
   let runsService: RunsService;
+  let recover: jest.Mock;
+  let lostCells: LostCellRecovery;
   let emit: jest.Mock;
   let notifier: RunCompletedNotifier;
   let errorSpy: jest.SpyInstance;
@@ -25,6 +28,8 @@ describe('PeriodicReconciler', () => {
     process.env.RECONCILE_INTERVAL_MS = '1000';
     finalizeRuns = jest.fn().mockResolvedValue([]);
     runsService = { finalizeRuns } as unknown as RunsService;
+    recover = jest.fn().mockResolvedValue([]);
+    lostCells = { recover } as unknown as LostCellRecovery;
     emit = jest.fn().mockResolvedValue(undefined);
     notifier = { emit } as unknown as RunCompletedNotifier;
     errorSpy = jest
@@ -118,6 +123,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -147,12 +153,50 @@ describe('PeriodicReconciler', () => {
     }
   });
 
+  it('recovers lost cells and announces the runs that this ended (eval-svc-012-05)', async () => {
+    recover.mockResolvedValue(['run-lost']);
+    finalizeRuns.mockResolvedValue(['run-a']);
+    const reconciler = new PeriodicReconciler(
+      makeQueue(jest.fn().mockResolvedValue('OK')),
+      runsService,
+      notifier,
+      lostCells,
+    );
+    reconciler.onModuleInit();
+    try {
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(emit).toHaveBeenCalledWith('run-lost');
+      expect(emit).toHaveBeenCalledWith('run-a');
+    } finally {
+      reconciler.onModuleDestroy();
+    }
+  });
+
+  it('still finalizes stuck runs when the recovery fails', async () => {
+    recover.mockRejectedValue(new Error('statement timeout'));
+    const reconciler = new PeriodicReconciler(
+      makeQueue(jest.fn().mockResolvedValue('OK')),
+      runsService,
+      notifier,
+      lostCells,
+    );
+    reconciler.onModuleInit();
+    try {
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(errorSpy).toHaveBeenCalled();
+      expect(finalizeRuns).toHaveBeenCalledTimes(1);
+    } finally {
+      reconciler.onModuleDestroy();
+    }
+  });
+
   it('is a clean no-op tick when nothing is stuck', async () => {
     const set = jest.fn().mockResolvedValue('OK');
     const reconciler = new PeriodicReconciler(
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -170,6 +214,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -186,6 +231,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -211,6 +257,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -237,6 +284,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -262,6 +310,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     try {
@@ -292,6 +341,7 @@ describe('PeriodicReconciler', () => {
       makeQueue(set),
       runsService,
       notifier,
+      lostCells,
     );
     reconciler.onModuleInit();
     reconciler.onModuleDestroy();

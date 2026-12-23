@@ -7,10 +7,10 @@
  * Without this cap, a run whose reconciliation is missed (see the eval-svc
  * resilience audit, §5) leaves its SSE stream open forever — heartbeating
  * every 30s with no terminal frame, and holding svc's proxy socket open for
- * just as long. The client's snapshot-on-connect path (buildSnapshot in
- * runs.controller.ts) already covers reconnect: a fresh connection after the
- * cap immediately re-learns the run's current state from the DB, so forcing
- * closure here loses nothing but an idle socket.
+ * just as long. A client that has not seen run.completed has to connect again
+ * after a clean end, as eval-svc-ui does (eval-svc-008-01); the new connection
+ * immediately re-learns the run's current state from the DB (buildSnapshot in
+ * runs.controller.ts), so forcing closure here loses nothing but an idle socket.
  *
  * Default 30 minutes. Env-tunable via SSE_MAX_STREAM_MS, mirroring the
  * EVAL_CELL_TIMEOUT_MS pattern (llmMcpClient/cell-timeout.ts).

@@ -1,4 +1,5 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { QUEUE_WAIT_MS } from '../workers/queue-wait.js';
+import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
@@ -69,6 +70,7 @@ describe('RunsService', () => {
   let queueService: jest.Mocked<
     Pick<EvalCellQueueService, 'enqueueCell' | 'removeFinalizeJob'>
   >;
+  let settingsService: { getDTO: jest.Mock };
   let costGuard: jest.Mocked<
     Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
   >;
@@ -123,6 +125,12 @@ describe('RunsService', () => {
       enqueueCell: jest.fn().mockResolvedValue(undefined),
       removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
     };
+    settingsService = {
+      getDTO: jest.fn().mockResolvedValue({
+        judgeModelProvider: EvalProviderENUM.OPENAI,
+        judgeModelId: 'judge-model',
+      }),
+    };
     costGuard = {
       assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
     };
@@ -133,6 +141,7 @@ describe('RunsService', () => {
       testCasesService as never,
       queueService as never,
       costGuard as never,
+      settingsService as never,
     );
   });
 
@@ -158,6 +167,40 @@ describe('RunsService', () => {
       expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
     });
 
+    it('counts the judge with each model (eval-svc-002-02)', async () => {
+      testCasesService.findById.mockResolvedValue({
+        ...makeTestCase(),
+        evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+        evalPrompt: 'Names may differ in case.',
+      } as never);
+      await service.createForTestCase('tc-1', 'user-1');
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+        expect.objectContaining({ modelId: 'gpt-4' }),
+        expect.objectContaining({ modelId: 'judge-model' }),
+      );
+    });
+
+    it('keeps the judge that was priced with the run (eval-svc-002-02)', async () => {
+      testCasesService.findById.mockResolvedValue({
+        ...makeTestCase(),
+        evalType: EvalTypeENUM.RUBRIC,
+        evalPrompt: 'Is polite.',
+      } as never);
+      await service.createForTestCase('tc-1', 'user-1');
+      expect(settingsService.getDTO).toHaveBeenCalledTimes(1);
+      expect(mockManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          testCaseSnapshot: expect.objectContaining({
+            judge: {
+              provider: EvalProviderENUM.OPENAI,
+              modelId: 'judge-model',
+            },
+          }) as unknown,
+        }),
+      );
+    });
+
     it('refuses to persist when the estimate exceeds the hard ceiling', async () => {
       costGuard.assertEstimateUnderCeiling.mockRejectedValue(
         new DryRunCostGuardError(99, 0.0001),
@@ -167,6 +210,35 @@ describe('RunsService', () => {
       );
       // Nothing enqueued — refused before the transaction.
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+    });
+
+    it('accepts a committed run although the queue fails, for the sweep to enqueue (eval-svc-007-02)', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      queueService.enqueueCell.mockRejectedValueOnce(new Error('redis'));
+      const { runId } = await service.createForTestCase('tc-1', 'user-1');
+      expect(runId).toBeTruthy();
+      // The other cell is not held up.
+      expect(queueService.enqueueCell).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+    });
+
+    it('answers although the queue does not (eval-svc-007-02)', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      jest.useFakeTimers();
+      // BullMQ waits for Redis to come back.
+      queueService.enqueueCell.mockReturnValue(new Promise(() => undefined));
+      const created = service.createForTestCase('tc-1', 'user-1');
+      await jest.advanceTimersByTimeAsync(QUEUE_WAIT_MS);
+      expect((await created).runId).toBeTruthy();
+      expect(queueService.enqueueCell).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledTimes(2);
+      jest.useRealTimers();
+      errorSpy.mockRestore();
     });
 
     // runsservice-1-3: cells persist in a SINGLE batched em.save(cells[]) rather
@@ -611,18 +683,16 @@ describe('RunsService', () => {
       expect(updatePayload).not.toHaveProperty('totalCells');
     });
 
-    // H1 finalize-leg rerun-dedup fix: when a run previously completed within
-    // the finalize job's removeOnComplete retention window (1h), BullMQ still
-    // holds `finalize-${runId}` in the completed set. The rerun's cell completes,
-    // calls enqueueRunFinalize, and BullMQ dedupes against the retained completed
-    // job → finalize NEVER re-runs → run stuck RUNNING indefinitely.
-    //
-    // Fix: resetForRerun must remove the stale retained finalize job before the
-    // rerun proceeds. queue.remove() on a non-existent job is a safe no-op.
-    it('removes the retained finalize job so the rerun completion can re-trigger finalize (H1 finalize leg)', async () => {
-      runsRepo.update.mockResolvedValue({ affected: 1 });
-      await service.resetForRerun('run-rerun');
-      expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-rerun');
+    it('writes in the transaction of the caller (eval-svc-006-01)', async () => {
+      const update = jest.fn();
+      await service.resetForRerun('run-1', {
+        getRepository: () => ({ update }),
+      } as never);
+      expect(update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({ status: EvalRunStatusENUM.RUNNING }),
+      );
+      expect(runsRepo.update).not.toHaveBeenCalled();
     });
   });
 
