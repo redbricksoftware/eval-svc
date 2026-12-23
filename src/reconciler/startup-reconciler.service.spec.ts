@@ -27,7 +27,7 @@ function makeDataSource(managerQuery: jest.Mock): {
 }
 
 describe('StartupReconciler (M3)', () => {
-  let enqueueCell: jest.Mock;
+  let requeueCell: jest.Mock;
   let queueService: EvalCellQueueService;
   let finalizeRuns: jest.Mock;
   let runsService: RunsService;
@@ -37,8 +37,8 @@ describe('StartupReconciler (M3)', () => {
   let errorSpy: jest.SpyInstance;
 
   beforeEach(() => {
-    enqueueCell = jest.fn().mockResolvedValue(undefined);
-    queueService = { enqueueCell } as unknown as EvalCellQueueService;
+    requeueCell = jest.fn().mockResolvedValue(true);
+    queueService = { requeueCell } as unknown as EvalCellQueueService;
     // Default: no runs finalized. Individual tests override the resolved ids.
     finalizeRuns = jest.fn().mockResolvedValue([]);
     runsService = { finalizeRuns } as unknown as RunsService;
@@ -92,12 +92,12 @@ describe('StartupReconciler (M3)', () => {
     expect(cellUpdateSql).toMatch(/WORKER_LOST/);
 
     // Both PENDING cells re-enqueued with their own provider.
-    expect(enqueueCell).toHaveBeenCalledTimes(2);
-    expect(enqueueCell).toHaveBeenCalledWith(
+    expect(requeueCell).toHaveBeenCalledTimes(2);
+    expect(requeueCell).toHaveBeenCalledWith(
       { cellId: 'cell-pending-1', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.ANTHROPIC,
     );
-    expect(enqueueCell).toHaveBeenCalledWith(
+    expect(requeueCell).toHaveBeenCalledWith(
       { cellId: 'cell-pending-2', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.OPENAI,
     );
@@ -119,7 +119,7 @@ describe('StartupReconciler (M3)', () => {
     expect(finalizeRuns).toHaveBeenCalledTimes(1);
     expect(finalizeRuns).toHaveBeenCalledWith({ allRunning: true }, manager);
     // No PENDING cells → nothing re-enqueued.
-    expect(enqueueCell).not.toHaveBeenCalled();
+    expect(requeueCell).not.toHaveBeenCalled();
   });
 
   it('startuprecon-1-2: emits a RUN_COMPLETED notification (post-commit) for each finalized run via the shared RunCompletedNotifier', async () => {
@@ -172,7 +172,7 @@ describe('StartupReconciler (M3)', () => {
     const reconciler = makeReconciler(ds);
 
     await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
-    expect(enqueueCell).not.toHaveBeenCalled();
+    expect(requeueCell).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
   });
 
@@ -237,7 +237,7 @@ describe('StartupReconciler (M3)', () => {
           },
         ])
         .mockResolvedValueOnce([]);
-      enqueueCell.mockRejectedValueOnce(new Error('redis unavailable'));
+      requeueCell.mockRejectedValueOnce(new Error('redis unavailable'));
       const { ds } = makeDataSource(managerQuery);
       const reconciler = makeReconciler(ds);
 
@@ -245,8 +245,8 @@ describe('StartupReconciler (M3)', () => {
         reconciler.onApplicationBootstrap(),
       ).resolves.toBeUndefined();
       // Both cells were attempted — the first threw, the second still enqueued.
-      expect(enqueueCell).toHaveBeenCalledTimes(2);
-      expect(enqueueCell).toHaveBeenCalledWith(
+      expect(requeueCell).toHaveBeenCalledTimes(2);
+      expect(requeueCell).toHaveBeenCalledWith(
         { cellId: 'cell-good', runId: 'run-1', attempt: 0 },
         EvalProviderENUM.OPENAI,
       );

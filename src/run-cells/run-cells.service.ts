@@ -4,6 +4,7 @@ import {
   forwardRef,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -16,7 +17,10 @@ import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
-import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
+import {
+  EvalCellQueueService,
+  type CellJobPayload,
+} from '../workers/eval-cell-queue.service.js';
 import { RunsService } from '../runs/runs.service.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
@@ -65,6 +69,8 @@ type RunTestCaseSnapshot = z.infer<typeof RunTestCaseSnapshotSchema>;
 
 @Injectable()
 export class RunCellsService {
+  private readonly log = new Logger(RunCellsService.name);
+
   constructor(
     @InjectRepository(RunCellEntity)
     private readonly cells: Repository<RunCellEntity>,
@@ -178,13 +184,23 @@ export class RunCellsService {
     // rerun of a previously-PASSED cell kept the prior attempt's costUsd, which
     // finalize()/the boot reconciler then SUM into totalCostUsd over the now-
     // ERRORED cell — inflating the run total by the discarded attempt's cost.
-    const rows = returningRows<{ id: string }>(
-      // returningRows: TypeORM's query() returns `[rows, affectedCount]` for an
-      // UPDATE … RETURNING (bare rows only for a SELECT), so reading it as a
-      // bare array made `.length` always 2 and defeated the terminal-status
-      // guard below against a REAL DB (bare-array unit mocks hid it). Normalize.
-      await this.cells.query(
-        `UPDATE run_cells SET
+    //
+    // The run is reset in the same transaction (eval-svc-006-01): back to
+    // RUNNING with its cumulative counters at 0. finalize() will rebuild the
+    // counters from run_cells aggregation, so any incremental worker deltas
+    // accumulated before finalize are overwritten atomically. Without this reset,
+    // the worker's +1 increments on finalize double-count cells that already
+    // contributed counters in a prior completion of this run (the counter-drift
+    // bug).
+    const attempt = cell.attempt + 1;
+    const reset = await this.cells.manager.transaction(async (em) => {
+      const rows = returningRows<{ id: string }>(
+        // returningRows: TypeORM's query() returns `[rows, affectedCount]` for an
+        // UPDATE … RETURNING (bare rows only for a SELECT), so reading it as a
+        // bare array made `.length` always 2 and defeated the terminal-status
+        // guard below against a REAL DB (bare-array unit mocks hid it). Normalize.
+        await em.query(
+          `UPDATE run_cells SET
         status = $1,
         attempt = $2,
         "capturedOutput" = NULL,
@@ -205,48 +221,41 @@ export class RunCellsService {
           $6::eval_run_cell_status_enum
         )
       RETURNING id`,
-        [
-          EvalRunCellStatusENUM.PENDING,
-          cell.attempt + 1,
-          cellId,
-          EvalRunCellStatusENUM.PASSED,
-          EvalRunCellStatusENUM.FAILED,
-          EvalRunCellStatusENUM.ERRORED,
-        ],
-      ),
-    );
-    if (rows.length === 0) {
+          [
+            EvalRunCellStatusENUM.PENDING,
+            attempt,
+            cellId,
+            EvalRunCellStatusENUM.PASSED,
+            EvalRunCellStatusENUM.FAILED,
+            EvalRunCellStatusENUM.ERRORED,
+          ],
+        ),
+      );
+      if (rows.length === 0) return false;
+      await this.runsService.resetForRerun(cell.runId, em);
+      return true;
+    });
+    if (reset) {
+      // H1 rerun-dedup fix: the new attempt that was just written to the DB makes
+      // a new jobId, so BullMQ does not silently no-op the add() while it still
+      // keeps the job of the prior attempt.
+      await this.enqueueCommitted(
+        { cellId, runId: cell.runId, attempt },
+        cell.provider,
+      );
+    } else if (
+      // A PENDING cell without a job is not waiting for anything, so the rerun is
+      // what it needs. One with a job is refused.
+      cell.status !== EvalRunCellStatusENUM.PENDING ||
+      !(await this.queueService.requeueCell(
+        { cellId, runId: cell.runId, attempt: cell.attempt },
+        cell.provider,
+      ))
+    ) {
       throw new ConflictException(
         `cell ${cellId} is not in a terminal status (current: ${cell.status}); cannot rerun a cell that is still pending/running`,
       );
     }
-
-    // Reset the parent run's cumulative counters to 0 and mark it RUNNING.
-    // finalize() will rebuild the counters from run_cells aggregation, so any
-    // incremental worker deltas accumulated before finalize are overwritten
-    // atomically. Without this reset, the worker's +1 increments on finalize
-    // double-count cells that already contributed counters in a prior completion
-    // of this run (the counter-drift bug).
-    await this.runsService.resetForRerun(cell.runId);
-
-    // runcellsserv-1-4 (accepted, documented tradeoff — NOT swallowed): the run
-    // is already committed to RUNNING (resetForRerun above) before this enqueue,
-    // so a queue failure here leaves the cell PENDING + run RUNNING until the
-    // StartupReconciler's boot sweep recovers it. This is the SAME non-atomic
-    // enqueue shape as RunsService.createForTestCase and addCellAndRun below;
-    // all three deliberately let the enqueue error surface to the caller (a
-    // retryable 5xx) rather than catching it, because the reconciler only heals
-    // orphans on boot — swallowing here would hide a stuck run until the next
-    // restart. A transactional outbox is the only true fix and is out of scope.
-    //
-    // H1 rerun-dedup fix: pass attempt=cell.attempt+1 (the new attempt that was
-    // just written to the DB) so the jobId is cell-${cellId}-${newAttempt}.
-    // This is different from the prior attempt's completed jobId and avoids BullMQ
-    // silently no-oping the add() within the removeOnComplete retention window.
-    await this.queueService.enqueueCell(
-      { cellId, runId: cell.runId, attempt: cell.attempt + 1 },
-      cell.provider,
-    );
 
     // eval-svc-04-F4: re-read with the same L2 runId scope as the existence
     // check above. Benign today (cellId is the PK) but keeps the scoping
@@ -365,26 +374,9 @@ export class RunCellsService {
       throw err;
     }
 
-    // EVALSVC-BUG-001 / H1 finalize-leg fix (same root cause as
-    // resetForRerun, see runs.service.ts:238): this transaction just flipped
-    // the run back to RUNNING, but `finalize-${runId}` is deterministic and
-    // retained for 1h by removeOnComplete. If the run had already finalized
-    // recently, the retained completed job would silently dedup the new
-    // cell's enqueueRunFinalize call and the run would stay RUNNING forever.
-    // Clear it before enqueueing so the new cell's own finalize can land.
-    await this.queueService.removeFinalizeJob(runId);
-
     // Enqueue AFTER the transaction commits so the worker never sees a missing
     // cell row. New cells start at attempt=0.
-    //
-    // runcellsserv-1-4 (accepted, documented tradeoff): same non-atomic enqueue
-    // shape as rerun() and createForTestCase — the run is committed to RUNNING
-    // before this enqueue, and a queue failure surfaces to the caller while the
-    // boot reconciler recovers the PENDING orphan. See rerun() for the rationale.
-    await this.queueService.enqueueCell(
-      { cellId, runId, attempt: 0 },
-      provider,
-    );
+    await this.enqueueCommitted({ cellId, runId, attempt: 0 }, provider);
 
     const saved = await this.cells.findOne({ where: { id: cellId } });
     // runcellsserv-1-6: defensive null check (see rerun()). A concurrent delete
@@ -396,6 +388,33 @@ export class RunCellsService {
       );
     }
     return this.toDTO(saved);
+  }
+
+  /**
+   * Queue a cell whose PENDING row is committed. The row is what counts: if the
+   * queue fails, LostCellRecovery queues the cell from it, so the caller is not
+   * told of a failure that a retry could not mend (eval-svc-006-01).
+   *
+   * EVALSVC-BUG-001 / H1 finalize-leg fix: the run is RUNNING again, but
+   * `finalize-${runId}` is deterministic and retained for 1h by
+   * removeOnComplete. If the run had already finalized recently, the retained
+   * completed job would silently dedup the cell's enqueueRunFinalize call, so it
+   * goes first.
+   */
+  private async enqueueCommitted(
+    payload: CellJobPayload,
+    provider: EvalProviderENUM,
+  ): Promise<void> {
+    try {
+      await this.queueService.removeFinalizeJob(payload.runId);
+      await this.queueService.enqueueCell(payload, provider);
+    } catch (err) {
+      this.log.error(
+        `cell ${payload.cellId} of run ${payload.runId} is not queued yet, the periodic sweep will do it: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   toDTO(cell: RunCellEntity): RunCellDTO {

@@ -58,6 +58,17 @@ export const PROVIDER_QUEUE_NAME: Record<EvalProviderENUM, string> = {
   [EvalProviderENUM.OLLAMA]: EVAL_CELL_QUEUE_OLLAMA,
 };
 
+/** States of a job that BullMQ will not run any more. */
+const DEAD_JOB_STATES: ReadonlySet<string> = new Set([
+  'completed',
+  'failed',
+  'unknown', // there is none
+]);
+
+/** Attempt-scoped, so that a rerun is not taken for the job before it. */
+const cellJobId = ({ cellId, attempt }: CellJobPayload): string =>
+  `cell-${cellId}-${attempt}`;
+
 export interface CellJobPayload {
   cellId: string;
   runId: string;
@@ -188,8 +199,36 @@ export class EvalCellQueueService implements OnModuleInit {
     // cell-${cellId}-${attempt} jobId — still a no-op, still correct.
     await queue.add('process', payload, {
       ...CELL_ADD_OPTIONS,
-      jobId: `cell-${payload.cellId}-${payload.attempt}`,
+      jobId: cellJobId(payload),
     });
+  }
+
+  /** Whether the job of this attempt waits, runs or will be tried again. */
+  async hasLiveCellJob(
+    payload: CellJobPayload,
+    provider: EvalProviderENUM,
+  ): Promise<boolean> {
+    const state = await this.getProviderQueue(provider)?.getJobState(
+      cellJobId(payload),
+    );
+    return state !== undefined && !DEAD_JOB_STATES.has(state);
+  }
+
+  /**
+   * Queue a PENDING cell again unless its job is still live; says whether it
+   * did. A failed job is kept for 24 hours and BullMQ ignores an add() with its
+   * id without a word, so it has to go first (eval-svc-005-02,
+   * eval-svc-010-03).
+   */
+  async requeueCell(
+    payload: CellJobPayload,
+    provider: EvalProviderENUM,
+  ): Promise<boolean> {
+    if (await this.hasLiveCellJob(payload, provider)) return false;
+    await this.getProviderQueue(provider)?.remove(cellJobId(payload));
+    await this.removeFinalizeJob(payload.runId);
+    await this.enqueueCell(payload, provider);
+    return true;
   }
 
   async enqueueRunFinalize(payload: RunFinalizePayload): Promise<void> {
@@ -229,7 +268,7 @@ export class EvalCellQueueService implements OnModuleInit {
    *
    * H1 finalize-leg fix: `finalize-${runId}` is deterministic and retained for
    * 1h by `removeOnComplete`. When a user reruns a cell within that window,
-   * `resetForRerun` marks the run RUNNING — but the retained completed finalize
+   * the run is RUNNING again — but the retained completed finalize
    * job still blocks the rerun's `enqueueRunFinalize` (BullMQ dedupes against
    * it and silently no-ops the add). Calling this before the rerun proceeds
    * clears the retained entry so the rerun can enqueue a fresh finalize job.

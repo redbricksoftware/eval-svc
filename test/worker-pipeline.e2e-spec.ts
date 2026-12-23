@@ -11,6 +11,8 @@ import { firstValueFrom, filter, map, timeout } from 'rxjs';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
 import { isEvalTestDbName } from './e2e-setup.js';
 import { StartupReconciler } from '../src/reconciler/startup-reconciler.service.js';
+import { LostCellRecovery } from '../src/reconciler/lost-cell-recovery.service.js';
+import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js';
 import { SseEventBus } from '../src/sse/sse-event-bus.js';
 import { SSE_EVENT } from '../src/sse/sse-event-names.js';
 
@@ -517,5 +519,64 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     ).items;
     expect(cells).toHaveLength(1);
     expect(cells[0].status).toBe(EvalRunCellStatusENUM.PASSED);
+  }, 30_000);
+
+  it('recovers, while the service runs, a PENDING cell whose old job BullMQ still keeps and a RUNNING cell without one (eval-svc-012-05, eval-svc-005-02)', async () => {
+    const modelId = 'claude-haiku-5-5'; // known cost-rate row
+    const snapshot = {
+      evalType: 'JSON_EXACT',
+      expectedJson: { ok: true },
+      evalPrompt: null,
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+      inputData: '{}',
+    };
+    const newRun = async (cellId: string, status: string): Promise<string> => {
+      const testCaseId = uuidv7();
+      const runId = uuidv7();
+      await insertTestCase(ds, testCaseId, [
+        { provider: EvalProviderENUM.ANTHROPIC, modelId },
+      ]);
+      await ds.query(
+        `INSERT INTO runs (
+             id, "testCaseId", "testCaseSnapshot", kind, status,
+             "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+             "totalCostUsd", "createdAt"
+           ) VALUES ($1, $2, $3::jsonb, 'MANUAL', 'RUNNING', 1, 0, 0, 0, 0, 0, now())`,
+        [runId, testCaseId, JSON.stringify(snapshot)],
+      );
+      await ds.query(
+        `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
+           VALUES ($1, $2, $3, $4, $5, 0, 0, 0, 0, now())`,
+        [cellId, runId, EvalProviderENUM.ANTHROPIC, modelId, status],
+      );
+      return runId;
+    };
+    const queue = app.get(EvalCellQueueService, { strict: false });
+    const recovery = app.get(LostCellRecovery, { strict: false });
+
+    // A job that ends before its cell exists stays in Redis under its id.
+    const pendingCellId = uuidv7();
+    const job = { cellId: pendingCellId, runId: uuidv7(), attempt: 0 };
+    await queue.enqueueCell(job, EvalProviderENUM.ANTHROPIC);
+    while (await queue.hasLiveCellJob(job, EvalProviderENUM.ANTHROPIC)) {
+      await sleep(20);
+    }
+
+    const pendingRunId = await newRun(pendingCellId, 'PENDING');
+    const lostRunId = await newRun(uuidv7(), 'RUNNING');
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: JSON.stringify({ ok: true }),
+      tokens: { in: 10, out: 5 },
+    });
+
+    expect(await recovery.recover()).toEqual([lostRunId]);
+    expect((await pollUntilTerminal(app, pendingRunId)).status).toBe(
+      EvalRunStatusENUM.COMPLETED,
+    );
+    expect((await pollUntilTerminal(app, lostRunId)).status).toBe(
+      EvalRunStatusENUM.FAILED,
+    );
   }, 30_000);
 });
