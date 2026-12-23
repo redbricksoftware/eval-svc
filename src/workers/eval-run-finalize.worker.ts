@@ -8,6 +8,7 @@ import {
   EVAL_RUN_FINALIZE_QUEUE,
   RunFinalizePayload,
 } from './eval-cell-queue.service.js';
+import { closeWorker } from '../shared/close-worker.js';
 import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
 
 // Finalize worker is intentionally single-threaded (spec §10/§15): one
@@ -43,7 +44,7 @@ export class EvalRunFinalizeWorker
   // H3: close the BullMQ worker on module destroy (defense-in-depth alongside
   // BullExplorer's onApplicationShutdown, now active via H1's shutdown hooks).
   async onModuleDestroy(): Promise<void> {
-    await this.worker.close();
+    await closeWorker(this);
   }
 
   async process(job: Job<RunFinalizePayload>): Promise<void> {

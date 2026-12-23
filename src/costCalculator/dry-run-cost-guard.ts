@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import type { CostCalculator } from './cost-calculator.interface.js';
+import type {
+  CostCalculator,
+  CostEstimateInput,
+} from './cost-calculator.interface.js';
 
 /**
  * Extends BadRequestException so Nest maps it to HTTP 400 automatically — a run
@@ -44,24 +47,26 @@ export class DryRunCostGuard {
     private readonly ceilingUsd: number,
   ) {}
 
-  async assertEstimateUnderCeiling(input: {
-    provider: EvalProviderENUM;
-    modelId: string;
-    promptChars: number;
-    expectedOutputTokens?: number;
-  }): Promise<void> {
-    const estimate = await this.calc.estimateCost(input);
-    if (estimate === null) {
-      // H12: fail closed. An unknown rate means the ceiling can't be enforced;
-      // a CEILING guard that skips unknown models provides no protection.
-      // (OLLAMA never reaches here — rateFor returns an explicit 0 rate.)
-      this.log.warn(
-        `unknown rate for ${input.provider}/${input.modelId}; refusing run (fail-closed cost ceiling)`,
-      );
-      throw new UnknownModelRateError(input.provider, input.modelId);
+  /** The calls of one cell, which share the ceiling. */
+  async assertEstimateUnderCeiling(
+    ...calls: CostEstimateInput[]
+  ): Promise<void> {
+    let total = 0;
+    for (const call of calls) {
+      const estimate = await this.calc.estimateCost(call);
+      if (estimate === null) {
+        // H12: fail closed. An unknown rate means the ceiling can't be enforced;
+        // a CEILING guard that skips unknown models provides no protection.
+        // (OLLAMA never reaches here — rateFor returns an explicit 0 rate.)
+        this.log.warn(
+          `unknown rate for ${call.provider}/${call.modelId}; refusing run (fail-closed cost ceiling)`,
+        );
+        throw new UnknownModelRateError(call.provider, call.modelId);
+      }
+      total += estimate;
     }
-    if (estimate > this.ceilingUsd) {
-      throw new DryRunCostGuardError(estimate, this.ceilingUsd);
+    if (total > this.ceilingUsd) {
+      throw new DryRunCostGuardError(total, this.ceilingUsd);
     }
   }
 }

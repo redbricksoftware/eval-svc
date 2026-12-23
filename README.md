@@ -67,7 +67,7 @@ Copy `.env.example` and fill in:
 | `EVAL_DISABLE_WORKERS` | no | When `true`, the BullMQ worker processors are NOT registered. Set automatically for e2e (`test/e2e-setup.ts`) so suites don't boot real workers against shared Redis. |
 | `JUDGE_MODEL_PROVIDER` / `JUDGE_MODEL_ID` | no | Seed-only defaults for the singleton settings row on first install. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OLLAMA_BASE_URL` | no | Seeded into `eval_settings` at first boot, then ignored — runtime reads/writes go through the settings page. |
-| `EVAL_HARD_CEILING_MAX_USD` / `EVAL_CELL_CONCURRENCY` / `EVAL_CELL_TIMEOUT_MS` / `EVAL_MAX_TOOL_RESULT_BYTES` | no | Cost-guard + cell-loop knobs (see `.env.example`). |
+| `EVAL_HARD_CEILING_MAX_USD` / `EVAL_CELL_CONCURRENCY` / `EVAL_CELL_TIMEOUT_MS` / `EVAL_MAX_OUTPUT_TOKENS` / `EVAL_MAX_TOOL_RESULT_BYTES` | no | Cost-guard + cell-loop knobs (see `.env.example`). |
 | `TOKEN_SVC_BASE_URL` / `TOKEN_SVC_ADMIN_KEY` | no | **Live cost rates (H12 "Plan 3").** When **both** are set, the cost guard + cell-worker resolve per-model rates from token-svc's catalog (`GET <base>/v1/catalog/models?llm=<slug>`, `x-admin-key` auth), falling back to the hand-maintained table in `src/costCalculator/cost-rates.ts` for any model token-svc doesn't price. When either is blank, eval-svc uses the static table only — **no hard dependency on token-svc** (and it tolerates token-svc being down at runtime via a last-known-good cache). `TOKEN_SVC_ADMIN_KEY` must be an admin-scoped key minted in token-svc (`POST /v1/admin/api-keys`); token-svc runs on `:3001` in local dev. |
 
 ## Database setup (migrations-only)
@@ -89,7 +89,7 @@ npm run migration:generate   # author a new migration from entity drift
 ```bash
 npm install
 npm run start:dev   # watch mode (exports a dev EVAL_INTERNAL_TOKEN)
-npm run start:prod  # node dist/main.js (after `npm run build`)
+npm run start:prod  # node --import ./dist/instrument.js dist/main.js (after `npm run build`)
 ```
 
 ## Tests

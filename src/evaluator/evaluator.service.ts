@@ -2,10 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvalErrorCodeENUM } from '@kineticflux/shared-dto/enums/evalErrorCode.enum';
-import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
+import {
+  JudgeRequest,
+  JudgeService,
+  JudgeVerdict,
+} from '../judge/judge.service.js';
 import {
   DEFAULT_RUBRIC_PROMPT,
   DEFAULT_TEXT_CLOSE_PROMPT,
+  rubricPrompt,
 } from '../judge/default-judge-prompt.js';
 import { isPlainObject, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
@@ -18,6 +23,8 @@ export interface EvaluatorInput {
   evalPrompt: string | null;
   capturedJson: unknown;
   capturedOutput: string | null;
+  /** The judge that was priced with the run. */
+  judge?: JudgeRequest['judge'];
 }
 
 export interface EvaluatorResult {
@@ -74,6 +81,7 @@ export class EvaluatorService {
       evalPrompt,
       capturedJson,
       capturedOutput,
+      judge,
     } = input;
 
     switch (evalType) {
@@ -89,15 +97,25 @@ export class EvaluatorService {
       // evalPrompt is guaranteed non-null for these by validateTestCaseInvariants
       // (REQUIRES_JUDGE includes JSON_REQUIRED_CLOSE / JSON_EXACT_SHAPE_CLOSE).
       case EvalTypeENUM.JSON_REQUIRED_CLOSE:
-        return this.requiredClose(expectedJson, capturedJson, evalPrompt!);
+        return this.requiredClose(
+          expectedJson,
+          capturedJson,
+          evalPrompt!,
+          judge,
+        );
 
       case EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE:
-        return this.exactShapeClose(expectedJson, capturedJson, evalPrompt!);
+        return this.exactShapeClose(
+          expectedJson,
+          capturedJson,
+          evalPrompt!,
+          judge,
+        );
 
       // RUBRIC requires evalPrompt (the requirements checklist); the invariant
       // guarantees it, so the non-null assertion is safe here.
       case EvalTypeENUM.RUBRIC:
-        return this.rubric(capturedOutput, evalPrompt!);
+        return this.rubric(capturedOutput, evalPrompt!, judge);
 
       // TEXT_CLOSE requires expectedText (the gold reference); evalPrompt is
       // optional extra criteria, so it is NOT asserted non-null.
@@ -116,7 +134,7 @@ export class EvaluatorService {
             errorCode: EVALUATOR_ERROR_CODE.MISSING_EXPECTED_TEXT,
           };
         }
-        return this.textClose(expectedText, capturedOutput, evalPrompt);
+        return this.textClose(expectedText, capturedOutput, evalPrompt, judge);
 
       // EVALSVC-BUG-019: exhaustiveness guard. TS narrows `evalType` to `never`
       // here today, but a shared-dto enum member added ahead of a matching case
@@ -193,6 +211,7 @@ export class EvaluatorService {
     expectedJson: unknown,
     capturedJson: unknown,
     evalPrompt: string,
+    judge: JudgeRequest['judge'],
   ): Promise<EvaluatorResult> {
     // Required keys must exist; then judge compares values
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
@@ -211,6 +230,7 @@ export class EvaluatorService {
       expectedJson,
       capturedJson,
       evalPrompt,
+      judge,
     );
     // EVALSVC-BUG-003: an unavailable judge is an infrastructure error, not a
     // genuine FAILED verdict against the model under test. evaluatorser-1-3:
@@ -223,6 +243,7 @@ export class EvaluatorService {
     expectedJson: unknown,
     capturedJson: unknown,
     evalPrompt: string,
+    judge: JudgeRequest['judge'],
   ): Promise<EvaluatorResult> {
     // Shape must match exactly (no extras, no missing), then judge compares values
     if (!isPlainObject(expectedJson) || !isPlainObject(capturedJson)) {
@@ -241,6 +262,7 @@ export class EvaluatorService {
       expectedJson,
       capturedJson,
       evalPrompt,
+      judge,
     );
     return this.verdictResult(verdict, diff);
   }
@@ -248,21 +270,23 @@ export class EvaluatorService {
   /**
    * RUBRIC (H15) — grade the text output against a checklist of requirements.
    * There is no gold reference, so `expected` is null; the operator's evalPrompt
-   * (the requirements) drives the judge. `DEFAULT_RUBRIC_PROMPT` is the default
-   * framing if no evalPrompt is supplied (the invariant requires one for RUBRIC,
+   * (the requirements) drives the judge, with the framing that says when they
+   * pass. `DEFAULT_RUBRIC_PROMPT` is that framing alone, if no evalPrompt is supplied (the invariant requires one for RUBRIC,
    * so this fallback is defensive).
    */
   private async rubric(
     capturedOutput: string | null,
     evalPrompt: string,
+    judge: JudgeRequest['judge'],
   ): Promise<EvaluatorResult> {
     if (!hasContent(capturedOutput)) return noModelOutputResult();
     const verdict = await this.judge.judge({
       expected: null,
       actual: capturedOutput,
       capturedToolName: 'eval',
+      judge,
       judgePromptOverride: hasContent(evalPrompt)
-        ? evalPrompt
+        ? rubricPrompt(evalPrompt)
         : DEFAULT_RUBRIC_PROMPT,
     });
     return this.verdictResult(verdict);
@@ -278,12 +302,14 @@ export class EvaluatorService {
     expectedText: string,
     capturedOutput: string | null,
     evalPrompt: string | null,
+    judge: JudgeRequest['judge'],
   ): Promise<EvaluatorResult> {
     if (!hasContent(capturedOutput)) return noModelOutputResult();
     const verdict = await this.judge.judge({
       expected: expectedText,
       actual: capturedOutput,
       capturedToolName: 'eval',
+      judge,
       // evaluatorser-1-1: `??` let a persisted '' through as the ENTIRE prompt
       // template, so the judge saw the fenced values with zero criteria for what
       // counts as "close". A blank prompt is an absent prompt.
@@ -341,11 +367,13 @@ export class EvaluatorService {
     expected: unknown,
     actual: unknown,
     evalPrompt: string,
+    judge: JudgeRequest['judge'],
   ): Promise<JudgeVerdict> {
     return this.judge.judge({
       expected,
       actual,
       capturedToolName: 'eval',
+      judge,
       judgePromptOverride: evalPrompt,
     });
   }

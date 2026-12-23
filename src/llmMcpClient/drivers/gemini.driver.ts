@@ -7,6 +7,7 @@ import {
   isConnectionRefused,
 } from '../errors.js';
 import { extractGeminiToolCalls, toGeminiTools } from '../toolTranslator.js';
+import { MAX_OUTPUT_TOKENS } from './output-budget.js';
 import { effectiveSignal } from './timeout.js';
 import {
   GeminiResponseSchema,
@@ -35,6 +36,7 @@ export class GeminiDriver implements LLMDriver {
 
     const config: Record<string, unknown> = {
       systemInstruction: opts.systemPrompt,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
       tools: toGeminiTools(opts.tools),
       toolConfig: {
         functionCallingConfig: {

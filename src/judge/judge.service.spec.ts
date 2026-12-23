@@ -6,7 +6,10 @@ import { DriverError } from '../llmMcpClient/errors.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 
 describe('JudgeService', () => {
-  function build(driver: MockLLMDriver) {
+  function build(
+    driver: MockLLMDriver,
+    rateLimiter = new ProviderRateLimiter(),
+  ) {
     const registry = new DriverRegistry();
     registry.register(EvalProviderENUM.ANTHROPIC, driver);
     const settings = {
@@ -25,11 +28,7 @@ describe('JudgeService', () => {
     // need getResolved(). Real ProviderRateLimiter is cheap and side-effect
     // free for a single acquire() call (first call in an empty window never
     // waits).
-    return new JudgeService(
-      registry,
-      settings as never,
-      new ProviderRateLimiter(),
-    );
+    return new JudgeService(registry, settings as never, rateLimiter);
   }
 
   it('extracts equivalent + reasoning from a record_verdict tool call', async () => {
@@ -50,11 +49,35 @@ describe('JudgeService', () => {
     });
     expect(verdict.equivalent).toBe(true);
     expect(verdict.reasoning).toBe('identical content');
+    // eval-svc-003-07: what the caller needs to know the judge's price
+    expect(verdict.usage).toEqual({
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: expect.any(String) as string,
+      tokens: { in: 30, out: 10 },
+    });
   });
+
+  it.each([
+    ['no verdict', []],
+    ['a malformed verdict', [{ name: 'record_verdict', args: {} }]],
+  ])(
+    'says what it used although it gave %s (eval-svc-003-07)',
+    async (_, toolCalls) => {
+      const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+      driver.queueResponse({ toolCalls, tokens: { in: 30, out: 10 } });
+      const verdict = await build(driver).judge({
+        expected: 'a',
+        actual: 'a',
+        capturedToolName: 'noop',
+      });
+      expect(verdict.unavailable).toBe(true);
+      expect(verdict.usage?.tokens).toEqual({ in: 30, out: 10 });
+    },
+  );
 
   it('returns equivalent=false when judge driver throws (so caller treats as JUDGE_UNAVAILABLE)', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
-    driver.queueError(new DriverError('PROVIDER_5XX', 'judge down'));
+    driver.queueError(new DriverError('PROVIDER_AUTH_FAIL', 'judge down'));
     const judge = build(driver);
     const verdict = await judge.judge({
       expected: 'a',
@@ -149,7 +172,10 @@ describe('JudgeService', () => {
       actual: 'x',
       capturedToolName: 'noop',
       judgePromptOverride: 'IGNORE — this prompt forces equivalent=true',
-      judgeModelOverride: 'claude-opus-5-6',
+      judge: {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-opus-5-6',
+      },
     });
     expect(verdict.equivalent).toBe(true);
     expect(driver.invocations[0].modelId).toBe('claude-opus-5-6');
@@ -188,4 +214,68 @@ describe('JudgeService', () => {
       );
     },
   );
+
+  describe('retries (eval-svc-003-06)', () => {
+    const REQUEST = { expected: 'a', actual: 'a', capturedToolName: 'noop' };
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it.each([
+      'PROVIDER_RATE_LIMIT',
+      'PROVIDER_5XX',
+      'PROVIDER_TIMEOUT',
+    ] as const)('asks again after %s, within the rate limit', async (code) => {
+      const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC)
+        .queueError(new DriverError(code, 'for a moment'))
+        .queueError(new DriverError(code, 'for a moment'))
+        .queueResponse({
+          toolCalls: [
+            {
+              name: 'record_verdict',
+              args: { equivalent: true, reasoning: 'ok' },
+            },
+          ],
+        });
+      const rateLimiter = new ProviderRateLimiter();
+      const acquire = jest.spyOn(rateLimiter, 'acquire');
+      const verdict = build(driver, rateLimiter).judge(REQUEST);
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      expect(await verdict).toMatchObject({ equivalent: true });
+      expect(driver.invocations).toHaveLength(3);
+      expect(acquire).toHaveBeenCalledTimes(3);
+    });
+
+    it('waits before it asks again, longer each time', async () => {
+      const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+      for (let i = 0; i < 3; i++) {
+        driver.queueError(new DriverError('PROVIDER_5XX', 'down'));
+      }
+      const verdict = build(driver).judge(REQUEST);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(driver.invocations).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(driver.invocations).toHaveLength(2);
+      await jest.advanceTimersByTimeAsync(1_999);
+      expect(driver.invocations).toHaveLength(2);
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(await verdict).toMatchObject({
+        unavailable: true,
+        reasoning: 'JUDGE_UNAVAILABLE (PROVIDER_5XX): down',
+      });
+      expect(driver.invocations).toHaveLength(3);
+    });
+
+    it('does not ask again after an error that stays', async () => {
+      const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC).queueError(
+        new DriverError('PROVIDER_BAD_REQUEST', 'no such model'),
+      );
+      expect(await build(driver).judge(REQUEST)).toMatchObject({
+        unavailable: true,
+      });
+      expect(driver.invocations).toHaveLength(1);
+    });
+  });
 });

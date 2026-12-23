@@ -27,17 +27,22 @@ import {
   EVALUATOR_ERROR_CODE,
   truncationErrorCodeForFinishReason,
 } from '../evaluator/evaluator-error-codes.js';
-import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
+import type {
+  CostCalcInput,
+  CostCalculator,
+} from '../costCalculator/cost-calculator.interface.js';
+import type { JudgeVerdict } from '../judge/judge.service.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError, type DriverErrorCode } from '../llmMcpClient/errors.js';
+import {
+  DriverError,
+  isRetriable,
+  type DriverErrorCode,
+} from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
-import {
-  apiKeyForProvider,
-  type EvalSettingsResolved,
-} from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,
@@ -49,17 +54,8 @@ import {
 } from './eval-cell-queue.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
+import { closeWorker } from '../shared/close-worker.js';
 import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
-
-// Retriable error codes per spec §13.1.
-// PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
-const RETRIABLE_CODES = new Set([
-  'PROVIDER_RATE_LIMIT',
-  'PROVIDER_TIMEOUT',
-  'PROVIDER_5XX',
-  'CONNECTION_REFUSED',
-  'MCP_SESSION_LOST',
-]);
 
 // EVALCELLWORK-1-2: single-source the PROVIDER_AUTH_FAIL error code so the
 // catch-path comparison AND the short-circuit UPDATE's SQL both reference one
@@ -80,6 +76,14 @@ const TestCaseSnapshotSchema = z.object({
   systemPrompt: z.string(),
   userPrompt: z.string(),
   inputData: z.string(),
+  // The judge that was priced with the run. A run from before it was kept is
+  // graded by the one of the settings.
+  judge: z
+    .object({
+      provider: z.nativeEnum(EvalProviderENUM),
+      modelId: z.string(),
+    })
+    .optional(),
 });
 type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 
@@ -108,10 +112,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   // error (any Redis blip) throws synchronously — 'error' with zero
   // listeners is Node's EventEmitter contract — and kills the whole process.
   // Wired via @OnWorkerEvent below (not an onModuleInit hook poking
-  // `this.worker`): `this.worker` only becomes valid once BullExplorer's own
-  // onModuleInit constructs it, and cross-provider onModuleInit ordering is
-  // not guaranteed, whereas @OnWorkerEvent is registered by BullExplorer in
-  // the same pass that constructs the worker. `this.constructor.name`
+  // `this.worker`): `this.worker` only becomes valid once StartupReconciler has
+  // the workers registered, whereas @OnWorkerEvent is registered by
+  // BullExplorer in the same pass that constructs the worker. `this.constructor.name`
   // resolves to the actual per-provider subclass (EvalCellAnthropicWorker,
   // EvalCellOpenAIWorker, ...) so sampled counts/logs stay per-queue.
   private readonly logWorkerError = createSampledErrorLogger(
@@ -123,21 +126,6 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   onWorkerError(err: Error): void {
     this.logWorkerError(err);
   }
-
-  // EVALCELLWORK-1-4: per-run cache of the resolved eval settings. The settings
-  // are a global singleton, but getResolved() does an uncached findOne + AES
-  // decrypt of every provider key on EVERY call — once per cell, i.e. N times
-  // per run. Cache the resolved promise keyed by runId so a run's cells share a
-  // single resolve (one read + decrypt) AND a consistent settings snapshot. The
-  // entry is evicted when the run finalizes (finalizeRun), keeping the map
-  // short-lived and forcing a re-run of the same runId to re-resolve fresh — the
-  // key is per-run precisely so one run can never serve a stale snapshot to
-  // another. A rejected resolve is dropped (not cached) so a transient failure
-  // on the first cell does not poison the whole run.
-  private readonly resolvedSettingsByRun = new Map<
-    string,
-    Promise<EvalSettingsResolved>
-  >();
 
   constructor(
     @InjectRepository(RunCellEntity)
@@ -164,11 +152,11 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
    * path — not just a full app shutdown.
    */
   async onModuleDestroy(): Promise<void> {
-    await this.worker.close();
+    await closeWorker(this);
   }
 
   async process(job: Job<CellJobPayload>): Promise<void> {
-    const { cellId, runId } = job.data;
+    const { cellId, runId, attempt } = job.data;
     this.log.log('Processing eval-cell job', { cellId, runId });
 
     // 1. Load cell + parent run
@@ -195,7 +183,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // enqueueRunFinalize is idempotent (deterministic `finalize-${runId}`
       // jobId), so re-checking costs one COUNT and can only heal.
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
       return;
     }
@@ -218,7 +206,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         issues: snapshotParse.error.issues,
       });
       // M2: status-gated terminal write + counter increment (see markCellTerminal).
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode: 'INVALID_SNAPSHOT',
         errorMessage: 'run.testCaseSnapshot failed schema validation',
@@ -245,7 +233,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         });
       }
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
       return;
     }
@@ -264,14 +252,16 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // (BUG-002 keeps it non-terminal across retries); that write must still
     // succeed as a no-op-equivalent reaffirmation, not be mistaken for a
     // short-circuit.
+    // The attempt too: a sweep that read the cell before a rerun can queue the
+    // attempt before it, which nobody wants to pay for (eval-svc-007-02).
     const runningUpdate = await this.cells.update(
-      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
+      { id: cellId, attempt, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       { status: EvalRunCellStatusENUM.RUNNING },
     );
     if ((runningUpdate.affected ?? 0) === 0) {
       this.log.log(
-        'Cell was concurrently short-circuited before it could start, skipping',
-        { cellId, runId },
+        'Cell was concurrently short-circuited or rerun before it could start, skipping',
+        { cellId, runId, attempt },
       );
       return;
     }
@@ -315,9 +305,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys —
       // never log it (or a caught error's `cause`) raw; see the warning on
       // EvalSettingsService.getResolved().
-      // EVALCELLWORK-1-4: resolve once per run (shared across this run's cells),
-      // not once per cell — see resolvedSettingsByRun.
-      const resolved = await this.getResolvedSettingsForRun(runId);
+      const resolved = await this.settingsService.getResolved();
       const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
       const baseUrl =
         cell.provider === EvalProviderENUM.OLLAMA
@@ -367,7 +355,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
       // 4. Evaluate
       let status: EvalRunCellStatusENUM;
-      let judgeVerdict: unknown = null;
+      let judgeVerdict: JudgeVerdict | null = null;
       let diffSummary: unknown = null;
       let errorCode: string | null = parseError;
 
@@ -381,6 +369,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           evalPrompt: snapshot.evalPrompt,
           capturedJson,
           capturedOutput,
+          judge: snapshot.judge,
         });
         status = evalResult.status;
         judgeVerdict = evalResult.judgeVerdict;
@@ -409,28 +398,27 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         }
       }
 
-      // 5. Compute cost
-      let costUsd: number | null = null;
-      try {
-        costUsd = await this.costCalc.calculateCost({
+      // 5. Compute cost: the model's call and the judge's (eval-svc-003-07).
+      const calls: CostCalcInput[] = [
+        {
           provider: cell.provider,
           modelId: cell.modelId,
-          tokens: {
-            in: result.tokens.in,
-            out: result.tokens.out,
-          },
-        });
-      } catch {
-        errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
-      }
-      // EVALSVC-BUG-018: the CostCalculator contract says a RESOLVED null (an
-      // unknown provider/model rate) must also persist costUsd=NULL WITH
-      // errorCode COST_CALC_UNAVAILABLE — previously only the throw branch above
-      // set it, so a resolved null slipped through with no per-cell signal and
-      // silently under-counted run totalCostUsd. Ollama is local/free (rateFor
-      // returns an explicit $0, never null), so exclude it defensively.
-      if (costUsd === null && cell.provider !== EvalProviderENUM.OLLAMA) {
-        errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
+          tokens: { in: result.tokens.in, out: result.tokens.out },
+        },
+      ];
+      if (judgeVerdict?.usage) calls.push(judgeVerdict.usage);
+
+      let costUsd: number | null = null;
+      for (const call of calls) {
+        const usd = await this.costCalc.calculateCost(call).catch(() => null);
+        if (usd !== null) {
+          costUsd = (costUsd ?? 0) + usd;
+        } else if (call.provider !== EvalProviderENUM.OLLAMA) {
+          // EVALSVC-BUG-018: an unknown price is said per cell, or the run's
+          // totalCostUsd would be too low without a word. A known part is kept.
+          // Ollama is local/free, so exclude it defensively.
+          errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
+        }
       }
 
       // 6. Persist cell.
@@ -439,7 +427,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // whether THIS process() call is the one that transitioned the cell. The
       // run-counter increment + SSE then run only when affected, so a BullMQ
       // retry or a post-increment failure on a re-run can't double-count.
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status,
         capturedOutput,
         capturedJson: capturedJson as never,
@@ -498,7 +486,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // N-1 cells in their previous terminal state without their counts being
       // re-included. The cells table is the source of truth.
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
     } catch (e) {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
@@ -507,7 +495,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // cell would land ERRORED with a NULL errorMessage — the one field an
       // operator has to diagnose it.
       const errorMessage = e instanceof Error ? e.message : String(e);
-      const isRetriable = RETRIABLE_CODES.has(errorCode);
+      const retriable = isRetriable(e);
 
       // EVALSVC-BUG-002: mirror BullMQ's own Job#shouldRetryJob check
       // (attemptsMade + 1 < opts.attempts) so our terminal-write decision
@@ -520,7 +508,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       const maxAttempts = job.opts?.attempts ?? CELL_ADD_OPTIONS.attempts;
       const attemptsRemain = (job.attemptsMade ?? 0) + 1 < maxAttempts;
 
-      if (isRetriable && attemptsRemain) {
+      if (retriable && attemptsRemain) {
         this.log.warn('Retriable driver error, deferring to BullMQ retry', {
           cellId,
           runId,
@@ -538,7 +526,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // path already marked this cell terminal and then threw (e.g. SSE publish
       // failed), the cell is no longer PENDING/RUNNING, `affected` is 0, and we
       // skip the second counter increment — closing the double-count window.
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode,
         errorMessage,
@@ -587,7 +575,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // Re-check finalize gate after the current cell's counter update, but only
       // if the short-circuit path didn't already enqueue it.
       if (!sliceEnqueuedFinalize && (await this.isRunTerminal(runId))) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
 
       // Reaching here means attempts are exhausted (or the error was never
@@ -596,7 +584,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // shouldRetryJob (which independently re-derives "no attempts left"
       // from the same job.attemptsMade/opts.attempts) moves the job to
       // `failed` instead of `completed`, matching the cell's real outcome.
-      if (isRetriable) {
+      if (retriable) {
         throw e;
       }
     }
@@ -693,7 +681,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
     // Re-check finalize gate once after all siblings are marked.
     if (await this.isRunTerminal(runId)) {
-      await this.finalizeRun(runId);
+      await this.queueService.enqueueRunFinalize({ runId });
       return true;
     }
     return false;
@@ -717,55 +705,21 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
   /**
    * M2: write the cell's terminal status + result fields ONLY if the cell is
-   * still non-terminal (i.e. this process() call is the one performing the
-   * non-terminal→terminal transition). Returns true iff a row was actually
+   * still non-terminal, and in the attempt of the job (i.e. this process() call is
+   * the one performing the non-terminal→terminal transition). Returns true iff a row was actually
    * updated. Callers gate the run-counter increment and the cell.completed SSE
    * on the return value, so neither a BullMQ retry nor a post-increment failure
    * (success path increments, then throws, catch path re-marks) can double-count.
    */
   private async markCellTerminal(
-    cellId: string,
+    { cellId, attempt }: CellJobPayload,
     fields: QueryDeepPartialEntity<RunCellEntity>,
   ): Promise<boolean> {
     const res = await this.cells.update(
-      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
+      { id: cellId, attempt, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       fields,
     );
     return (res.affected ?? 0) > 0;
-  }
-
-  /**
-   * EVALCELLWORK-1-4: resolve the eval settings ONCE per run, memoized by runId,
-   * so every cell of a run shares a single findOne + AES-decrypt and a
-   * consistent settings snapshot instead of re-reading + re-decrypting per cell.
-   * A rejected resolve is not retained, so a transient failure on the first cell
-   * does not poison siblings/retries of the same run.
-   */
-  private getResolvedSettingsForRun(
-    runId: string,
-  ): Promise<EvalSettingsResolved> {
-    let pending = this.resolvedSettingsByRun.get(runId);
-    if (!pending) {
-      pending = this.settingsService.getResolved().catch((err: unknown) => {
-        this.resolvedSettingsByRun.delete(runId);
-        throw err;
-      });
-      this.resolvedSettingsByRun.set(runId, pending);
-    }
-    return pending;
-  }
-
-  /**
-   * Enqueue the run's finalize job and drop its cached settings snapshot. Once a
-   * run is terminal no further cell of it will run, so its per-run entry is
-   * released here (EVALCELLWORK-1-4) — this keeps resolvedSettingsByRun
-   * short-lived and forces a re-run of the same runId to re-resolve fresh
-   * settings. enqueueRunFinalize stays idempotent (deterministic jobId), so
-   * evicting first is safe.
-   */
-  private async finalizeRun(runId: string): Promise<void> {
-    this.resolvedSettingsByRun.delete(runId);
-    await this.queueService.enqueueRunFinalize({ runId });
   }
 }
 

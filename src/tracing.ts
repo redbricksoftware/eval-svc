@@ -1,3 +1,4 @@
+import { register } from 'node:module';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
@@ -19,6 +20,13 @@ export function initTracing(serviceName: string): void {
     instrumentations: [getNodeAutoInstrumentations()],
   });
 
+  // Without this hook OTEL cannot patch what an ES module imports: express and
+  // Redis had no spans, and nothing said so. Only for the packages named: the
+  // hook rewrites a module, and loses a name that a package exports by two
+  // paths, as shared-dto does (seen in svc, which then did not start).
+  register('@opentelemetry/instrumentation/hook.mjs', import.meta.url, {
+    data: { include: [/\/node_modules\/(@nestjs\/core|express|ioredis)\//] },
+  });
   sdk.start();
 
   // Deduped, quiet flush on shutdown (see otel-shutdown.ts). Do NOT process.exit —

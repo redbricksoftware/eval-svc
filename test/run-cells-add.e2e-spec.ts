@@ -140,6 +140,8 @@ describe('POST /runs/:id/cells (e2e)', () => {
         enqueueCell: jest.fn().mockResolvedValue(undefined),
         enqueueRunFinalize: jest.fn().mockResolvedValue(undefined),
         removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
+        // As if the job of a PENDING cell still waits.
+        requeueCell: jest.fn().mockResolvedValue(false),
       })
       .compile();
 

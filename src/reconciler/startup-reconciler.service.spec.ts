@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { StartupReconciler } from './startup-reconciler.service.js';
+import type { BullRegistrar } from '@nestjs/bullmq';
 import type { DataSource, EntityManager } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
@@ -26,22 +27,24 @@ function makeDataSource(managerQuery: jest.Mock): {
 }
 
 describe('StartupReconciler (M3)', () => {
-  let enqueueCell: jest.Mock;
+  let requeueCell: jest.Mock;
   let queueService: EvalCellQueueService;
   let finalizeRuns: jest.Mock;
   let runsService: RunsService;
   let emit: jest.Mock;
   let notifier: RunCompletedNotifier;
+  let register: jest.Mock;
   let errorSpy: jest.SpyInstance;
 
   beforeEach(() => {
-    enqueueCell = jest.fn().mockResolvedValue(undefined);
-    queueService = { enqueueCell } as unknown as EvalCellQueueService;
+    requeueCell = jest.fn().mockResolvedValue(true);
+    queueService = { requeueCell } as unknown as EvalCellQueueService;
     // Default: no runs finalized. Individual tests override the resolved ids.
     finalizeRuns = jest.fn().mockResolvedValue([]);
     runsService = { finalizeRuns } as unknown as RunsService;
     emit = jest.fn().mockResolvedValue(undefined);
     notifier = { emit } as unknown as RunCompletedNotifier;
+    register = jest.fn();
     // Silence (and capture) the best-effort error logs the 1-3 tests trigger.
     errorSpy = jest
       .spyOn(Logger.prototype, 'error')
@@ -51,7 +54,9 @@ describe('StartupReconciler (M3)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   function makeReconciler(ds: DataSource): StartupReconciler {
-    return new StartupReconciler(ds, queueService, runsService, notifier);
+    return new StartupReconciler(ds, queueService, runsService, notifier, {
+      register,
+    } as unknown as BullRegistrar);
   }
 
   it('ERRORS only RUNNING cells (not PENDING) and re-enqueues PENDING cells', async () => {
@@ -87,12 +92,12 @@ describe('StartupReconciler (M3)', () => {
     expect(cellUpdateSql).toMatch(/WORKER_LOST/);
 
     // Both PENDING cells re-enqueued with their own provider.
-    expect(enqueueCell).toHaveBeenCalledTimes(2);
-    expect(enqueueCell).toHaveBeenCalledWith(
+    expect(requeueCell).toHaveBeenCalledTimes(2);
+    expect(requeueCell).toHaveBeenCalledWith(
       { cellId: 'cell-pending-1', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.ANTHROPIC,
     );
-    expect(enqueueCell).toHaveBeenCalledWith(
+    expect(requeueCell).toHaveBeenCalledWith(
       { cellId: 'cell-pending-2', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.OPENAI,
     );
@@ -114,7 +119,7 @@ describe('StartupReconciler (M3)', () => {
     expect(finalizeRuns).toHaveBeenCalledTimes(1);
     expect(finalizeRuns).toHaveBeenCalledWith({ allRunning: true }, manager);
     // No PENDING cells → nothing re-enqueued.
-    expect(enqueueCell).not.toHaveBeenCalled();
+    expect(requeueCell).not.toHaveBeenCalled();
   });
 
   it('startuprecon-1-2: emits a RUN_COMPLETED notification (post-commit) for each finalized run via the shared RunCompletedNotifier', async () => {
@@ -167,8 +172,33 @@ describe('StartupReconciler (M3)', () => {
     const reconciler = makeReconciler(ds);
 
     await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
-    expect(enqueueCell).not.toHaveBeenCalled();
+    expect(requeueCell).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  // A worker that runs already may have set a cell to RUNNING itself.
+  describe('the workers start after the recovery (eval-svc-005-01)', () => {
+    it('when it is done', async () => {
+      const managerQuery = jest.fn().mockResolvedValue([]);
+      emit.mockImplementation(() => {
+        expect(register).not.toHaveBeenCalled();
+        return Promise.resolve();
+      });
+      finalizeRuns.mockResolvedValue(['run-2']);
+      await makeReconciler(
+        makeDataSource(managerQuery).ds,
+      ).onApplicationBootstrap();
+      expect(emit).toHaveBeenCalled();
+      expect(register).toHaveBeenCalledTimes(1);
+    });
+
+    it('also when it failed', async () => {
+      const ds = {
+        transaction: () => Promise.reject(new Error('connection terminated')),
+      } as unknown as DataSource;
+      await makeReconciler(ds).onApplicationBootstrap();
+      expect(register).toHaveBeenCalledTimes(1);
+    });
   });
 
   // startuprecon-1-3: recovery is best-effort. A transient failure during
@@ -207,7 +237,7 @@ describe('StartupReconciler (M3)', () => {
           },
         ])
         .mockResolvedValueOnce([]);
-      enqueueCell.mockRejectedValueOnce(new Error('redis unavailable'));
+      requeueCell.mockRejectedValueOnce(new Error('redis unavailable'));
       const { ds } = makeDataSource(managerQuery);
       const reconciler = makeReconciler(ds);
 
@@ -215,8 +245,8 @@ describe('StartupReconciler (M3)', () => {
         reconciler.onApplicationBootstrap(),
       ).resolves.toBeUndefined();
       // Both cells were attempted — the first threw, the second still enqueued.
-      expect(enqueueCell).toHaveBeenCalledTimes(2);
-      expect(enqueueCell).toHaveBeenCalledWith(
+      expect(requeueCell).toHaveBeenCalledTimes(2);
+      expect(requeueCell).toHaveBeenCalledWith(
         { cellId: 'cell-good', runId: 'run-1', attempt: 0 },
         EvalProviderENUM.OPENAI,
       );

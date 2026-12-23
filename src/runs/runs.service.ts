@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -15,7 +16,12 @@ import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
-import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import {
+  assertRunWithinCeiling,
+  judgeFor,
+} from '../costCalculator/estimate-run-cost.js';
+import { withinQueueWait } from '../workers/queue-wait.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
 export interface PageResult<T> {
@@ -30,6 +36,8 @@ export interface ListOpts {
 
 @Injectable()
 export class RunsService {
+  private readonly log = new Logger(RunsService.name);
+
   constructor(
     @InjectRepository(RunEntity)
     private readonly runs: Repository<RunEntity>,
@@ -38,6 +46,7 @@ export class RunsService {
     private readonly testCasesService: TestCasesService,
     private readonly queueService: EvalCellQueueService,
     private readonly costGuard: DryRunCostGuard,
+    private readonly settings: EvalSettingsService,
   ) {}
 
   async createForTestCase(
@@ -49,7 +58,13 @@ export class RunsService {
     // Pre-flight cost ceiling: refuse the whole run before persisting anything
     // if any model's estimated cost exceeds EVAL_HARD_CEILING_MAX_USD. Throws
     // DryRunCostGuardError (mapped to 400 by the controller layer).
-    await assertRunWithinCeiling(this.costGuard, testCase, testCase.models);
+    const judge = await judgeFor(testCase, this.settings);
+    await assertRunWithinCeiling(
+      this.costGuard,
+      testCase,
+      testCase.models,
+      judge,
+    );
 
     const runId = uuidv7();
     const now = new Date();
@@ -58,7 +73,7 @@ export class RunsService {
       const run = em.create(RunEntity, {
         id: runId,
         testCaseId,
-        testCaseSnapshot: testCase,
+        testCaseSnapshot: judge ? { ...testCase, judge } : testCase,
         kind: EvalRunKindENUM.MANUAL,
         triggeredByUserId: userId,
         status: EvalRunStatusENUM.PENDING,
@@ -104,14 +119,27 @@ export class RunsService {
     });
 
     // Enqueue cell jobs after transaction — route each cell to its provider's
-    // sub-queue so per-provider rate limiters apply (spec §10).
+    // sub-queue so per-provider rate limiters apply (spec §10). The run is
+    // committed, so it is accepted whatever the queue says: a refusal would be
+    // answered with a second run, and so would no answer. LostCellRecovery
+    // queues what is missing (eval-svc-007-02).
     const savedCells = await this.cells.find({ where: { runId } });
-    for (const cell of savedCells) {
-      await this.queueService.enqueueCell(
-        { cellId: cell.id, runId, attempt: cell.attempt },
-        cell.provider,
-      );
-    }
+    await Promise.all(
+      savedCells.map((cell) =>
+        withinQueueWait(
+          this.queueService.enqueueCell(
+            { cellId: cell.id, runId, attempt: cell.attempt },
+            cell.provider,
+          ),
+        ).catch((err: unknown) =>
+          this.log.error(
+            `cell ${cell.id} of run ${runId} is not queued yet, the periodic sweep will do it: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          ),
+        ),
+      ),
+    );
 
     return { runId };
   }
@@ -260,9 +288,12 @@ export class RunsService {
    * finalize() will rebuild the counters from run_cells aggregation, so the
    * incremental deltas applied by the worker before finalize runs are
    * harmless — they are overwritten atomically.
+   *
+   * @param manager the transaction that also resets the cell (eval-svc-006-01).
    */
-  async resetForRerun(id: string): Promise<void> {
-    await this.runs.update(id, {
+  async resetForRerun(id: string, manager?: EntityManager): Promise<void> {
+    const runs = manager ? manager.getRepository(RunEntity) : this.runs;
+    await runs.update(id, {
       status: EvalRunStatusENUM.RUNNING,
       completedCells: 0,
       passedCells: 0,
@@ -270,11 +301,6 @@ export class RunsService {
       erroredCells: 0,
       completedAt: null,
     });
-    // H1 finalize-leg fix: remove the retained completed finalize job before
-    // re-enqueueing so the rerun's enqueueRunFinalize call is not silently
-    // deduped by BullMQ against the old completed entry (retained up to 1h).
-    // queue.remove() is a no-op when the job does not exist.
-    await this.queueService.removeFinalizeJob(id);
   }
 
   async finalize(id: string): Promise<void> {

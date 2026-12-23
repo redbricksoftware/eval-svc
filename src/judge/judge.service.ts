@@ -2,8 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import type { CostCalcInput } from '../costCalculator/cost-calculator.interface.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError } from '../llmMcpClient/errors.js';
+import { DriverError, isRetriable } from '../llmMcpClient/errors.js';
+import type {
+  DriverInvokeOpts,
+  DriverResult,
+  LLMDriver,
+} from '../llmMcpClient/types.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 import {
@@ -17,7 +23,8 @@ export interface JudgeRequest {
   actual: unknown;
   capturedToolName: string;
   judgePromptOverride?: string;
-  judgeModelOverride?: string;
+  /** Who judges, if not the judge of the settings. */
+  judge?: { provider: EvalProviderENUM; modelId: string };
 }
 
 export interface JudgeVerdict {
@@ -30,6 +37,8 @@ export interface JudgeVerdict {
    * `reasoning` string prefix. `reasoning` stays human-readable for display.
    */
   unavailable?: boolean;
+  /** What the call used, so that its price is known; none if it failed. */
+  usage?: CostCalcInput;
 }
 
 // L10: the judge's record_verdict args are model-supplied and must be strictly
@@ -43,6 +52,13 @@ const RecordVerdictArgsSchema = z.object({
 });
 
 const JUDGE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long to wait before asking again after an error that may pass. Only here:
+ * the drivers do not retry, and a retry of the whole job would pay for the
+ * model's answer again (eval-svc-003-06).
+ */
+const RETRY_DELAYS_MS = [1_000, 2_000];
 
 // H10: the judge should be reproducible, so it asks for temperature 0 and a
 // fixed seed. Each driver sends only what its provider and model accept:
@@ -63,9 +79,11 @@ export class JudgeService {
     // log it (or a caught error's `cause`) raw; see the warning on
     // EvalSettingsService.getResolved().
     const resolved = await this.settings.getResolved();
-    const provider = resolved.judgeModelProvider;
+    const { provider, modelId } = req.judge ?? {
+      provider: resolved.judgeModelProvider,
+      modelId: resolved.judgeModelId,
+    };
     const driver = this.registry.get(provider);
-    const modelId = req.judgeModelOverride ?? resolved.judgeModelId;
     const apiKey = apiKeyForProvider(resolved, provider) ?? undefined;
     const baseUrl =
       provider === EvalProviderENUM.OLLAMA
@@ -90,14 +108,7 @@ export class JudgeService {
     );
 
     try {
-      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
-      // worker's model-under-test call, fired synchronously inside the same
-      // job for judge-based eval types — without this, they were entirely
-      // unthrottled and could push real provider volume to ~2x the configured
-      // per-provider cap when judge provider == model provider. Shared with
-      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
-      await this.rateLimiter.acquire(provider);
-      const result = await driver.invoke({
+      const result = await this.invoke(driver, {
         systemPrompt:
           'You are an evaluation judge. Always call record_verdict with your decision.',
         userPrompt,
@@ -113,6 +124,11 @@ export class JudgeService {
         temperature: JUDGE_TEMPERATURE,
         seed: JUDGE_SEED,
       });
+      const usage: CostCalcInput = {
+        provider,
+        modelId,
+        tokens: { in: result.tokens.in, out: result.tokens.out },
+      };
       const call = result.toolCalls[0];
       if (!call || call.name !== 'record_verdict') {
         // eval-svc-02-F2: a judge that emits no record_verdict call produced no
@@ -125,6 +141,7 @@ export class JudgeService {
           unavailable: true,
           reasoning:
             'JUDGE_UNAVAILABLE (NO_VERDICT): judge did not call record_verdict',
+          usage,
         };
       }
       // L10: strictly validate the verdict args. A non-boolean `equivalent`
@@ -138,11 +155,13 @@ export class JudgeService {
           reasoning: `JUDGE_UNAVAILABLE (MALFORMED_VERDICT): record_verdict args failed validation: ${parsed.error.issues
             .map((i) => i.message)
             .join('; ')}`,
+          usage,
         };
       }
       return {
         equivalent: parsed.data.equivalent,
         reasoning: parsed.data.reasoning,
+        usage,
       };
     } catch (e) {
       const code = e instanceof DriverError ? e.code : 'UNKNOWN';
@@ -152,5 +171,27 @@ export class JudgeService {
         reasoning: `JUDGE_UNAVAILABLE (${code}): ${(e as Error).message}`,
       };
     }
+  }
+
+  private async invoke(
+    driver: LLMDriver,
+    opts: DriverInvokeOpts,
+  ): Promise<DriverResult> {
+    for (const delayMs of [...RETRY_DELAYS_MS, null]) {
+      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
+      // worker's model-under-test call, fired synchronously inside the same
+      // job for judge-based eval types — without this, they were entirely
+      // unthrottled and could push real provider volume to ~2x the configured
+      // per-provider cap when judge provider == model provider. Shared with
+      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
+      await this.rateLimiter.acquire(driver.provider);
+      try {
+        return await driver.invoke(opts);
+      } catch (e) {
+        if (delayMs === null || !isRetriable(e)) throw e;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    throw new Error('unreachable: the last attempt returns or throws');
   }
 }

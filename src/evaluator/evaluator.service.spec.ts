@@ -1,6 +1,8 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvaluatorService } from './evaluator.service.js';
+import { rubricPrompt } from '../judge/default-judge-prompt.js';
 import { JudgeService } from '../judge/judge.service.js';
 
 const mockJudge = {
@@ -93,6 +95,21 @@ describe('EvaluatorService', () => {
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
     });
+
+    it.each([['none'], [null], [[{ foo: 1 }]]])(
+      'fails when a list of objects is replaced by %j (eval-svc-002-01)',
+      async (items) => {
+        const result = await service.evaluate({
+          evalType: EvalTypeENUM.JSON_SCHEMA_ONLY,
+          expectedJson: { items: [{ sku: 'A', qty: 1 }] },
+          capturedJson: { items },
+          capturedOutput: null,
+          expectedText: null,
+          evalPrompt: null,
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+      },
+    );
   });
 
   describe('JSON_REQUIRED_EXACT', () => {
@@ -215,11 +232,41 @@ describe('EvaluatorService', () => {
         expect.objectContaining({
           expected: null,
           actual: 'The invoice total is $2400.',
-          judgePromptOverride: 'Output must state the invoice amount.',
+          judgePromptOverride: rubricPrompt(
+            'Output must state the invoice amount.',
+          ),
           capturedToolName: 'eval',
         }),
       );
     });
+
+    it.each([
+      EvalTypeENUM.RUBRIC,
+      EvalTypeENUM.TEXT_CLOSE,
+      EvalTypeENUM.JSON_REQUIRED_CLOSE,
+      EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+    ])(
+      'asks the judge it is given for %s (eval-svc-002-02)',
+      async (evalType) => {
+        const judge = { provider: EvalProviderENUM.OPENAI, modelId: 'priced' };
+        mockJudge.judge.mockResolvedValue({
+          equivalent: true,
+          reasoning: 'ok',
+        });
+        await service.evaluate({
+          evalType,
+          expectedJson: { a: 1 },
+          expectedText: 'x',
+          evalPrompt: 'criteria',
+          capturedJson: { a: 1 },
+          capturedOutput: 'x',
+          judge,
+        });
+        expect(mockJudge.judge).toHaveBeenCalledWith(
+          expect.objectContaining({ judge }),
+        );
+      },
+    );
 
     it('fails when the judge says requirements are not met', async () => {
       mockJudge.judge.mockResolvedValue({
