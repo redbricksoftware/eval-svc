@@ -34,10 +34,8 @@ interface PendingCellRow {
  * M3 — recover, don't force-fail:
  *   - A RUNNING cell was genuinely mid-flight when the process died; its job is
  *     gone, so ERROR it (errorCode=WORKER_LOST).
- *   - A PENDING cell never started. Its BullMQ job may still be queued (a clean
- *     restart doesn't drop queued jobs), but we can't tell — so we RE-ENQUEUE it
- *     to guarantee it runs. The cell stays PENDING; the markCellTerminal status
- *     gate (M2) makes a duplicate job a no-op if the original job also fires.
+ *   - A PENDING cell never started. If its BullMQ job is not still queued (a clean
+ *     restart doesn't drop queued jobs) we RE-ENQUEUE it. The cell stays PENDING.
  *   - A run is finalized (to COMPLETED/FAILED per the same CASE finalize() uses)
  *     only when every child cell is now terminal. A run with re-enqueued PENDING
  *     cells stays RUNNING and finalizes normally when those cells complete.
@@ -55,7 +53,7 @@ interface PendingCellRow {
  * emits the same RUN_COMPLETED SSE the finalize worker publishes.
  *
  * startuprecon-1-3: the whole recovery is best-effort. A transient DB/Redis
- * failure is logged and swallowed so the service still boots (a later restart
+ * failure is logged and swallowed so the service still boots (the periodic sweep
  * retries; the deterministic per-cell jobId keeps a partial re-enqueue
  * idempotent); the enqueue and SSE loops isolate each item so one bad row can't
  * starve the rest.
@@ -86,10 +84,10 @@ export class StartupReconciler implements OnApplicationBootstrap {
   async recover(): Promise<void> {
     // startuprecon-1-3: recovery is best-effort. A transient DB/Redis failure
     // here must NOT reject the bootstrap hook (NestJS would abort app.init()
-    // and the service would refuse to boot). Log and continue — a later restart
-    // retries, and the deterministic jobId keeps a partial re-enqueue idempotent.
+    // and the service would refuse to boot). Log and continue — the periodic
+    // sweep retries, and the deterministic jobId keeps a partial re-enqueue idempotent.
     try {
-      const { erroredCells, requeuedCells, finalizedRunIds } =
+      const { erroredCells, pendingCells, finalizedRunIds } =
         await this.dataSource.transaction(async (manager) => {
           // Capture PENDING cells to re-enqueue. Read them inside the txn so
           // they can't be mutated by a racing worker between the read and
@@ -128,7 +126,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
 
           return {
             erroredCells: erroredRows.length,
-            requeuedCells: pendingCells,
+            pendingCells,
             finalizedRunIds,
           };
         });
@@ -136,16 +134,18 @@ export class StartupReconciler implements OnApplicationBootstrap {
       // Re-enqueue PENDING cells after the txn commits so the cell rows are
       // consistent and we never enqueue against a rolled-back row. Isolate each
       // enqueue (startuprecon-1-3) so one bad cell can't skip the rest.
-      for (const cell of requeuedCells) {
+      let requeued = 0;
+      for (const cell of pendingCells) {
         try {
-          await this.queueService.enqueueCell(
+          const queued = await this.queueService.requeueCell(
             { cellId: cell.id, runId: cell.runId, attempt: cell.attempt },
             cell.provider,
           );
+          if (queued) requeued++;
         } catch (err) {
           this.logger.error(
             `Startup reconciler: failed to re-enqueue PENDING cell ${cell.id} (run ${cell.runId}); ` +
-              `it stays PENDING and a later restart will retry: ${this.describeError(err)}`,
+              `it stays PENDING and the periodic sweep will retry: ${this.describeError(err)}`,
             err instanceof Error ? err.stack : undefined,
           );
         }
@@ -169,7 +169,7 @@ export class StartupReconciler implements OnApplicationBootstrap {
 
       if (
         erroredCells === 0 &&
-        requeuedCells.length === 0 &&
+        requeued === 0 &&
         finalizedRunIds.length === 0
       ) {
         this.logger.log('Startup reconciler: no orphan rows');
@@ -177,14 +177,14 @@ export class StartupReconciler implements OnApplicationBootstrap {
       }
       this.logger.warn(
         `Startup reconciler: ERRORED ${erroredCells} mid-flight cells, ` +
-          `re-enqueued ${requeuedCells.length} PENDING cells, ` +
+          `re-enqueued ${requeued} PENDING cells, ` +
           `finalized ${finalizedRunIds.length} runs left with no non-terminal cells (FAILED iff all-ERRORED, else COMPLETED)`,
       );
     } catch (err) {
       // best-effort: never reject the bootstrap hook (would abort app.init()).
       this.logger.error(
-        `Startup reconciler failed; continuing boot (best-effort recovery — a ` +
-          `later restart retries, and the deterministic jobId keeps a partial ` +
+        `Startup reconciler failed; continuing boot (best-effort recovery — the ` +
+          `periodic sweep retries, and the deterministic jobId keeps a partial ` +
           `re-enqueue idempotent): ${this.describeError(err)}`,
         err instanceof Error ? err.stack : undefined,
       );

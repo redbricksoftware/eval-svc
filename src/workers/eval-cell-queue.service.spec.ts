@@ -10,8 +10,14 @@ import {
 // registered handler out of `on.mock.calls` without landing on `any`.
 type QueueOnMock = jest.Mock<unknown, [string, (err: Error) => void]>;
 
-function fakeQueue(): { add: jest.Mock; remove: jest.Mock; on: QueueOnMock } {
+function fakeQueue(): {
+  add: jest.Mock;
+  remove: jest.Mock;
+  getJobState: jest.Mock;
+  on: QueueOnMock;
+} {
   return {
+    getJobState: jest.fn().mockResolvedValue('unknown'),
     add: jest.fn().mockResolvedValue(undefined),
     remove: jest.fn().mockResolvedValue(undefined),
     on: jest.fn<unknown, [string, (err: Error) => void]>(),
@@ -293,4 +299,54 @@ describe('EvalCellQueueService (H2 retention)', () => {
       expect(() => svc.onModuleInit()).not.toThrow();
     });
   });
+});
+
+// BullMQ ignores an add() for a job id it still knows, whatever its state.
+describe('EvalCellQueueService.requeueCell (eval-svc-005-02, eval-svc-010-03)', () => {
+  const PAYLOAD = { cellId: 'c1', runId: 'r1', attempt: 2 };
+
+  function requeue(state: string) {
+    const openai = fakeQueue();
+    const finalize = fakeQueue();
+    openai.getJobState.mockResolvedValue(state);
+    const svc = new EvalCellQueueService(
+      undefined,
+      openai as unknown as Queue,
+      undefined,
+      undefined,
+      finalize as unknown as Queue,
+    );
+    const done = svc.requeueCell(PAYLOAD, EvalProviderENUM.OPENAI);
+    return { done, openai, finalize };
+  }
+
+  it.each(['failed', 'completed', 'unknown'])(
+    'takes a %s job away and adds a new one',
+    async (state) => {
+      const { done, openai, finalize } = requeue(state);
+      expect(await done).toBe(true);
+      expect(openai.getJobState).toHaveBeenCalledWith('cell-c1-2');
+      expect(openai.remove).toHaveBeenCalledWith('cell-c1-2');
+      expect(openai.add).toHaveBeenCalledWith(
+        'process',
+        PAYLOAD,
+        expect.objectContaining({ jobId: 'cell-c1-2' }),
+      );
+      expect(openai.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        openai.add.mock.invocationCallOrder[0],
+      );
+      // A finalize job that ran too early would hold up the next one.
+      expect(finalize.remove).toHaveBeenCalledWith('finalize-r1');
+    },
+  );
+
+  it.each(['waiting', 'active', 'delayed', 'prioritized'])(
+    'leaves a %s job alone',
+    async (state) => {
+      const { done, openai } = requeue(state);
+      expect(await done).toBe(false);
+      expect(openai.remove).not.toHaveBeenCalled();
+      expect(openai.add).not.toHaveBeenCalled();
+    },
+  );
 });

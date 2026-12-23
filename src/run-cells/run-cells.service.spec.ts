@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  Logger,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -69,7 +70,11 @@ describe('RunCellsService', () => {
     create: jest.Mock;
     manager: { transaction: jest.Mock };
   };
-  let queueService: { enqueueCell: jest.Mock; removeFinalizeJob: jest.Mock };
+  let queueService: {
+    enqueueCell: jest.Mock;
+    removeFinalizeJob: jest.Mock;
+    requeueCell: jest.Mock;
+  };
   let runsService: {
     getById: jest.Mock;
     resetForRerun: jest.Mock;
@@ -84,11 +89,16 @@ describe('RunCellsService', () => {
       query: jest.fn(),
       save: jest.fn(),
       create: jest.fn((data: unknown) => data),
-      manager: { transaction: jest.fn() },
+      manager: {
+        transaction: jest.fn((fn: (em: unknown) => unknown) =>
+          fn({ query: cellsRepo.query }),
+        ),
+      },
     };
     queueService = {
       enqueueCell: jest.fn().mockResolvedValue(undefined),
       removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
+      requeueCell: jest.fn().mockResolvedValue(false),
     };
     runsService = {
       // Default: a run whose snapshot carries the makeCell default model, so the
@@ -554,7 +564,10 @@ describe('RunCellsService', () => {
 
         await expect(service.rerun('cell-1', 'run-1')).resolves.toBeDefined();
 
-        expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
+        expect(runsService.resetForRerun).toHaveBeenCalledWith(
+          'run-1',
+          expect.objectContaining({ query: cellsRepo.query }),
+        );
         expect(queueService.enqueueCell).toHaveBeenCalled();
       });
 
@@ -570,7 +583,10 @@ describe('RunCellsService', () => {
         cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
 
         await expect(service.rerun('cell-1', 'run-1')).resolves.toBeDefined();
-        expect(runsService.resetForRerun).toHaveBeenCalledWith('run-1');
+        expect(runsService.resetForRerun).toHaveBeenCalledWith(
+          'run-1',
+          expect.objectContaining({ query: cellsRepo.query }),
+        );
       });
 
       it('rejects with ConflictException on an empty tuple result (no terminal row matched)', async () => {
@@ -585,6 +601,82 @@ describe('RunCellsService', () => {
         );
         expect(runsService.resetForRerun).not.toHaveBeenCalled();
         expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('when the queue or the database fails (eval-svc-006-01)', () => {
+      let errorSpy: jest.SpyInstance;
+      beforeEach(() => {
+        errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      });
+      afterEach(() => errorSpy.mockRestore());
+
+      it.each(['removeFinalizeJob', 'enqueueCell'] as const)(
+        'accepts a committed rerun although %s fails, for the sweep to enqueue',
+        async (method) => {
+          queueService[method].mockRejectedValue(new Error('redis'));
+          cellsRepo.findOne
+            .mockResolvedValueOnce(
+              makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+            )
+            .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+          cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+          expect(await service.rerun('cell-1', 'run-1')).toMatchObject({
+            status: EvalRunCellStatusENUM.PENDING,
+            attempt: 1,
+          });
+          expect(errorSpy).toHaveBeenCalled();
+        },
+      );
+
+      it('resets the cell and the run together or not at all', async () => {
+        const committed = jest.fn();
+        cellsRepo.manager.transaction.mockImplementation(
+          async (fn: (em: unknown) => Promise<unknown>) => {
+            const result = await fn({ query: cellsRepo.query });
+            committed();
+            return result;
+          },
+        );
+        cellsRepo.findOne.mockResolvedValue(
+          makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+        );
+        cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+        runsService.resetForRerun.mockRejectedValue(new Error('timeout'));
+        await expect(service.rerun('cell-1', 'run-1')).rejects.toThrow(
+          'timeout',
+        );
+        expect(committed).not.toHaveBeenCalled();
+        expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      });
+
+      it('issues a PENDING cell again whose job is gone', async () => {
+        cellsRepo.findOne.mockResolvedValue(makeCell({ attempt: 3 }));
+        cellsRepo.query.mockResolvedValue([[], 0]);
+        queueService.requeueCell.mockResolvedValue(true);
+        expect(await service.rerun('cell-1', 'run-1')).toMatchObject({
+          status: EvalRunCellStatusENUM.PENDING,
+          attempt: 3,
+        });
+        expect(queueService.requeueCell).toHaveBeenCalledWith(
+          { cellId: 'cell-1', runId: 'run-1', attempt: 3 },
+          EvalProviderENUM.ANTHROPIC,
+        );
+      });
+
+      it('accepts an added cell although the queue fails', async () => {
+        queueService.enqueueCell.mockRejectedValue(new Error('redis'));
+        cellsRepo.findOne
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(makeCell());
+        cellsRepo.manager.transaction.mockResolvedValue(undefined);
+        await expect(
+          service.addCellAndRun(
+            'run-1',
+            EvalProviderENUM.ANTHROPIC,
+            'claude-3',
+          ),
+        ).resolves.toMatchObject({ status: EvalRunCellStatusENUM.PENDING });
       });
     });
 

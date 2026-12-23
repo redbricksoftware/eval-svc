@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
@@ -189,6 +189,19 @@ describe('RunsService', () => {
       );
       // Nothing enqueued — refused before the transaction.
       expect(queueService.enqueueCell).not.toHaveBeenCalled();
+    });
+
+    it('accepts a committed run although the queue fails, for the sweep to enqueue (eval-svc-007-02)', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      queueService.enqueueCell.mockRejectedValueOnce(new Error('redis'));
+      const { runId } = await service.createForTestCase('tc-1', 'user-1');
+      expect(runId).toBeTruthy();
+      // The other cell is not held up.
+      expect(queueService.enqueueCell).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
     });
 
     // runsservice-1-3: cells persist in a SINGLE batched em.save(cells[]) rather
@@ -633,18 +646,16 @@ describe('RunsService', () => {
       expect(updatePayload).not.toHaveProperty('totalCells');
     });
 
-    // H1 finalize-leg rerun-dedup fix: when a run previously completed within
-    // the finalize job's removeOnComplete retention window (1h), BullMQ still
-    // holds `finalize-${runId}` in the completed set. The rerun's cell completes,
-    // calls enqueueRunFinalize, and BullMQ dedupes against the retained completed
-    // job → finalize NEVER re-runs → run stuck RUNNING indefinitely.
-    //
-    // Fix: resetForRerun must remove the stale retained finalize job before the
-    // rerun proceeds. queue.remove() on a non-existent job is a safe no-op.
-    it('removes the retained finalize job so the rerun completion can re-trigger finalize (H1 finalize leg)', async () => {
-      runsRepo.update.mockResolvedValue({ affected: 1 });
-      await service.resetForRerun('run-rerun');
-      expect(queueService.removeFinalizeJob).toHaveBeenCalledWith('run-rerun');
+    it('writes in the transaction of the caller (eval-svc-006-01)', async () => {
+      const update = jest.fn();
+      await service.resetForRerun('run-1', {
+        getRepository: () => ({ update }),
+      } as never);
+      expect(update).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({ status: EvalRunStatusENUM.RUNNING }),
+      );
+      expect(runsRepo.update).not.toHaveBeenCalled();
     });
   });
 
