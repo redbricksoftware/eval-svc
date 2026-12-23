@@ -71,4 +71,85 @@ describe('jsonShapeDiff', () => {
       expect(result.missingKeys).toContain('x.a.b');
     });
   });
+
+  describe('arrays (eval-svc-002-01)', () => {
+    const expected = { items: [{ sku: 'A', qty: 1 }] };
+
+    it.each([
+      ['a scalar', 'none'],
+      ['null', null],
+      ['an object', { sku: 'A', qty: 1 }],
+    ])('an array replaced by %s is missing', (_, items) => {
+      const result = jsonShapeDiff(expected, { items });
+      expect(result.missingKeys).toContain('items');
+      expect(result.diffPaths).toEqual(['items']);
+    });
+
+    it('a scalar replaced by an array is extra', () => {
+      const result = jsonShapeDiff({ a: 'x' }, { a: ['x'] });
+      expect(result.extraKeys).toContain('a');
+      expect(result.missingKeys).toHaveLength(0);
+    });
+
+    it('compares the keys of the objects in it', () => {
+      const result = jsonShapeDiff(expected, {
+        items: [{ sku: 'B', qty: 2 }, { foo: 1 }],
+      });
+      expect(result.missingKeys).toEqual(['items[1].sku', 'items[1].qty']);
+      expect(result.extraKeys).toEqual(['items[1].foo']);
+      expect(result.diffPaths).toEqual(['items']);
+    });
+
+    it('an element of another kind is a mismatch', () => {
+      expect(jsonShapeDiff(expected, { items: ['A'] }).missingKeys).toEqual([
+        'items[0]',
+        'items[0].sku',
+        'items[0].qty',
+      ]);
+      expect(
+        jsonShapeDiff({ tags: ['a'] }, { tags: [{ name: 'a' }] }).extraKeys,
+      ).toEqual(['tags[0]', 'tags[0].name']);
+      expect(
+        jsonShapeDiff({ rows: [[1, 2]] }, { rows: [1] }).missingKeys,
+      ).toEqual(['rows[0]']);
+    });
+
+    it('goes into arrays of arrays', () => {
+      const result = jsonShapeDiff(
+        { rows: [[{ a: 1 }]] },
+        { rows: [[{ b: 1 }]] },
+      );
+      expect(result.missingKeys).toEqual(['rows[0][0].a']);
+      expect(result.extraKeys).toEqual(['rows[0][0].b']);
+    });
+
+    it('another length, order or value is a difference of value only', () => {
+      const mixed = {
+        items: [{ kind: 'card', last4: '1' }, { kind: 'cash' }],
+      };
+      for (const items of [
+        [],
+        [{ kind: 'cash' }],
+        [{ kind: 'cash' }, { kind: 'card', last4: '2' }, { kind: 'cash' }],
+      ]) {
+        const result = jsonShapeDiff(mixed, { items });
+        expect(result.missingKeys).toHaveLength(0);
+        expect(result.extraKeys).toHaveLength(0);
+        expect(result.diffPaths).toEqual(['items']);
+      }
+    });
+
+    it('an empty expected array says nothing about its elements', () => {
+      const result = jsonShapeDiff({ items: [] }, { items: [{ a: 1 }] });
+      expect(result.missingKeys).toHaveLength(0);
+      expect(result.extraKeys).toHaveLength(0);
+      expect(result.diffPaths).toEqual(['items']);
+    });
+
+    it('null for a scalar stays a difference of value', () => {
+      const result = jsonShapeDiff({ a: 1 }, { a: null });
+      expect(result.missingKeys).toHaveLength(0);
+      expect(result.diffPaths).toEqual(['a']);
+    });
+  });
 });
