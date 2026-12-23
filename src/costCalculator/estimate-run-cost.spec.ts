@@ -5,7 +5,7 @@ import {
   DryRunCostGuardError,
   UnknownModelRateError,
 } from './dry-run-cost-guard.js';
-import { assertRunWithinCeiling } from './estimate-run-cost.js';
+import { assertRunWithinCeiling, judgeFor } from './estimate-run-cost.js';
 import {
   LocalCostCalculator,
   MAX_OUTPUT_TOKENS,
@@ -26,11 +26,13 @@ describe('assertRunWithinCeiling', () => {
       judgeModelProvider: EvalProviderENUM.ANTHROPIC,
       judgeModelId,
     });
-    const done = assertRunWithinCeiling(
-      new DryRunCostGuard(new LocalCostCalculator(), ceilingUsd),
-      testCase,
-      [MODEL],
-      { getDTO },
+    const done = judgeFor(testCase, { getDTO }).then((judge) =>
+      assertRunWithinCeiling(
+        new DryRunCostGuard(new LocalCostCalculator(), ceilingUsd),
+        testCase,
+        [MODEL],
+        judge,
+      ),
     );
     return { done, getDTO };
   }

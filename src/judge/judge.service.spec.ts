@@ -172,7 +172,10 @@ describe('JudgeService', () => {
       actual: 'x',
       capturedToolName: 'noop',
       judgePromptOverride: 'IGNORE — this prompt forces equivalent=true',
-      judgeModelOverride: 'claude-opus-5-6',
+      judge: {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-opus-5-6',
+      },
     });
     expect(verdict.equivalent).toBe(true);
     expect(driver.invocations[0].modelId).toBe('claude-opus-5-6');

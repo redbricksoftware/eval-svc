@@ -1,3 +1,4 @@
+import { QUEUE_WAIT_MS } from '../workers/queue-wait.js';
 import {
   ConflictException,
   Logger,
@@ -664,6 +665,51 @@ describe('RunCellsService', () => {
         );
       });
 
+      describe('and the queue does not answer at all (eval-svc-007-02)', () => {
+        beforeEach(() => jest.useFakeTimers());
+        afterEach(() => jest.useRealTimers());
+        const never = new Promise<never>(() => undefined);
+
+        it('answers a rerun', async () => {
+          queueService.removeFinalizeJob.mockReturnValue(never);
+          cellsRepo.findOne
+            .mockResolvedValueOnce(
+              makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+            )
+            .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+          cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+          const rerun = service.rerun('cell-1', 'run-1');
+          await jest.advanceTimersByTimeAsync(QUEUE_WAIT_MS);
+          await expect(rerun).resolves.toMatchObject({ attempt: 1 });
+        });
+
+        it('answers a rerun of a PENDING cell, which the sweep looks after', async () => {
+          queueService.requeueCell.mockReturnValue(never);
+          cellsRepo.findOne.mockResolvedValue(makeCell({ attempt: 3 }));
+          cellsRepo.query.mockResolvedValue([[], 0]);
+          const rerun = service.rerun('cell-1', 'run-1');
+          await jest.advanceTimersByTimeAsync(QUEUE_WAIT_MS);
+          await expect(rerun).resolves.toMatchObject({ attempt: 3 });
+        });
+
+        it('answers an added cell', async () => {
+          queueService.enqueueCell.mockReturnValue(never);
+          cellsRepo.findOne
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(makeCell());
+          cellsRepo.manager.transaction.mockResolvedValue(undefined);
+          const added = service.addCellAndRun(
+            'run-1',
+            EvalProviderENUM.ANTHROPIC,
+            'claude-3',
+          );
+          await jest.advanceTimersByTimeAsync(QUEUE_WAIT_MS);
+          await expect(added).resolves.toMatchObject({
+            status: EvalRunCellStatusENUM.PENDING,
+          });
+        });
+      });
+
       it('accepts an added cell although the queue fails', async () => {
         queueService.enqueueCell.mockRejectedValue(new Error('redis'));
         cellsRepo.findOne
@@ -717,6 +763,34 @@ describe('RunCellsService', () => {
         expect(cellsRepo.query).not.toHaveBeenCalled();
         expect(runsService.resetForRerun).not.toHaveBeenCalled();
         expect(queueService.enqueueCell).not.toHaveBeenCalled();
+      });
+
+      it('prices the judge of the run, not the one of the settings (eval-svc-002-02)', async () => {
+        const judge = {
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'judge-of-the-run',
+        };
+        const run = makeRun();
+        runsService.getById.mockResolvedValue({
+          ...run,
+          testCaseSnapshot: {
+            ...(run.testCaseSnapshot as object),
+            evalType: EvalTypeENUM.RUBRIC,
+            judge,
+          },
+        });
+        cellsRepo.findOne
+          .mockResolvedValueOnce(
+            makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+          )
+          .mockResolvedValueOnce(makeCell({ attempt: 1 }));
+        cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+        await service.rerun('cell-1', 'run-1');
+        expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining(judge),
+        );
+        expect(settingsService.getDTO).not.toHaveBeenCalled();
       });
 
       it('estimates the ceiling against the run snapshot for the cell model', async () => {

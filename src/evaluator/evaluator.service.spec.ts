@@ -1,3 +1,4 @@
+import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvaluatorService } from './evaluator.service.js';
@@ -238,6 +239,34 @@ describe('EvaluatorService', () => {
         }),
       );
     });
+
+    it.each([
+      EvalTypeENUM.RUBRIC,
+      EvalTypeENUM.TEXT_CLOSE,
+      EvalTypeENUM.JSON_REQUIRED_CLOSE,
+      EvalTypeENUM.JSON_EXACT_SHAPE_CLOSE,
+    ])(
+      'asks the judge it is given for %s (eval-svc-002-02)',
+      async (evalType) => {
+        const judge = { provider: EvalProviderENUM.OPENAI, modelId: 'priced' };
+        mockJudge.judge.mockResolvedValue({
+          equivalent: true,
+          reasoning: 'ok',
+        });
+        await service.evaluate({
+          evalType,
+          expectedJson: { a: 1 },
+          expectedText: 'x',
+          evalPrompt: 'criteria',
+          capturedJson: { a: 1 },
+          capturedOutput: 'x',
+          judge,
+        });
+        expect(mockJudge.judge).toHaveBeenCalledWith(
+          expect.objectContaining({ judge }),
+        );
+      },
+    );
 
     it('fails when the judge says requirements are not met', async () => {
       mockJudge.judge.mockResolvedValue({

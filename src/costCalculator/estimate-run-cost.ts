@@ -39,23 +39,36 @@ export function promptCharsFor(tc: EstimableTestCase): number {
   );
 }
 
+/**
+ * The judge that a run started now is graded by, or none for a type graded by
+ * comparing. A run keeps it in its snapshot: it is the one that was priced, and
+ * all cells of a run have the same (eval-svc-002-02).
+ */
+export async function judgeFor(
+  { evalType }: EstimableTestCase,
+  settings: Pick<EvalSettingsService, 'getDTO'>,
+): Promise<EstimableModel | undefined> {
+  if (!evalType || !usesJudge(evalType)) return undefined;
+  const { judgeModelProvider, judgeModelId } = await settings.getDTO();
+  return { provider: judgeModelProvider, modelId: judgeModelId };
+}
+
 /** Room for the text that frames a judge's prompt, which is about 2,000 long. */
 const JUDGE_FRAMING_CHARS = 4_000;
 
 /**
- * The judge's call for one cell, or none for a type graded by comparing. It
- * reads what is expected, the criteria and all that the model may answer.
+ * The judge's call for one cell. It reads what is expected, the criteria and all
+ * that the model may answer.
  */
-async function judgeCallFor(
+function judgeCallFor(
   tc: EstimableTestCase,
-  settings: Pick<EvalSettingsService, 'getDTO'>,
-): Promise<CostEstimateInput[]> {
-  if (!tc.evalType || !usesJudge(tc.evalType)) return [];
-  const { judgeModelProvider, judgeModelId } = await settings.getDTO();
+  judge: EstimableModel | undefined,
+): CostEstimateInput[] {
+  if (!judge) return [];
   return [
     {
-      provider: judgeModelProvider,
-      modelId: judgeModelId,
+      provider: judge.provider,
+      modelId: judge.modelId,
       promptChars:
         JUDGE_FRAMING_CHARS +
         (tc.evalPrompt?.length ?? 0) +
@@ -74,15 +87,17 @@ async function judgeCallFor(
  * otherwise-cheap set still trips the guard. A non-free model with an unknown
  * rate makes the guard fail closed (H12). Each estimate includes a worst-case
  * output-token budget so the estimate never under-counts (H13).
+ *
+ * @param judge who grades the cells, see `judgeFor`.
  */
 export async function assertRunWithinCeiling(
   guard: DryRunCostGuard,
   tc: EstimableTestCase,
   models: readonly EstimableModel[],
-  settings: Pick<EvalSettingsService, 'getDTO'>,
+  judge: EstimableModel | undefined,
 ): Promise<void> {
   const promptChars = promptCharsFor(tc);
-  const judgeCall = await judgeCallFor(tc, settings);
+  const judgeCall = judgeCallFor(tc, judge);
   for (const model of models) {
     await guard.assertEstimateUnderCeiling(
       {

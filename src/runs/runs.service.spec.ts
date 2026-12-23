@@ -1,3 +1,4 @@
+import { QUEUE_WAIT_MS } from '../workers/queue-wait.js';
 import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
@@ -180,6 +181,26 @@ describe('RunsService', () => {
       );
     });
 
+    it('keeps the judge that was priced with the run (eval-svc-002-02)', async () => {
+      testCasesService.findById.mockResolvedValue({
+        ...makeTestCase(),
+        evalType: EvalTypeENUM.RUBRIC,
+        evalPrompt: 'Is polite.',
+      } as never);
+      await service.createForTestCase('tc-1', 'user-1');
+      expect(settingsService.getDTO).toHaveBeenCalledTimes(1);
+      expect(mockManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          testCaseSnapshot: expect.objectContaining({
+            judge: {
+              provider: EvalProviderENUM.OPENAI,
+              modelId: 'judge-model',
+            },
+          }) as unknown,
+        }),
+      );
+    });
+
     it('refuses to persist when the estimate exceeds the hard ceiling', async () => {
       costGuard.assertEstimateUnderCeiling.mockRejectedValue(
         new DryRunCostGuardError(99, 0.0001),
@@ -201,6 +222,22 @@ describe('RunsService', () => {
       // The other cell is not held up.
       expect(queueService.enqueueCell).toHaveBeenCalledTimes(2);
       expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+    });
+
+    it('answers although the queue does not (eval-svc-007-02)', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      jest.useFakeTimers();
+      // BullMQ waits for Redis to come back.
+      queueService.enqueueCell.mockReturnValue(new Promise(() => undefined));
+      const created = service.createForTestCase('tc-1', 'user-1');
+      await jest.advanceTimersByTimeAsync(QUEUE_WAIT_MS);
+      expect((await created).runId).toBeTruthy();
+      expect(queueService.enqueueCell).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledTimes(2);
+      jest.useRealTimers();
       errorSpy.mockRestore();
     });
 
