@@ -579,4 +579,61 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
       EvalRunStatusENUM.FAILED,
     );
   }, 30_000);
+
+  it('skips a job of the attempt before a rerun, and runs the one of the current attempt (eval-svc-007-02)', async () => {
+    const modelId = 'claude-haiku-5-5';
+    const [testCaseId, runId, cellId] = [uuidv7(), uuidv7(), uuidv7()];
+    await insertTestCase(ds, testCaseId, [
+      { provider: EvalProviderENUM.ANTHROPIC, modelId },
+    ]);
+    await ds.query(
+      `INSERT INTO runs (
+           id, "testCaseId", "testCaseSnapshot", kind, status,
+           "totalCells", "completedCells", "passedCells", "failedCells", "erroredCells",
+           "totalCostUsd", "createdAt"
+         ) VALUES ($1, $2, $3::jsonb, 'MANUAL', 'RUNNING', 1, 0, 0, 0, 0, 0, now())`,
+      [
+        runId,
+        testCaseId,
+        JSON.stringify({
+          evalType: 'JSON_EXACT',
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          systemPrompt: 'sys',
+          userPrompt: 'user',
+          inputData: '{}',
+        }),
+      ],
+    );
+    await ds.query(
+      `INSERT INTO run_cells (id, "runId", provider, "modelId", status, "tokensIn", "tokensOut", "latencyMs", attempt, "createdAt")
+         VALUES ($1, $2, $3, $4, 'PENDING', 0, 0, 0, 1, now())`,
+      [cellId, runId, EvalProviderENUM.ANTHROPIC, modelId],
+    );
+    const queue = app.get(EvalCellQueueService, { strict: false });
+    const before = mockDriver.invocations.length;
+
+    const old = { cellId, runId, attempt: 0 };
+    await queue.enqueueCell(old, EvalProviderENUM.ANTHROPIC);
+    while (await queue.hasLiveCellJob(old, EvalProviderENUM.ANTHROPIC)) {
+      await sleep(20);
+    }
+    expect(mockDriver.invocations).toHaveLength(before);
+    expect(
+      await ds.query(`SELECT status, attempt FROM run_cells WHERE id = $1`, [
+        cellId,
+      ]),
+    ).toEqual([{ status: 'PENDING', attempt: 1 }]);
+
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: JSON.stringify({ ok: true }),
+      tokens: { in: 10, out: 5 },
+    });
+    await queue.enqueueCell({ ...old, attempt: 1 }, EvalProviderENUM.ANTHROPIC);
+    expect((await pollUntilTerminal(app, runId)).status).toBe(
+      EvalRunStatusENUM.COMPLETED,
+    );
+    expect(mockDriver.invocations).toHaveLength(before + 1);
+  }, 30_000);
 });

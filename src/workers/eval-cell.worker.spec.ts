@@ -1400,6 +1400,69 @@ describe('EvalCellWorkerBase', () => {
     });
   });
 
+  describe('a job of an attempt before the last rerun (eval-svc-007-02)', () => {
+    it('does not run the cell, however late the rerun came', async () => {
+      // Read before the rerun, claimed after it.
+      cellsRepo.findOne.mockResolvedValue(makeCell({ attempt: 0 }));
+      runsRepo.findOne.mockResolvedValue(makeRun());
+      const row = { attempt: 1 };
+      cellsRepo.update.mockImplementation((where: { attempt?: number }) =>
+        Promise.resolve({
+          affected:
+            where.attempt === undefined || where.attempt === row.attempt
+              ? 1
+              : 0,
+        }),
+      );
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1', attempt: 0 },
+      } as never);
+
+      expect(mockDriver.invocations).toHaveLength(0);
+      expect(runsRepo.query).not.toHaveBeenCalled();
+      expect(sseEventBus.publish).not.toHaveBeenCalled();
+    });
+
+    it('does not write its result into the next attempt', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell({ attempt: 2 }));
+      runsRepo.findOne.mockResolvedValue(makeRun());
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: '{}',
+        tokens: { in: 1, out: 1 },
+      });
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1', attempt: 2 },
+      } as never);
+      expect(cellsRepo.update).toHaveBeenCalledTimes(2);
+      for (const [where] of cellsRepo.update.mock.calls as [object][]) {
+        expect(where).toMatchObject({ id: 'cell-1', attempt: 2 });
+      }
+    });
+  });
+
+  it('has the judge of the run grade the cell (eval-svc-002-02)', async () => {
+    const judge = { provider: EvalProviderENUM.OPENAI, modelId: 'priced' };
+    const run = makeRun();
+    cellsRepo.findOne.mockResolvedValue(makeCell());
+    runsRepo.findOne.mockResolvedValue({
+      ...run,
+      testCaseSnapshot: { ...(run.testCaseSnapshot as object), judge },
+    });
+    mockDriver.queueResponse({
+      toolCalls: [],
+      textContent: '{}',
+      tokens: { in: 1, out: 1 },
+    });
+    await worker.process({
+      data: { cellId: 'cell-1', runId: 'run-1', attempt: 0 },
+    } as never);
+    expect(evaluator.evaluate).toHaveBeenCalledWith(
+      expect.objectContaining({ judge }),
+    );
+  });
+
   describe('EVALSVC-PERF-003 — RUNNING transition is gated, not an unconditional update-by-id', () => {
     it('bails out without invoking the driver when a concurrent short-circuit already claimed the cell', async () => {
       cellsRepo.findOne.mockResolvedValue(makeCell());

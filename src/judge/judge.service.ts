@@ -23,7 +23,8 @@ export interface JudgeRequest {
   actual: unknown;
   capturedToolName: string;
   judgePromptOverride?: string;
-  judgeModelOverride?: string;
+  /** Who judges, if not the judge of the settings. */
+  judge?: { provider: EvalProviderENUM; modelId: string };
 }
 
 export interface JudgeVerdict {
@@ -78,9 +79,11 @@ export class JudgeService {
     // log it (or a caught error's `cause`) raw; see the warning on
     // EvalSettingsService.getResolved().
     const resolved = await this.settings.getResolved();
-    const provider = resolved.judgeModelProvider;
+    const { provider, modelId } = req.judge ?? {
+      provider: resolved.judgeModelProvider,
+      modelId: resolved.judgeModelId,
+    };
     const driver = this.registry.get(provider);
-    const modelId = req.judgeModelOverride ?? resolved.judgeModelId;
     const apiKey = apiKeyForProvider(resolved, provider) ?? undefined;
     const baseUrl =
       provider === EvalProviderENUM.OLLAMA

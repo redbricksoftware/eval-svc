@@ -24,7 +24,11 @@ import {
 import { RunsService } from '../runs/runs.service.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
-import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import {
+  assertRunWithinCeiling,
+  judgeFor,
+} from '../costCalculator/estimate-run-cost.js';
+import { withinQueueWait } from '../workers/queue-wait.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
@@ -56,6 +60,13 @@ const RunTestCaseSnapshotSchema = z.object({
   expectedJson: z.unknown().optional(),
   expectedText: z.string().nullish(),
   evalPrompt: z.string().nullish(),
+  // Who grades the run. Missing in a run from before it was kept.
+  judge: z
+    .object({
+      provider: z.nativeEnum(EvalProviderENUM),
+      modelId: z.string(),
+    })
+    .optional(),
   models: z
     .array(
       z.object({
@@ -163,7 +174,7 @@ export class RunCellsService {
       this.costGuard,
       snapshot,
       [{ provider: cell.provider, modelId: cell.modelId }],
-      this.settings,
+      snapshot.judge ?? (await judgeFor(snapshot, this.settings)),
     );
 
     // EVALSVC-BUG-006: only a cell already in a TERMINAL status can be
@@ -247,10 +258,7 @@ export class RunCellsService {
       // A PENDING cell without a job is not waiting for anything, so the rerun is
       // what it needs. One with a job is refused.
       cell.status !== EvalRunCellStatusENUM.PENDING ||
-      !(await this.queueService.requeueCell(
-        { cellId, runId: cell.runId, attempt: cell.attempt },
-        cell.provider,
-      ))
+      !(await this.requeuePending(cell))
     ) {
       throw new ConflictException(
         `cell ${cellId} is not in a terminal status (current: ${cell.status}); cannot rerun a cell that is still pending/running`,
@@ -304,7 +312,7 @@ export class RunCellsService {
       this.costGuard,
       snapshot,
       [{ provider, modelId }],
-      this.settings,
+      snapshot.judge ?? (await judgeFor(snapshot, this.settings)),
     );
 
     const existing = await this.cells.findOne({
@@ -406,15 +414,39 @@ export class RunCellsService {
     provider: EvalProviderENUM,
   ): Promise<void> {
     try {
-      await this.queueService.removeFinalizeJob(payload.runId);
-      await this.queueService.enqueueCell(payload, provider);
-    } catch (err) {
-      this.log.error(
-        `cell ${payload.cellId} of run ${payload.runId} is not queued yet, the periodic sweep will do it: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+      await withinQueueWait(
+        this.queueService
+          .removeFinalizeJob(payload.runId)
+          .then(() => this.queueService.enqueueCell(payload, provider)),
       );
+    } catch (err) {
+      this.leaveToSweep(payload, err);
     }
+  }
+
+  /** Whether the cell runs now or soon because of this call: false if its job is live. */
+  private async requeuePending(cell: RunCellEntity): Promise<boolean> {
+    const payload = {
+      cellId: cell.id,
+      runId: cell.runId,
+      attempt: cell.attempt,
+    };
+    try {
+      return await withinQueueWait(
+        this.queueService.requeueCell(payload, cell.provider),
+      );
+    } catch (err) {
+      this.leaveToSweep(payload, err);
+      return true;
+    }
+  }
+
+  private leaveToSweep(payload: CellJobPayload, err: unknown): void {
+    this.log.error(
+      `cell ${payload.cellId} of run ${payload.runId} is not queued yet, the periodic sweep will do it: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
   }
 
   toDTO(cell: RunCellEntity): RunCellDTO {

@@ -76,6 +76,14 @@ const TestCaseSnapshotSchema = z.object({
   systemPrompt: z.string(),
   userPrompt: z.string(),
   inputData: z.string(),
+  // The judge that was priced with the run. A run from before it was kept is
+  // graded by the one of the settings.
+  judge: z
+    .object({
+      provider: z.nativeEnum(EvalProviderENUM),
+      modelId: z.string(),
+    })
+    .optional(),
 });
 type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 
@@ -148,7 +156,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   }
 
   async process(job: Job<CellJobPayload>): Promise<void> {
-    const { cellId, runId } = job.data;
+    const { cellId, runId, attempt } = job.data;
     this.log.log('Processing eval-cell job', { cellId, runId });
 
     // 1. Load cell + parent run
@@ -198,7 +206,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         issues: snapshotParse.error.issues,
       });
       // M2: status-gated terminal write + counter increment (see markCellTerminal).
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode: 'INVALID_SNAPSHOT',
         errorMessage: 'run.testCaseSnapshot failed schema validation',
@@ -244,14 +252,16 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     // (BUG-002 keeps it non-terminal across retries); that write must still
     // succeed as a no-op-equivalent reaffirmation, not be mistaken for a
     // short-circuit.
+    // The attempt too: a sweep that read the cell before a rerun can queue the
+    // attempt before it, which nobody wants to pay for (eval-svc-007-02).
     const runningUpdate = await this.cells.update(
-      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
+      { id: cellId, attempt, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       { status: EvalRunCellStatusENUM.RUNNING },
     );
     if ((runningUpdate.affected ?? 0) === 0) {
       this.log.log(
-        'Cell was concurrently short-circuited before it could start, skipping',
-        { cellId, runId },
+        'Cell was concurrently short-circuited or rerun before it could start, skipping',
+        { cellId, runId, attempt },
       );
       return;
     }
@@ -359,6 +369,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           evalPrompt: snapshot.evalPrompt,
           capturedJson,
           capturedOutput,
+          judge: snapshot.judge,
         });
         status = evalResult.status;
         judgeVerdict = evalResult.judgeVerdict;
@@ -416,7 +427,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // whether THIS process() call is the one that transitioned the cell. The
       // run-counter increment + SSE then run only when affected, so a BullMQ
       // retry or a post-increment failure on a re-run can't double-count.
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status,
         capturedOutput,
         capturedJson: capturedJson as never,
@@ -515,7 +526,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // path already marked this cell terminal and then threw (e.g. SSE publish
       // failed), the cell is no longer PENDING/RUNNING, `affected` is 0, and we
       // skip the second counter increment — closing the double-count window.
-      const transitioned = await this.markCellTerminal(cellId, {
+      const transitioned = await this.markCellTerminal(job.data, {
         status: EvalRunCellStatusENUM.ERRORED,
         errorCode,
         errorMessage,
@@ -694,18 +705,18 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
   /**
    * M2: write the cell's terminal status + result fields ONLY if the cell is
-   * still non-terminal (i.e. this process() call is the one performing the
-   * non-terminal→terminal transition). Returns true iff a row was actually
+   * still non-terminal, and in the attempt of the job (i.e. this process() call is
+   * the one performing the non-terminal→terminal transition). Returns true iff a row was actually
    * updated. Callers gate the run-counter increment and the cell.completed SSE
    * on the return value, so neither a BullMQ retry nor a post-increment failure
    * (success path increments, then throws, catch path re-marks) can double-count.
    */
   private async markCellTerminal(
-    cellId: string,
+    { cellId, attempt }: CellJobPayload,
     fields: QueryDeepPartialEntity<RunCellEntity>,
   ): Promise<boolean> {
     const res = await this.cells.update(
-      { id: cellId, status: In([...NON_TERMINAL_CELL_STATUSES]) },
+      { id: cellId, attempt, status: In([...NON_TERMINAL_CELL_STATUSES]) },
       fields,
     );
     return (res.affected ?? 0) > 0;

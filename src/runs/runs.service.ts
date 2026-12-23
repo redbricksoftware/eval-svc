@@ -16,7 +16,11 @@ import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
-import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import {
+  assertRunWithinCeiling,
+  judgeFor,
+} from '../costCalculator/estimate-run-cost.js';
+import { withinQueueWait } from '../workers/queue-wait.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
@@ -54,11 +58,12 @@ export class RunsService {
     // Pre-flight cost ceiling: refuse the whole run before persisting anything
     // if any model's estimated cost exceeds EVAL_HARD_CEILING_MAX_USD. Throws
     // DryRunCostGuardError (mapped to 400 by the controller layer).
+    const judge = await judgeFor(testCase, this.settings);
     await assertRunWithinCeiling(
       this.costGuard,
       testCase,
       testCase.models,
-      this.settings,
+      judge,
     );
 
     const runId = uuidv7();
@@ -68,7 +73,7 @@ export class RunsService {
       const run = em.create(RunEntity, {
         id: runId,
         testCaseId,
-        testCaseSnapshot: testCase,
+        testCaseSnapshot: judge ? { ...testCase, judge } : testCase,
         kind: EvalRunKindENUM.MANUAL,
         triggeredByUserId: userId,
         status: EvalRunStatusENUM.PENDING,
@@ -116,23 +121,25 @@ export class RunsService {
     // Enqueue cell jobs after transaction — route each cell to its provider's
     // sub-queue so per-provider rate limiters apply (spec §10). The run is
     // committed, so it is accepted whatever the queue says: a refusal would be
-    // answered with a second run. LostCellRecovery queues what is missing
-    // (eval-svc-007-02).
+    // answered with a second run, and so would no answer. LostCellRecovery
+    // queues what is missing (eval-svc-007-02).
     const savedCells = await this.cells.find({ where: { runId } });
-    for (const cell of savedCells) {
-      try {
-        await this.queueService.enqueueCell(
-          { cellId: cell.id, runId, attempt: cell.attempt },
-          cell.provider,
-        );
-      } catch (err) {
-        this.log.error(
-          `cell ${cell.id} of run ${runId} is not queued yet, the periodic sweep will do it: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
+    await Promise.all(
+      savedCells.map((cell) =>
+        withinQueueWait(
+          this.queueService.enqueueCell(
+            { cellId: cell.id, runId, attempt: cell.attempt },
+            cell.provider,
+          ),
+        ).catch((err: unknown) =>
+          this.log.error(
+            `cell ${cell.id} of run ${runId} is not queued yet, the periodic sweep will do it: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          ),
+        ),
+      ),
+    );
 
     return { runId };
   }
