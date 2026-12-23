@@ -7,7 +7,6 @@ import { initTracing } from './tracing.js';
 initTracing('kf-eval-svc');
 
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
@@ -17,6 +16,7 @@ import {
   assertEvalInternalToken,
   isDeployedEnv,
 } from './config/assert-internal-token.js';
+import { createApp } from './create-app.js';
 import { installProcessGuards } from './process-guards.js';
 
 /**
@@ -87,7 +87,7 @@ async function bootstrap() {
   // 401-everything outage on first svc-proxied traffic.
   assertEvalInternalToken();
 
-  const app = await NestFactory.create(AppModule);
+  const app = await createApp(AppModule);
   applySecurityMiddleware(app);
   app.useGlobalPipes(
     new ValidationPipe({
