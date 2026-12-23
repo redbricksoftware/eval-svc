@@ -30,7 +30,11 @@ import {
 import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError, type DriverErrorCode } from '../llmMcpClient/errors.js';
+import {
+  DriverError,
+  isRetriable,
+  type DriverErrorCode,
+} from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
@@ -50,16 +54,6 @@ import {
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
-
-// Retriable error codes per spec §13.1.
-// PROVIDER_AUTH_FAIL is NOT retriable — it short-circuits the slice instead.
-const RETRIABLE_CODES = new Set([
-  'PROVIDER_RATE_LIMIT',
-  'PROVIDER_TIMEOUT',
-  'PROVIDER_5XX',
-  'CONNECTION_REFUSED',
-  'MCP_SESSION_LOST',
-]);
 
 // EVALCELLWORK-1-2: single-source the PROVIDER_AUTH_FAIL error code so the
 // catch-path comparison AND the short-circuit UPDATE's SQL both reference one
@@ -507,7 +501,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // cell would land ERRORED with a NULL errorMessage — the one field an
       // operator has to diagnose it.
       const errorMessage = e instanceof Error ? e.message : String(e);
-      const isRetriable = RETRIABLE_CODES.has(errorCode);
+      const retriable = isRetriable(e);
 
       // EVALSVC-BUG-002: mirror BullMQ's own Job#shouldRetryJob check
       // (attemptsMade + 1 < opts.attempts) so our terminal-write decision
@@ -520,7 +514,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       const maxAttempts = job.opts?.attempts ?? CELL_ADD_OPTIONS.attempts;
       const attemptsRemain = (job.attemptsMade ?? 0) + 1 < maxAttempts;
 
-      if (isRetriable && attemptsRemain) {
+      if (retriable && attemptsRemain) {
         this.log.warn('Retriable driver error, deferring to BullMQ retry', {
           cellId,
           runId,
@@ -596,7 +590,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // shouldRetryJob (which independently re-derives "no attempts left"
       // from the same job.attemptsMade/opts.attempts) moves the job to
       // `failed` instead of `completed`, matching the cell's real outcome.
-      if (isRetriable) {
+      if (retriable) {
         throw e;
       }
     }

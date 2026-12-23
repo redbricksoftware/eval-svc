@@ -3,7 +3,12 @@ import { z } from 'zod';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError } from '../llmMcpClient/errors.js';
+import { DriverError, isRetriable } from '../llmMcpClient/errors.js';
+import type {
+  DriverInvokeOpts,
+  DriverResult,
+  LLMDriver,
+} from '../llmMcpClient/types.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 import {
@@ -43,6 +48,13 @@ const RecordVerdictArgsSchema = z.object({
 });
 
 const JUDGE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long to wait before asking again after an error that may pass. Only here:
+ * the drivers do not retry, and a retry of the whole job would pay for the
+ * model's answer again (eval-svc-003-06).
+ */
+const RETRY_DELAYS_MS = [1_000, 2_000];
 
 // H10: the judge should be reproducible, so it asks for temperature 0 and a
 // fixed seed. Each driver sends only what its provider and model accept:
@@ -90,14 +102,7 @@ export class JudgeService {
     );
 
     try {
-      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
-      // worker's model-under-test call, fired synchronously inside the same
-      // job for judge-based eval types — without this, they were entirely
-      // unthrottled and could push real provider volume to ~2x the configured
-      // per-provider cap when judge provider == model provider. Shared with
-      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
-      await this.rateLimiter.acquire(provider);
-      const result = await driver.invoke({
+      const result = await this.invoke(driver, {
         systemPrompt:
           'You are an evaluation judge. Always call record_verdict with your decision.',
         userPrompt,
@@ -152,5 +157,27 @@ export class JudgeService {
         reasoning: `JUDGE_UNAVAILABLE (${code}): ${(e as Error).message}`,
       };
     }
+  }
+
+  private async invoke(
+    driver: LLMDriver,
+    opts: DriverInvokeOpts,
+  ): Promise<DriverResult> {
+    for (const delayMs of [...RETRY_DELAYS_MS, null]) {
+      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
+      // worker's model-under-test call, fired synchronously inside the same
+      // job for judge-based eval types — without this, they were entirely
+      // unthrottled and could push real provider volume to ~2x the configured
+      // per-provider cap when judge provider == model provider. Shared with
+      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
+      await this.rateLimiter.acquire(driver.provider);
+      try {
+        return await driver.invoke(opts);
+      } catch (e) {
+        if (delayMs === null || !isRetriable(e)) throw e;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    throw new Error('unreachable: the last attempt returns or throws');
   }
 }
