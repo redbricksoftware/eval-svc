@@ -423,7 +423,7 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     // during app.init() already fired; invoking it again is idempotent and
     // exercises the exact same real SQL).
     const reconciler = app.get(StartupReconciler, { strict: false });
-    await reconciler.onApplicationBootstrap();
+    await reconciler.recover();
 
     // The reconciler must have published a terminal RUN_COMPLETED carrying the
     // recomputed status + totalCostUsd (mirrors the finalize worker).
@@ -497,7 +497,7 @@ describe('worker pipeline (e2e, real BullMQ + real Redis + real Postgres)', () =
     });
 
     const reconciler = app.get(StartupReconciler, { strict: false });
-    await reconciler.onApplicationBootstrap();
+    await reconciler.recover();
 
     // The run must NOT have been finalized by the reconciler (it still had a
     // PENDING cell); it reaches terminal ONLY because the re-enqueued job was

@@ -54,6 +54,7 @@ import {
 } from './eval-cell-queue.service.js';
 import { EVAL_CELL_TIMEOUT_MS } from '../llmMcpClient/cell-timeout.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
+import { closeWorker } from '../shared/close-worker.js';
 import { createSampledErrorLogger } from '../shared/queue-error-logger.js';
 
 // EVALCELLWORK-1-2: single-source the PROVIDER_AUTH_FAIL error code so the
@@ -103,10 +104,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
   // error (any Redis blip) throws synchronously — 'error' with zero
   // listeners is Node's EventEmitter contract — and kills the whole process.
   // Wired via @OnWorkerEvent below (not an onModuleInit hook poking
-  // `this.worker`): `this.worker` only becomes valid once BullExplorer's own
-  // onModuleInit constructs it, and cross-provider onModuleInit ordering is
-  // not guaranteed, whereas @OnWorkerEvent is registered by BullExplorer in
-  // the same pass that constructs the worker. `this.constructor.name`
+  // `this.worker`): `this.worker` only becomes valid once StartupReconciler has
+  // the workers registered, whereas @OnWorkerEvent is registered by
+  // BullExplorer in the same pass that constructs the worker. `this.constructor.name`
   // resolves to the actual per-provider subclass (EvalCellAnthropicWorker,
   // EvalCellOpenAIWorker, ...) so sampled counts/logs stay per-queue.
   private readonly logWorkerError = createSampledErrorLogger(
@@ -144,7 +144,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
    * path — not just a full app shutdown.
    */
   async onModuleDestroy(): Promise<void> {
-    await this.worker.close();
+    await closeWorker(this);
   }
 
   async process(job: Job<CellJobPayload>): Promise<void> {

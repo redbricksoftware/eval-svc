@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { StartupReconciler } from './startup-reconciler.service.js';
+import type { BullRegistrar } from '@nestjs/bullmq';
 import type { DataSource, EntityManager } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import type { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
@@ -32,6 +33,7 @@ describe('StartupReconciler (M3)', () => {
   let runsService: RunsService;
   let emit: jest.Mock;
   let notifier: RunCompletedNotifier;
+  let register: jest.Mock;
   let errorSpy: jest.SpyInstance;
 
   beforeEach(() => {
@@ -42,6 +44,7 @@ describe('StartupReconciler (M3)', () => {
     runsService = { finalizeRuns } as unknown as RunsService;
     emit = jest.fn().mockResolvedValue(undefined);
     notifier = { emit } as unknown as RunCompletedNotifier;
+    register = jest.fn();
     // Silence (and capture) the best-effort error logs the 1-3 tests trigger.
     errorSpy = jest
       .spyOn(Logger.prototype, 'error')
@@ -51,7 +54,9 @@ describe('StartupReconciler (M3)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   function makeReconciler(ds: DataSource): StartupReconciler {
-    return new StartupReconciler(ds, queueService, runsService, notifier);
+    return new StartupReconciler(ds, queueService, runsService, notifier, {
+      register,
+    } as unknown as BullRegistrar);
   }
 
   it('ERRORS only RUNNING cells (not PENDING) and re-enqueues PENDING cells', async () => {
@@ -169,6 +174,31 @@ describe('StartupReconciler (M3)', () => {
     await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
     expect(enqueueCell).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  // A worker that runs already may have set a cell to RUNNING itself.
+  describe('the workers start after the recovery (eval-svc-005-01)', () => {
+    it('when it is done', async () => {
+      const managerQuery = jest.fn().mockResolvedValue([]);
+      emit.mockImplementation(() => {
+        expect(register).not.toHaveBeenCalled();
+        return Promise.resolve();
+      });
+      finalizeRuns.mockResolvedValue(['run-2']);
+      await makeReconciler(
+        makeDataSource(managerQuery).ds,
+      ).onApplicationBootstrap();
+      expect(emit).toHaveBeenCalled();
+      expect(register).toHaveBeenCalledTimes(1);
+    });
+
+    it('also when it failed', async () => {
+      const ds = {
+        transaction: () => Promise.reject(new Error('connection terminated')),
+      } as unknown as DataSource;
+      await makeReconciler(ds).onApplicationBootstrap();
+      expect(register).toHaveBeenCalledTimes(1);
+    });
   });
 
   // startuprecon-1-3: recovery is best-effort. A transient failure during
