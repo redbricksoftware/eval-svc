@@ -1,6 +1,7 @@
 import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
 import { EvaluatorService } from './evaluator.service.js';
+import { rubricPrompt } from '../judge/default-judge-prompt.js';
 import { JudgeService } from '../judge/judge.service.js';
 
 const mockJudge = {
@@ -230,7 +231,9 @@ describe('EvaluatorService', () => {
         expect.objectContaining({
           expected: null,
           actual: 'The invoice total is $2400.',
-          judgePromptOverride: 'Output must state the invoice amount.',
+          judgePromptOverride: rubricPrompt(
+            'Output must state the invoice amount.',
+          ),
           capturedToolName: 'eval',
         }),
       );
