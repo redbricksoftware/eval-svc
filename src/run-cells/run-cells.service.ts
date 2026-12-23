@@ -12,6 +12,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { z } from 'zod';
 import { RunCellDTO } from '@kineticflux/shared-dto/eval/run-cell.dto';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from './entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
@@ -20,6 +21,7 @@ import { RunsService } from '../runs/runs.service.js';
 import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
 import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
 // runcellsserv-1-2: the filter params come off the wire pre-validated by the
@@ -38,13 +40,18 @@ export interface ListForRunOpts {
 // (rather than blind-casting `unknown`) means snapshot drift surfaces as a clean
 // 400, not a raw TypeError/500. Only the fields these paths need:
 //   - models  → add-cell membership check (1-3)
-//   - prompts → cost-ceiling estimate for the affected model(s) (1-3 add, 1-5 rerun)
+//   - prompts, and what the judge reads → cost-ceiling estimate for the affected
+//     model(s) (1-3 add, 1-5 rerun)
 // Older/blank snapshots that predate a field parse to `[]`/`null` rather than
 // throwing (prompts are nullish; models default to []).
 const RunTestCaseSnapshotSchema = z.object({
   systemPrompt: z.string().nullish(),
   userPrompt: z.string().nullish(),
   inputData: z.string().nullish(),
+  evalType: z.nativeEnum(EvalTypeENUM).nullish(),
+  expectedJson: z.unknown().optional(),
+  expectedText: z.string().nullish(),
+  evalPrompt: z.string().nullish(),
   models: z
     .array(
       z.object({
@@ -65,6 +72,7 @@ export class RunCellsService {
     @Inject(forwardRef(() => RunsService))
     private readonly runsService: RunsService,
     private readonly costGuard: DryRunCostGuard,
+    private readonly settings: EvalSettingsService,
   ) {}
 
   /**
@@ -145,9 +153,12 @@ export class RunCellsService {
     // with a 400 and leaves no side effects.
     const run = await this.runsService.getById(cell.runId);
     const snapshot = this.parseSnapshot(cell.runId, run.testCaseSnapshot);
-    await assertRunWithinCeiling(this.costGuard, snapshot, [
-      { provider: cell.provider, modelId: cell.modelId },
-    ]);
+    await assertRunWithinCeiling(
+      this.costGuard,
+      snapshot,
+      [{ provider: cell.provider, modelId: cell.modelId }],
+      this.settings,
+    );
 
     // EVALSVC-BUG-006: only a cell already in a TERMINAL status can be
     // re-run. Without this guard, rerunning a cell that is still
@@ -280,9 +291,12 @@ export class RunCellsService {
     // Pre-flight cost ceiling for the single model being added, estimated
     // against the snapshot's prompts. Throws DryRunCostGuardError (mapped to
     // 400) before any row is written.
-    await assertRunWithinCeiling(this.costGuard, snapshot, [
-      { provider, modelId },
-    ]);
+    await assertRunWithinCeiling(
+      this.costGuard,
+      snapshot,
+      [{ provider, modelId }],
+      this.settings,
+    );
 
     const existing = await this.cells.findOne({
       where: { runId, provider, modelId },

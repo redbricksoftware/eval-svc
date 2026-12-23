@@ -6,6 +6,13 @@ export interface CostCalcInput {
   tokens: { in: number; out: number; cached?: number };
 }
 
+export interface CostEstimateInput {
+  provider: EvalProviderENUM;
+  modelId: string;
+  promptChars: number;
+  expectedOutputTokens?: number;
+}
+
 /**
  * Returns USD cost for the given token usage. Returns null when the
  * (provider, modelId) pair is unknown so the cell can persist costUsd=NULL
@@ -14,10 +21,5 @@ export interface CostCalcInput {
 export interface CostCalculator {
   calculateCost(input: CostCalcInput): Promise<number | null>;
   /** Pre-call estimate from prompt size (chars). */
-  estimateCost(input: {
-    provider: EvalProviderENUM;
-    modelId: string;
-    promptChars: number;
-    expectedOutputTokens?: number;
-  }): Promise<number | null>;
+  estimateCost(input: CostEstimateInput): Promise<number | null>;
 }

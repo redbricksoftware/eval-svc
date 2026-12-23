@@ -49,7 +49,31 @@ describe('JudgeService', () => {
     });
     expect(verdict.equivalent).toBe(true);
     expect(verdict.reasoning).toBe('identical content');
+    // eval-svc-003-07: what the caller needs to know the judge's price
+    expect(verdict.usage).toEqual({
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: expect.any(String) as string,
+      tokens: { in: 30, out: 10 },
+    });
   });
+
+  it.each([
+    ['no verdict', []],
+    ['a malformed verdict', [{ name: 'record_verdict', args: {} }]],
+  ])(
+    'says what it used although it gave %s (eval-svc-003-07)',
+    async (_, toolCalls) => {
+      const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);
+      driver.queueResponse({ toolCalls, tokens: { in: 30, out: 10 } });
+      const verdict = await build(driver).judge({
+        expected: 'a',
+        actual: 'a',
+        capturedToolName: 'noop',
+      });
+      expect(verdict.unavailable).toBe(true);
+      expect(verdict.usage?.tokens).toEqual({ in: 30, out: 10 });
+    },
+  );
 
   it('returns equivalent=false when judge driver throws (so caller treats as JUDGE_UNAVAILABLE)', async () => {
     const driver = new MockLLMDriver(EvalProviderENUM.ANTHROPIC);

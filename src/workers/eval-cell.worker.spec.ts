@@ -212,6 +212,67 @@ describe('EvalCellWorkerBase', () => {
     );
   });
 
+  describe("the judge's cost (eval-svc-003-07)", () => {
+    const usage = {
+      provider: EvalProviderENUM.OPENAI,
+      modelId: 'judge-model',
+      tokens: { in: 30, out: 10 },
+    };
+
+    async function grade(modelUsd: number | null, judgeUsd: number | null) {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValue(makeRun());
+      evaluator.evaluate.mockResolvedValueOnce({
+        status: EvalRunCellStatusENUM.PASSED,
+        judgeVerdict: { equivalent: true, reasoning: 'ok', usage },
+        diffSummary: null,
+        errorCode: null,
+      });
+      costCalc.calculateCost.mockImplementation(({ modelId }) =>
+        Promise.resolve(modelId === 'judge-model' ? judgeUsd : modelUsd),
+      );
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: JSON.stringify({ amount: 2400 }),
+        tokens: { in: 100, out: 50 },
+      });
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+      return cellsRepo.update.mock.calls.at(-1)?.[1] as {
+        costUsd: number | null;
+        errorCode: string | null;
+        tokensIn: number;
+      };
+    }
+
+    it('is part of the cost of the cell and of the run', async () => {
+      const cell = await grade(0.001, 0.02);
+      expect(costCalc.calculateCost).toHaveBeenCalledWith(usage);
+      expect(cell.costUsd).toBeCloseTo(0.021, 8);
+      expect(cell.errorCode).toBeNull();
+      // The tokens stay those of the model under test.
+      expect(cell.tokensIn).toBe(100);
+      const increment = runsRepo.query.mock.calls.find(([sql]) =>
+        String(sql).includes('"totalCostUsd"'),
+      ) as [string, unknown[]];
+      expect(increment[1][3]).toBeCloseTo(0.021, 8);
+    });
+
+    it.each([
+      ['the judge', 0.001, null, 0.001],
+      ['the model', null, 0.02, 0.02],
+    ])(
+      'says so when the price of %s is unknown and keeps the other',
+      async (_, modelUsd, judgeUsd, costUsd) => {
+        expect(await grade(modelUsd, judgeUsd)).toMatchObject({
+          costUsd,
+          errorCode: 'COST_CALC_UNAVAILABLE',
+        });
+      },
+    );
+  });
+
   it('EVALSVC-BUG-003: an ERRORED (JUDGE_UNAVAILABLE) evaluator result increments erroredCells, not failedCells', async () => {
     cellsRepo.findOne.mockResolvedValue(makeCell());
     runsRepo.findOne
