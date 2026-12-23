@@ -42,10 +42,7 @@ import {
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
-import {
-  apiKeyForProvider,
-  type EvalSettingsResolved,
-} from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,
@@ -122,21 +119,6 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     this.logWorkerError(err);
   }
 
-  // EVALCELLWORK-1-4: per-run cache of the resolved eval settings. The settings
-  // are a global singleton, but getResolved() does an uncached findOne + AES
-  // decrypt of every provider key on EVERY call — once per cell, i.e. N times
-  // per run. Cache the resolved promise keyed by runId so a run's cells share a
-  // single resolve (one read + decrypt) AND a consistent settings snapshot. The
-  // entry is evicted when the run finalizes (finalizeRun), keeping the map
-  // short-lived and forcing a re-run of the same runId to re-resolve fresh — the
-  // key is per-run precisely so one run can never serve a stale snapshot to
-  // another. A rejected resolve is dropped (not cached) so a transient failure
-  // on the first cell does not poison the whole run.
-  private readonly resolvedSettingsByRun = new Map<
-    string,
-    Promise<EvalSettingsResolved>
-  >();
-
   constructor(
     @InjectRepository(RunCellEntity)
     protected readonly cells: Repository<RunCellEntity>,
@@ -193,7 +175,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // enqueueRunFinalize is idempotent (deterministic `finalize-${runId}`
       // jobId), so re-checking costs one COUNT and can only heal.
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
       return;
     }
@@ -243,7 +225,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         });
       }
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
       return;
     }
@@ -313,9 +295,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys —
       // never log it (or a caught error's `cause`) raw; see the warning on
       // EvalSettingsService.getResolved().
-      // EVALCELLWORK-1-4: resolve once per run (shared across this run's cells),
-      // not once per cell — see resolvedSettingsByRun.
-      const resolved = await this.getResolvedSettingsForRun(runId);
+      const resolved = await this.settingsService.getResolved();
       const apiKey = apiKeyForProvider(resolved, cell.provider) ?? undefined;
       const baseUrl =
         cell.provider === EvalProviderENUM.OLLAMA
@@ -495,7 +475,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // N-1 cells in their previous terminal state without their counts being
       // re-included. The cells table is the source of truth.
       if (await this.isRunTerminal(runId)) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
     } catch (e) {
       const errorCode = e instanceof DriverError ? e.code : 'UNKNOWN_ERROR';
@@ -584,7 +564,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // Re-check finalize gate after the current cell's counter update, but only
       // if the short-circuit path didn't already enqueue it.
       if (!sliceEnqueuedFinalize && (await this.isRunTerminal(runId))) {
-        await this.finalizeRun(runId);
+        await this.queueService.enqueueRunFinalize({ runId });
       }
 
       // Reaching here means attempts are exhausted (or the error was never
@@ -690,7 +670,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
     // Re-check finalize gate once after all siblings are marked.
     if (await this.isRunTerminal(runId)) {
-      await this.finalizeRun(runId);
+      await this.queueService.enqueueRunFinalize({ runId });
       return true;
     }
     return false;
@@ -729,40 +709,6 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       fields,
     );
     return (res.affected ?? 0) > 0;
-  }
-
-  /**
-   * EVALCELLWORK-1-4: resolve the eval settings ONCE per run, memoized by runId,
-   * so every cell of a run shares a single findOne + AES-decrypt and a
-   * consistent settings snapshot instead of re-reading + re-decrypting per cell.
-   * A rejected resolve is not retained, so a transient failure on the first cell
-   * does not poison siblings/retries of the same run.
-   */
-  private getResolvedSettingsForRun(
-    runId: string,
-  ): Promise<EvalSettingsResolved> {
-    let pending = this.resolvedSettingsByRun.get(runId);
-    if (!pending) {
-      pending = this.settingsService.getResolved().catch((err: unknown) => {
-        this.resolvedSettingsByRun.delete(runId);
-        throw err;
-      });
-      this.resolvedSettingsByRun.set(runId, pending);
-    }
-    return pending;
-  }
-
-  /**
-   * Enqueue the run's finalize job and drop its cached settings snapshot. Once a
-   * run is terminal no further cell of it will run, so its per-run entry is
-   * released here (EVALCELLWORK-1-4) — this keeps resolvedSettingsByRun
-   * short-lived and forces a re-run of the same runId to re-resolve fresh
-   * settings. enqueueRunFinalize stays idempotent (deterministic jobId), so
-   * evicting first is safe.
-   */
-  private async finalizeRun(runId: string): Promise<void> {
-    this.resolvedSettingsByRun.delete(runId);
-    await this.queueService.enqueueRunFinalize({ runId });
   }
 }
 
