@@ -1,10 +1,9 @@
 // reflect-metadata MUST be the first import under ESM: the module graph is
 // evaluated in dependency order, so any decorated class imported before this
-// would lose its design:* metadata. (initTracing pulls OpenTelemetry, which
-// touches decorated providers.)
+// would lose its design:* metadata.
 import 'reflect-metadata';
-import { initTracing } from './tracing.js';
-initTracing('kf-eval-svc');
+// Tracing is started by instrument.ts, loaded with `node --import`, not here:
+// by the first statement of this file its imports have loaded already.
 
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
