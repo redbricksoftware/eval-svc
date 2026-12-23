@@ -7,6 +7,7 @@ import {
   isConnectionRefused,
 } from '../errors.js';
 import { extractOpenAIToolCalls, toOpenAITools } from '../toolTranslator.js';
+import { MAX_OUTPUT_TOKENS } from './output-budget.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 import {
   OpenAIResponseSchema,
@@ -34,6 +35,7 @@ export class OpenAIDriver implements LLMDriver {
           model: opts.modelId,
           instructions: opts.systemPrompt,
           input: opts.userPrompt,
+          max_output_tokens: MAX_OUTPUT_TOKENS,
           tools: toOpenAITools(opts.tools),
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
           // Responses API has NO top-level `seed` parameter (unlike the legacy
