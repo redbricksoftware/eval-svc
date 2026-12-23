@@ -22,6 +22,9 @@ function decryptStored(value: string | null): string | null {
   return isEncrypted(value) ? decryptKey(value) : value;
 }
 
+/** How long another process's change of the settings may go unnoticed. */
+const RESOLVED_TTL_MS = 30_000;
+
 @Injectable()
 export class EvalSettingsService {
   constructor(
@@ -29,9 +32,16 @@ export class EvalSettingsService {
     private readonly repo: Repository<EvalSettingsEntity>,
   ) {}
 
+  /** The last read of getResolved(), shared by all who ask (eval-svc-010-02). */
+  private resolved: {
+    value: Promise<EvalSettingsResolved>;
+    readAt: number;
+  } | null = null;
+
   /**
    * Returns the in-process shape (raw API keys included). Used by
-   * JudgeService and the cell worker. Throws if the singleton row hasn't
+   * JudgeService and the cell worker, for every cell, so a read and its
+   * decryption serve for RESOLVED_TTL_MS or until update(). Throws if the singleton row hasn't
    * been seeded yet — StartupSettingsSeeder should ensure it exists on
    * boot, so this throw signals a wiring bug.
    *
@@ -40,7 +50,22 @@ export class EvalSettingsService {
    * outbound Authorization header. The logger redacts keys it knows by name;
    * that is the safety net, not a reason to log them.
    */
-  async getResolved(): Promise<EvalSettingsResolved> {
+  getResolved(): Promise<EvalSettingsResolved> {
+    const now = Date.now();
+    if (this.resolved && now - this.resolved.readAt < RESOLVED_TTL_MS) {
+      return this.resolved.value;
+    }
+    const value = this.readResolved();
+    const entry = { value, readAt: now };
+    this.resolved = entry;
+    // A failure is not kept.
+    value.catch(() => {
+      if (this.resolved === entry) this.resolved = null;
+    });
+    return value;
+  }
+
+  private async readResolved(): Promise<EvalSettingsResolved> {
     const row = await this.repo.findOne({
       where: { id: EVAL_SETTINGS_SINGLETON_ID },
     });
@@ -103,6 +128,7 @@ export class EvalSettingsService {
       row.geminiApiKey = encryptKeyForStorage(patch.geminiApiKey);
     row.updatedAt = new Date();
     await this.repo.save(row);
+    this.resolved = null;
     return this.getDTO();
   }
 }

@@ -17,6 +17,7 @@ import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';
 import { DriverError } from '../llmMcpClient/errors.js';
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { EvalCellQueueService } from './eval-cell-queue.service.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 
 function makeCell(overrides = {}) {
@@ -75,8 +76,6 @@ describe('EvalCellWorkerBase', () => {
   let queueService: jest.Mocked<
     Pick<EvalCellQueueService, 'enqueueRunFinalize'>
   >;
-  // EVALCELLWORK-1-4: hoisted so tests can assert getResolved's call count
-  // (once per run, not once per cell).
   let settingsService: { getResolved: jest.Mock };
   // EVALCELLWORK-1-5(a): hoisted so a test can spy on acquire() and assert the
   // shared per-provider budget is consumed with the cell's provider.
@@ -1529,78 +1528,65 @@ describe('EvalCellWorkerBase', () => {
   // run's cells) instead of once per cell removes N-1 reads+decrypts per run and
   // gives every cell a consistent settings snapshot. The cache is keyed by runId
   // and released at finalize, so it never serves one run's snapshot to another.
-  describe('EVALCELLWORK-1-4 — settings resolved once per run', () => {
-    it('resolves a single time across all cells of one run', async () => {
-      // 2-cell run: after cell-1 only one of two cells is terminal, so the run
-      // is NOT finalized and the cached snapshot is kept for cell-2 (no second
-      // findOne + decrypt).
-      cellsRepo.findOne
-        .mockResolvedValueOnce(makeCell({ id: 'cell-1' }))
-        .mockResolvedValueOnce(makeCell({ id: 'cell-2' }));
-      runsRepo.findOne
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 0 })) // cell-1 load
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // isRunTerminal after cell-1
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 1 })) // cell-2 load
-        .mockResolvedValueOnce(makeRun({ totalCells: 2, completedCells: 2 })); // isRunTerminal after cell-2
-      cellsRepo.count
-        .mockResolvedValueOnce(1) // gate after cell-1 → not terminal (snapshot retained)
-        .mockResolvedValueOnce(2); // gate after cell-2 → terminal
-
-      for (let i = 0; i < 2; i++) {
-        mockDriver.queueResponse({
-          toolCalls: [],
-          textContent: JSON.stringify({ amount: 2400 }),
-          tokens: { in: 100, out: 50 },
-        });
-      }
-
-      await worker.process({
-        data: { cellId: 'cell-1', runId: 'run-1' },
-      } as never);
-      await worker.process({
-        data: { cellId: 'cell-2', runId: 'run-1' },
-      } as never);
-
-      // The regression guard: ONE resolve for the whole run. Pre-fix this was 2
-      // (once per cell) — reverting the per-run cache reds this exact assertion.
-      expect(settingsService.getResolved).toHaveBeenCalledTimes(1);
-    });
-
-    it('resolves independently per run — no cross-run cache leak', async () => {
-      // A 1-cell run-1 finalizes (evicting its snapshot), then a 1-cell run-2
-      // must re-resolve rather than reuse run-1's snapshot. Proves the cache is
-      // keyed by runId and released at finalize, not a process-global single value.
-      cellsRepo.findOne
-        .mockResolvedValueOnce(makeCell({ id: 'cell-1', runId: 'run-1' }))
-        .mockResolvedValueOnce(makeCell({ id: 'cell-2', runId: 'run-2' }));
-      runsRepo.findOne
-        .mockResolvedValueOnce(makeRun({ id: 'run-1', totalCells: 1 }))
-        .mockResolvedValueOnce(
-          makeRun({ id: 'run-1', totalCells: 1, completedCells: 1 }),
-        )
-        .mockResolvedValueOnce(makeRun({ id: 'run-2', totalCells: 1 }))
-        .mockResolvedValueOnce(
-          makeRun({ id: 'run-2', totalCells: 1, completedCells: 1 }),
+  describe('settings, with a worker per provider (eval-svc-010-02)', () => {
+    it('reads them once for a run and uses a corrected key at once', async () => {
+      const row = {
+        judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+        judgeModelId: 'claude-sonnet-5-6',
+        ollamaBaseUrl: null,
+        anthropicApiKey: 'wrong-key',
+        openaiApiKey: 'openai-key',
+        geminiApiKey: null,
+        updatedAt: new Date(),
+      };
+      const settingsRepo = {
+        findOne: jest.fn(() => Promise.resolve(row)),
+        save: jest.fn(() => Promise.resolve(row)),
+      };
+      const settings = new EvalSettingsService(settingsRepo as never);
+      const openaiDriver = new MockLLMDriver(EvalProviderENUM.OPENAI);
+      driverRegistry.register(EvalProviderENUM.OPENAI, openaiDriver);
+      const newWorker = () =>
+        new EvalCellWorkerBase(
+          cellsRepo as never,
+          runsRepo as never,
+          evaluator as never,
+          costCalc as never,
+          driverRegistry,
+          sseEventBus as never,
+          queueService as never,
+          settings,
+          rateLimiter,
         );
-      cellsRepo.count.mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+      const [anthropicWorker, openaiWorker] = [newWorker(), newWorker()];
+      const run = async (
+        by: EvalCellWorkerBase,
+        driver: MockLLMDriver,
+        provider: EvalProviderENUM,
+      ) => {
+        cellsRepo.findOne.mockResolvedValueOnce(makeCell({ provider }));
+        driver.queueResponse({ toolCalls: [], textContent: '{}' });
+        await by.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+        } as never);
+        return driver.invocations.at(-1)?.apiKey;
+      };
+      runsRepo.findOne.mockResolvedValue(makeRun({ totalCells: 2 }));
+      // The OpenAI cell is the last one, so its worker finalizes the run.
+      cellsRepo.count.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
 
-      for (let i = 0; i < 2; i++) {
-        mockDriver.queueResponse({
-          toolCalls: [],
-          textContent: JSON.stringify({ amount: 2400 }),
-          tokens: { in: 100, out: 50 },
-        });
-      }
+      const { ANTHROPIC, OPENAI } = EvalProviderENUM;
+      expect(await run(anthropicWorker, mockDriver, ANTHROPIC)).toBe(
+        'wrong-key',
+      );
+      expect(await run(openaiWorker, openaiDriver, OPENAI)).toBe('openai-key');
+      expect(settingsRepo.findOne).toHaveBeenCalledTimes(1);
 
-      await worker.process({
-        data: { cellId: 'cell-1', runId: 'run-1' },
-      } as never);
-      await worker.process({
-        data: { cellId: 'cell-2', runId: 'run-2' },
-      } as never);
-
-      // One resolve per distinct run — never a shared stale snapshot.
-      expect(settingsService.getResolved).toHaveBeenCalledTimes(2);
+      row.anthropicApiKey = 'right-key';
+      await settings.update({});
+      expect(await run(anthropicWorker, mockDriver, ANTHROPIC)).toBe(
+        'right-key',
+      );
     });
   });
 
