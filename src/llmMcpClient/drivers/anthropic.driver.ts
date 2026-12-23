@@ -68,7 +68,10 @@ export class AnthropicDriver implements LLMDriver {
         },
         // H6: route timeout through a composed AbortSignal so behavior is
         // uniform across drivers and not dependent on the SDK's own timeout arg.
+        // The SDK refuses a large max_tokens without streaming, unless it is told
+        // how long the call may take.
         {
+          timeout: opts.timeoutMs,
           signal: effectiveSignal({
             abortSignal: opts.abortSignal,
             timeoutMs: opts.timeoutMs,

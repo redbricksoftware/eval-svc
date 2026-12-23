@@ -9,6 +9,7 @@ import {
   fetchOllamaPinned,
   OllamaSsrfBlockedError,
 } from '../ollama-ssrf.guard.js';
+import { MAX_OUTPUT_TOKENS } from './output-budget.js';
 import { effectiveSignal, isTimeoutAbort } from './timeout.js';
 import {
   OllamaResponseSchema,
@@ -36,6 +37,7 @@ export class OllamaDriver implements LLMDriver {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           model: opts.modelId,
+          max_tokens: MAX_OUTPUT_TOKENS,
           messages: [
             { role: 'system', content: opts.systemPrompt },
             { role: 'user', content: opts.userPrompt },
