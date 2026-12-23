@@ -37,6 +37,8 @@ const PROVIDER_TO_LLM_SLUG: Record<EvalProviderENUM, string> = {
 
 const CATALOG_TTL_MS = 60 * 60 * 1000; // 1h — catalog prices change rarely.
 const FETCH_TIMEOUT_MS = 5000;
+/** After a failed fetch. Without it each lookup waits for FETCH_TIMEOUT_MS. */
+const RETRY_AFTER_MS = 60_000;
 
 /** Defensive parse of the slice of token-svc's response we actually read. */
 const CatalogModelsResponseSchema = z.object({
@@ -117,6 +119,8 @@ export class TokenSvcRatesClient {
   private readonly baseUrl: string;
   private readonly adminKey: string;
   private readonly cache = new Map<EvalProviderENUM, ProviderCatalogCache>();
+  /** When the last fetch for a provider failed (eval-svc-002-04). */
+  private readonly failedAt = new Map<EvalProviderENUM, number>();
   /**
    * eval-svc-02-F6: in-flight fetch dedupe. When several cells in a slice miss
    * the cache for the same provider concurrently (cold start / TTL boundary),
@@ -174,6 +178,10 @@ export class TokenSvcRatesClient {
     if (cached && Date.now() - cached.fetchedAt < CATALOG_TTL_MS) {
       return cached.models;
     }
+    const failedAt = this.failedAt.get(provider);
+    if (failedAt !== undefined && Date.now() - failedAt < RETRY_AFTER_MS) {
+      return cached?.models ?? null;
+    }
 
     // eval-svc-02-F6: if a fetch for this provider is already in flight, await
     // it instead of issuing a second authenticated GET.
@@ -195,10 +203,12 @@ export class TokenSvcRatesClient {
     try {
       const models = await fetchPromise;
       this.cache.set(provider, { models, fetchedAt: Date.now() });
+      this.failedAt.delete(provider);
       return models;
     } catch (e) {
       // Serve the last-known-good cache through a transient token-svc outage
       // rather than dropping everything. Only with no prior cache → null.
+      this.failedAt.set(provider, Date.now());
       this.log.warn(
         `token-svc catalog fetch failed for ${provider}: ${(e as Error).message}`,
       );
