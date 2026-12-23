@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BullRegistrar } from '@nestjs/bullmq';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
@@ -59,8 +60,9 @@ interface PendingCellRow {
  * idempotent); the enqueue and SSE loops isolate each item so one bad row can't
  * starve the rest.
  *
- * The reconciler runs BEFORE workers process new jobs (OnApplicationBootstrap
- * fires before BullMQ registers worker handlers — fires once per process).
+ * The workers start only when it is done, whatever came of it, so a RUNNING cell
+ * it finds is never one they work on (eval-svc-005-01). EvalQueueModule turns
+ * off their own start.
  */
 @Injectable()
 export class StartupReconciler implements OnApplicationBootstrap {
@@ -72,9 +74,16 @@ export class StartupReconciler implements OnApplicationBootstrap {
     private readonly queueService: EvalCellQueueService,
     private readonly runsService: RunsService,
     private readonly notifier: RunCompletedNotifier,
+    private readonly bullRegistrar: BullRegistrar,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    await this.recover();
+    this.bullRegistrar.register();
+  }
+
+  /** Never rejects. */
+  async recover(): Promise<void> {
     // startuprecon-1-3: recovery is best-effort. A transient DB/Redis failure
     // here must NOT reject the bootstrap hook (NestJS would abort app.init()
     // and the service would refuse to boot). Log and continue — a later restart

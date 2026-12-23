@@ -1605,6 +1605,10 @@ describe('EvalCellWorkerBase', () => {
 
       expect(close).toHaveBeenCalledTimes(1);
     });
+
+    it('has nothing to close when the boot failed before the start (eval-svc-005-01)', async () => {
+      await expect(worker.onModuleDestroy()).resolves.toBeUndefined();
+    });
   });
 
   // RES-EVAL-1: the worker's underlying BullMQ Worker re-emits its ioredis

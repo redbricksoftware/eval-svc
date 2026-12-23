@@ -1,5 +1,14 @@
 import type { ConfigService } from '@nestjs/config';
-import { buildBullRootConfig, CELL_JOB_DEFAULTS } from './eval-queue.module.js';
+import type { DynamicModule } from '@nestjs/common';
+import { MODULE_METADATA } from '@nestjs/common/constants.js';
+import {
+  buildBullRootConfig,
+  CELL_JOB_DEFAULTS,
+  EvalQueueModule,
+} from './eval-queue.module.js';
+
+// Not exported by the package, see bull.constants.js of @nestjs/bullmq.
+const BULL_EXTRA_OPTIONS_TOKEN = 'BULLMQ_EXTRA_OPTIONS';
 
 /** Minimal ConfigService stub returning whatever env-like map is given. */
 function fakeConfig(values: Record<string, string | undefined>): ConfigService {
@@ -67,5 +76,16 @@ describe('CELL_JOB_DEFAULTS retention (H2)', () => {
       count: 1000,
     });
     expect(CELL_JOB_DEFAULTS.removeOnFail).toEqual({ age: 86400 });
+  });
+
+  it('leaves the start of the workers to the StartupReconciler (eval-svc-005-01)', () => {
+    const imports = Reflect.getMetadata(
+      MODULE_METADATA.IMPORTS,
+      EvalQueueModule,
+    ) as DynamicModule[];
+    expect(imports.flatMap((module) => module.providers ?? [])).toContainEqual({
+      provide: BULL_EXTRA_OPTIONS_TOKEN,
+      useValue: { manualRegistration: true },
+    });
   });
 });
