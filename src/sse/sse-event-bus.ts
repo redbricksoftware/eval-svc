@@ -156,7 +156,9 @@ export class SseEventBus implements OnModuleDestroy {
       // normal (non-error) completion — identical in shape to a client
       // disconnecting — so it flows through the same teardown below, which
       // decrements the subscriber count and evicts the Subject when this was
-      // the last one. The client's snapshot-on-connect path covers reconnect.
+      // the last one. A client that has not seen run.completed must take a clean
+      // end for a lost stream and connect again, as eval-svc-ui does; it then
+      // gets the snapshot (eval-svc-008-01).
       const maxLifetimeSub = maxLifetime$.subscribe(() => {
         this.log.debug(
           `[SSE] max stream lifetime (${SSE_MAX_STREAM_MS}ms) reached, force-closing runId=${runId}`,
@@ -253,6 +255,7 @@ export class SseEventBus implements OnModuleDestroy {
     }
   }
 
+  // A clean end without run.completed, see maxLifetimeSub.
   onModuleDestroy(): void {
     for (const subject of this.subjects.values()) {
       subject.complete();
