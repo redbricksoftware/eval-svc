@@ -27,7 +27,11 @@ import {
   EVALUATOR_ERROR_CODE,
   truncationErrorCodeForFinishReason,
 } from '../evaluator/evaluator-error-codes.js';
-import type { CostCalculator } from '../costCalculator/cost-calculator.interface.js';
+import type {
+  CostCalcInput,
+  CostCalculator,
+} from '../costCalculator/cost-calculator.interface.js';
+import type { JudgeVerdict } from '../judge/judge.service.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import {
@@ -361,7 +365,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
 
       // 4. Evaluate
       let status: EvalRunCellStatusENUM;
-      let judgeVerdict: unknown = null;
+      let judgeVerdict: JudgeVerdict | null = null;
       let diffSummary: unknown = null;
       let errorCode: string | null = parseError;
 
@@ -403,28 +407,27 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         }
       }
 
-      // 5. Compute cost
-      let costUsd: number | null = null;
-      try {
-        costUsd = await this.costCalc.calculateCost({
+      // 5. Compute cost: the model's call and the judge's (eval-svc-003-07).
+      const calls: CostCalcInput[] = [
+        {
           provider: cell.provider,
           modelId: cell.modelId,
-          tokens: {
-            in: result.tokens.in,
-            out: result.tokens.out,
-          },
-        });
-      } catch {
-        errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
-      }
-      // EVALSVC-BUG-018: the CostCalculator contract says a RESOLVED null (an
-      // unknown provider/model rate) must also persist costUsd=NULL WITH
-      // errorCode COST_CALC_UNAVAILABLE — previously only the throw branch above
-      // set it, so a resolved null slipped through with no per-cell signal and
-      // silently under-counted run totalCostUsd. Ollama is local/free (rateFor
-      // returns an explicit $0, never null), so exclude it defensively.
-      if (costUsd === null && cell.provider !== EvalProviderENUM.OLLAMA) {
-        errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
+          tokens: { in: result.tokens.in, out: result.tokens.out },
+        },
+      ];
+      if (judgeVerdict?.usage) calls.push(judgeVerdict.usage);
+
+      let costUsd: number | null = null;
+      for (const call of calls) {
+        const usd = await this.costCalc.calculateCost(call).catch(() => null);
+        if (usd !== null) {
+          costUsd = (costUsd ?? 0) + usd;
+        } else if (call.provider !== EvalProviderENUM.OLLAMA) {
+          // EVALSVC-BUG-018: an unknown price is said per cell, or the run's
+          // totalCostUsd would be too low without a word. A known part is kept.
+          // Ollama is local/free, so exclude it defensively.
+          errorCode = errorCode ?? 'COST_CALC_UNAVAILABLE';
+        }
       }
 
       // 6. Persist cell.

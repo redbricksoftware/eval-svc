@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import type { CostCalcInput } from '../costCalculator/cost-calculator.interface.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError, isRetriable } from '../llmMcpClient/errors.js';
 import type {
@@ -35,6 +36,8 @@ export interface JudgeVerdict {
    * `reasoning` string prefix. `reasoning` stays human-readable for display.
    */
   unavailable?: boolean;
+  /** What the call used, so that its price is known; none if it failed. */
+  usage?: CostCalcInput;
 }
 
 // L10: the judge's record_verdict args are model-supplied and must be strictly
@@ -118,6 +121,11 @@ export class JudgeService {
         temperature: JUDGE_TEMPERATURE,
         seed: JUDGE_SEED,
       });
+      const usage: CostCalcInput = {
+        provider,
+        modelId,
+        tokens: { in: result.tokens.in, out: result.tokens.out },
+      };
       const call = result.toolCalls[0];
       if (!call || call.name !== 'record_verdict') {
         // eval-svc-02-F2: a judge that emits no record_verdict call produced no
@@ -130,6 +138,7 @@ export class JudgeService {
           unavailable: true,
           reasoning:
             'JUDGE_UNAVAILABLE (NO_VERDICT): judge did not call record_verdict',
+          usage,
         };
       }
       // L10: strictly validate the verdict args. A non-boolean `equivalent`
@@ -143,11 +152,13 @@ export class JudgeService {
           reasoning: `JUDGE_UNAVAILABLE (MALFORMED_VERDICT): record_verdict args failed validation: ${parsed.error.issues
             .map((i) => i.message)
             .join('; ')}`,
+          usage,
         };
       }
       return {
         equivalent: parsed.data.equivalent,
         reasoning: parsed.data.reasoning,
+        usage,
       };
     } catch (e) {
       const code = e instanceof DriverError ? e.code : 'UNKNOWN';

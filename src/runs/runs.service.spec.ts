@@ -69,6 +69,7 @@ describe('RunsService', () => {
   let queueService: jest.Mocked<
     Pick<EvalCellQueueService, 'enqueueCell' | 'removeFinalizeJob'>
   >;
+  let settingsService: { getDTO: jest.Mock };
   let costGuard: jest.Mocked<
     Pick<DryRunCostGuard, 'assertEstimateUnderCeiling'>
   >;
@@ -123,6 +124,12 @@ describe('RunsService', () => {
       enqueueCell: jest.fn().mockResolvedValue(undefined),
       removeFinalizeJob: jest.fn().mockResolvedValue(undefined),
     };
+    settingsService = {
+      getDTO: jest.fn().mockResolvedValue({
+        judgeModelProvider: EvalProviderENUM.OPENAI,
+        judgeModelId: 'judge-model',
+      }),
+    };
     costGuard = {
       assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
     };
@@ -133,6 +140,7 @@ describe('RunsService', () => {
       testCasesService as never,
       queueService as never,
       costGuard as never,
+      settingsService as never,
     );
   });
 
@@ -156,6 +164,20 @@ describe('RunsService', () => {
       await service.createForTestCase('tc-1', 'user-1');
       // makeTestCase() has 2 models
       expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
+    });
+
+    it('counts the judge with each model (eval-svc-002-02)', async () => {
+      testCasesService.findById.mockResolvedValue({
+        ...makeTestCase(),
+        evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+        evalPrompt: 'Names may differ in case.',
+      } as never);
+      await service.createForTestCase('tc-1', 'user-1');
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+        expect.objectContaining({ modelId: 'gpt-4' }),
+        expect.objectContaining({ modelId: 'judge-model' }),
+      );
     });
 
     it('refuses to persist when the estimate exceeds the hard ceiling', async () => {

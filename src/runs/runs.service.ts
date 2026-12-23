@@ -16,6 +16,7 @@ import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { DryRunCostGuard } from '../costCalculator/dry-run-cost-guard.js';
 import { assertRunWithinCeiling } from '../costCalculator/estimate-run-cost.js';
+import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
 
 export interface PageResult<T> {
@@ -38,6 +39,7 @@ export class RunsService {
     private readonly testCasesService: TestCasesService,
     private readonly queueService: EvalCellQueueService,
     private readonly costGuard: DryRunCostGuard,
+    private readonly settings: EvalSettingsService,
   ) {}
 
   async createForTestCase(
@@ -49,7 +51,12 @@ export class RunsService {
     // Pre-flight cost ceiling: refuse the whole run before persisting anything
     // if any model's estimated cost exceeds EVAL_HARD_CEILING_MAX_USD. Throws
     // DryRunCostGuardError (mapped to 400 by the controller layer).
-    await assertRunWithinCeiling(this.costGuard, testCase, testCase.models);
+    await assertRunWithinCeiling(
+      this.costGuard,
+      testCase,
+      testCase.models,
+      this.settings,
+    );
 
     const runId = uuidv7();
     const now = new Date();

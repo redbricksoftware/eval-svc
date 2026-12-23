@@ -6,6 +6,7 @@ import {
 import { QueryFailedError } from 'typeorm';
 import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
 import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
 import { RunCellsService } from './run-cells.service.js';
 import { DryRunCostGuardError } from '../costCalculator/dry-run-cost-guard.js';
 
@@ -73,6 +74,7 @@ describe('RunCellsService', () => {
     getById: jest.Mock;
     resetForRerun: jest.Mock;
   };
+  let settingsService: { getDTO: jest.Mock };
   let costGuard: { assertEstimateUnderCeiling: jest.Mock };
 
   beforeEach(() => {
@@ -94,6 +96,12 @@ describe('RunCellsService', () => {
       getById: jest.fn().mockResolvedValue(makeRun()),
       resetForRerun: jest.fn().mockResolvedValue(undefined),
     };
+    settingsService = {
+      getDTO: jest.fn().mockResolvedValue({
+        judgeModelProvider: EvalProviderENUM.OPENAI,
+        judgeModelId: 'judge-model',
+      }),
+    };
     costGuard = {
       assertEstimateUnderCeiling: jest.fn().mockResolvedValue(undefined),
     };
@@ -105,6 +113,7 @@ describe('RunCellsService', () => {
       queueService as never,
       runsService as never,
       costGuard as never,
+      settingsService as never,
     );
   });
 
@@ -636,6 +645,23 @@ describe('RunCellsService', () => {
           }),
         );
       });
+    });
+
+    it('counts the judge of the snapshot (eval-svc-002-02)', async () => {
+      cellsRepo.findOne.mockResolvedValue(
+        makeCell({ status: EvalRunCellStatusENUM.PASSED }),
+      );
+      cellsRepo.query.mockResolvedValue([[{ id: 'cell-1' }], 1]);
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: { ...snapshot([]), evalType: EvalTypeENUM.RUBRIC },
+        }),
+      );
+      await service.rerun('cell-1', 'run-1');
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+        expect.objectContaining({ modelId: 'claude-3' }),
+        expect.objectContaining({ modelId: 'judge-model' }),
+      );
     });
 
     it('throws NotFoundException (not a TypeError) when the post-rerun re-read is null (runcellsserv-1-6)', async () => {
