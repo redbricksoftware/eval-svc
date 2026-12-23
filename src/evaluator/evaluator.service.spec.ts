@@ -93,6 +93,21 @@ describe('EvaluatorService', () => {
       });
       expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
     });
+
+    it.each([['none'], [null], [[{ foo: 1 }]]])(
+      'fails when a list of objects is replaced by %j (eval-svc-002-01)',
+      async (items) => {
+        const result = await service.evaluate({
+          evalType: EvalTypeENUM.JSON_SCHEMA_ONLY,
+          expectedJson: { items: [{ sku: 'A', qty: 1 }] },
+          capturedJson: { items },
+          capturedOutput: null,
+          expectedText: null,
+          evalPrompt: null,
+        });
+        expect(result.status).toBe(EvalRunCellStatusENUM.FAILED);
+      },
+    );
   });
 
   describe('JSON_REQUIRED_EXACT', () => {
