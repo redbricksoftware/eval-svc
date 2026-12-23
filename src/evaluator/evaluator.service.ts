@@ -6,6 +6,7 @@ import { JudgeService, JudgeVerdict } from '../judge/judge.service.js';
 import {
   DEFAULT_RUBRIC_PROMPT,
   DEFAULT_TEXT_CLOSE_PROMPT,
+  rubricPrompt,
 } from '../judge/default-judge-prompt.js';
 import { isPlainObject, jsonDeepEqual } from './json-deep-equal.js';
 import { jsonShapeDiff, ShapeDiffResult } from './json-shape-diff.js';
@@ -248,8 +249,8 @@ export class EvaluatorService {
   /**
    * RUBRIC (H15) — grade the text output against a checklist of requirements.
    * There is no gold reference, so `expected` is null; the operator's evalPrompt
-   * (the requirements) drives the judge. `DEFAULT_RUBRIC_PROMPT` is the default
-   * framing if no evalPrompt is supplied (the invariant requires one for RUBRIC,
+   * (the requirements) drives the judge, with the framing that says when they
+   * pass. `DEFAULT_RUBRIC_PROMPT` is that framing alone, if no evalPrompt is supplied (the invariant requires one for RUBRIC,
    * so this fallback is defensive).
    */
   private async rubric(
@@ -262,7 +263,7 @@ export class EvaluatorService {
       actual: capturedOutput,
       capturedToolName: 'eval',
       judgePromptOverride: hasContent(evalPrompt)
-        ? evalPrompt
+        ? rubricPrompt(evalPrompt)
         : DEFAULT_RUBRIC_PROMPT,
     });
     return this.verdictResult(verdict);
