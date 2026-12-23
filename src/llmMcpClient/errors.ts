@@ -27,6 +27,21 @@ export type DriverErrorCode =
   | 'CONNECTION_REFUSED'
   | 'SSRF_BLOCKED';
 
+/**
+ * Errors after which the same call may succeed (spec §13.1). PROVIDER_AUTH_FAIL
+ * is none of them: it short-circuits the slice instead.
+ */
+const RETRIABLE_CODES: ReadonlySet<DriverErrorCode> = new Set<DriverErrorCode>([
+  'PROVIDER_RATE_LIMIT',
+  'PROVIDER_TIMEOUT',
+  'PROVIDER_5XX',
+  'CONNECTION_REFUSED',
+  'MCP_SESSION_LOST',
+]);
+
+export const isRetriable = (e: unknown): boolean =>
+  e instanceof DriverError && RETRIABLE_CODES.has(e.code);
+
 export class DriverError extends Error {
   constructor(
     public readonly code: DriverErrorCode,
