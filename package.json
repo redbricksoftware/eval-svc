@@ -5,7 +5,7 @@
   "description": "Standalone LLM evaluation service",
   "author": "",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "scripts": {
     "hooks:install": "git config core.hooksPath .githooks",
     "build": "nest build",
