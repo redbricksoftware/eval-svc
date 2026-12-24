@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 /**
  * Whether a provider/model rejects (or deprecates-with-400) the sampling

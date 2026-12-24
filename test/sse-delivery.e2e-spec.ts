@@ -8,7 +8,7 @@ import { evalDataSource } from '../src/data-source.js';
 import { SseEventBus } from '../src/sse/sse-event-bus.js';
 import { SSE_EVENT } from '../src/sse/sse-event-names.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 /**
  * M14 — SSE delivery end-to-end. The project's SSE wire-format history (memory:

@@ -8,8 +8,8 @@ import { McpServerService } from '../src/llmMcpClient/mcpServer/mcp-server.servi
 import { McpSessionRegistry } from '../src/llmMcpClient/mcpServer/mcp-session.registry.js';
 import { DriverError } from '../src/llmMcpClient/errors.js';
 import { resetTestDb } from './bootstrap-test-app.js';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 describe('CellLoop end-to-end', () => {
   let app: INestApplication;

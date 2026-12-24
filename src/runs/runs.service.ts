@@ -7,10 +7,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 import { v7 as uuidv7, validate as uuidValidate } from 'uuid';
-import { RunDTO } from '@redbricksoftware/eval-svc-shared-dto/eval/run.dto';
-import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-kind.enum';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { RunDTO } from '../dto/run.dto.js';
+import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { RunEntity } from './entities/run.entity.js';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { TestCasesService } from '../test-cases/test-cases.service.js';

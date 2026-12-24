@@ -1,5 +1,5 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 /**
  * Singleton row holding platform-wide eval configuration: judge model +

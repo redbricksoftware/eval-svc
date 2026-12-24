@@ -1,9 +1,9 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import {
   EvalDriverResultDTO,
   EvalDriverTokensDTO,
   EvalToolCallDTO,
-} from '@redbricksoftware/eval-svc-shared-dto/eval/eval-driver.dto';
+} from '../dto/eval-driver.dto.js';
 
 /**
  * MCP tool definition as surfaced via tools/list. Matches the JSON-Schema

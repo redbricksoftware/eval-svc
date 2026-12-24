@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import type { LLMDriver } from '../types.js';
 import { AnthropicDriver } from './anthropic.driver.js';
 import { GeminiDriver } from './gemini.driver.js';

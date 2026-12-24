@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
-import { EvalErrorCodeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/evalErrorCode.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalErrorCodeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import {
   JudgeRequest,
   JudgeService,

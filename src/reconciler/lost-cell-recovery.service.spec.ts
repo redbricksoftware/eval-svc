@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { LostCellRecovery } from './lost-cell-recovery.service.js';
 
 describe('LostCellRecovery (eval-svc-012-05)', () => {

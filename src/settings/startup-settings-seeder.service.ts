@@ -1,8 +1,8 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EVAL_SETTINGS_SINGLETON_ID } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EVAL_SETTINGS_SINGLETON_ID } from '../dto/eval-settings.dto.js';
 import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
 import { encryptKeyForStorage } from './crypto/eval-key-crypto.js';
 

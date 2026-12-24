@@ -14,10 +14,10 @@ import {
 import { validate as uuidValidate } from 'uuid';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable, finalize, tap } from 'rxjs';
-import { CreateCellOnRunDTO } from '@redbricksoftware/eval-svc-shared-dto/eval/create-cell-on-run.dto';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { CreateCellOnRunDTO } from '../dto/create-cell-on-run.dto.js';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { RunsService } from './runs.service.js';
 import { RunCellsService } from '../run-cells/run-cells.service.js';
 import { SseEventBus, type SseEvent } from '../sse/sse-event-bus.js';

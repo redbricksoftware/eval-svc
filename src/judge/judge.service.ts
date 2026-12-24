@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { apiKeyForProvider } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { apiKeyForProvider } from '../dto/eval-settings.dto.js';
 import type { CostCalcInput } from '../costCalculator/cost-calculator.interface.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { DriverError, isRetriable } from '../llmMcpClient/errors.js';

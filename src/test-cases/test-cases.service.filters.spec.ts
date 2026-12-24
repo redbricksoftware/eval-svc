@@ -4,7 +4,7 @@
  * Verifies Issue 2 fix: `search` and `evalType` query params are applied.
  */
 import { FindOperator, FindOptionsWhere, Repository } from 'typeorm';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { TestCasesService } from './test-cases.service.js';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 

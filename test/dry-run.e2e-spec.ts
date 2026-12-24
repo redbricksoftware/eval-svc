@@ -10,9 +10,9 @@ import { EvalCellQueueService } from '../src/workers/eval-cell-queue.service.js'
 import { resetTestDb } from './bootstrap-test-app.js';
 import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 // Guard against running against the wrong DB. evalDataSource resolves DB_NAME
 // at import time, so process.env assignments inside beforeAll are too late.

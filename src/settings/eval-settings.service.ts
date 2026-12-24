@@ -6,7 +6,7 @@ import {
   UpdateEvalSettingsDTO,
   EvalSettingsResolved,
   EVAL_SETTINGS_SINGLETON_ID,
-} from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
+} from '../dto/eval-settings.dto.js';
 import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
 import {
   encryptKeyForStorage,

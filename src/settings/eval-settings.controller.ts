@@ -3,7 +3,7 @@ import { ApiOperation, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import {
   EvalSettingsDTO,
   UpdateEvalSettingsDTO,
-} from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
+} from '../dto/eval-settings.dto.js';
 import { InternalGuard } from '../guards/internal.guard.js';
 import { EvalSettingsService } from './eval-settings.service.js';
 

@@ -2,10 +2,10 @@ import { QUEUE_WAIT_MS } from '../workers/queue-wait.js';
 import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
-import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-kind.enum';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { RunsService } from './runs.service.js';
 import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
@@ -38,16 +38,19 @@ function makeRunEntity(overrides: Record<string, unknown> = {}) {
 const makeTestCase = () => ({
   id: 'tc-1',
   name: 'my-test',
+  description: null,
   systemPrompt: 'sp',
   userPrompt: 'up',
   inputData: 'id',
   evalType: EvalTypeENUM.JSON_EXACT,
   expectedJson: { a: 1 },
+  expectedText: null,
   evalPrompt: null,
   models: [
     { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
     { provider: EvalProviderENUM.OPENAI, modelId: 'gpt-4' },
   ],
+  fieldOverrides: null,
   tags: [],
   enabled: true,
   createdBy: null,
@@ -172,7 +175,7 @@ describe('RunsService', () => {
         ...makeTestCase(),
         evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
         evalPrompt: 'Names may differ in case.',
-      } as never);
+      });
       await service.createForTestCase('tc-1', 'user-1');
       expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledTimes(2);
       expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
@@ -186,7 +189,7 @@ describe('RunsService', () => {
         ...makeTestCase(),
         evalType: EvalTypeENUM.RUBRIC,
         evalPrompt: 'Is polite.',
-      } as never);
+      });
       await service.createForTestCase('tc-1', 'user-1');
       expect(settingsService.getDTO).toHaveBeenCalledTimes(1);
       expect(mockManager.save).toHaveBeenCalledWith(

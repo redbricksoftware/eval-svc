@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-eval_svc}
+    ports:
+      - '5432:5432'
+    volumes:
+      - eval_svc_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-eval_svc}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  eval-svc:
+    build: .
+    ports:
+      - '${PORT:-3002}:3002'
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: '3002'
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-eval_svc}
+      REDIS_HOST: redis
+      REDIS_PORT: '6379'
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      BULL_PREFIX: ${BULL_PREFIX:-eval-svc}
+      EVAL_ENCRYPTION_KEY: ${EVAL_ENCRYPTION_KEY:?Set EVAL_ENCRYPTION_KEY (openssl rand -hex 32)}
+      EVAL_INTERNAL_TOKEN: ${EVAL_INTERNAL_TOKEN:?Set EVAL_INTERNAL_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      JUDGE_MODEL_PROVIDER: ${JUDGE_MODEL_PROVIDER:-ANTHROPIC}
+      JUDGE_MODEL_ID: ${JUDGE_MODEL_ID:-claude-sonnet-5-6}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  eval_svc_pg:

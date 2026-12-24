@@ -1,5 +1,5 @@
 import nock from 'nock';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import type { DriverInvokeOpts } from '../types.js';
 
 const ORIGINAL = process.env.EVAL_MAX_OUTPUT_TOKENS;

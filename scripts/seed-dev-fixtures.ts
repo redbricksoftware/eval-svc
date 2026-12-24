@@ -10,8 +10,8 @@
 import 'reflect-metadata';
 import { evalDataSource } from '../src/data-source.js';
 import { TestCaseEntity } from '../src/test-cases/entities/test-case.entity.js';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 const CANONICAL_TEST_CASE_ID = '019e507e-bc3b-7057-bfe7-3e5384d0a96a';
 const TEXT_CLOSE_TEST_CASE_ID = '019e507e-bc3b-7057-bfe7-3e5384d0a96b';

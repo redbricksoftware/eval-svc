@@ -1,5 +1,5 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import {
   DryRunCostGuard,
   DryRunCostGuardError,

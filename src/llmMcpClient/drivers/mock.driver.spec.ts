@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { MockLLMDriver } from './mock.driver.js';
 import { DriverError } from '../errors.js';
 

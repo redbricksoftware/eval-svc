@@ -18,8 +18,8 @@ import {
   TestCaseDTO,
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
-} from '@redbricksoftware/eval-svc-shared-dto/eval/test-case.dto';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+} from '../dto/test-case.dto.js';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 import {
   validateTestCaseInvariants,

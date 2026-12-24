@@ -1,5 +1,5 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EVAL_SETTINGS_SINGLETON_ID } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EVAL_SETTINGS_SINGLETON_ID } from '../dto/eval-settings.dto.js';
 import { StartupSettingsSeeder } from './startup-settings-seeder.service.js';
 
 /**
