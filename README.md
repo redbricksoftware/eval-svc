@@ -19,8 +19,9 @@ an expected result, and persists per-cell results, token usage, and cost.
 ## Standalone & External Use
 
 This service is **fully standalone and domain-agnostic** — it has zero
-KineticFlux package or domain dependencies and ships with a `Dockerfile` and
-`docker-compose.yml`.
+KineticFlux package or domain dependencies and ships with a `Dockerfile`,
+`docker-compose.yml`, and a prebuilt multi-arch container image at
+`ghcr.io/redbricksoftware/eval-svc:latest` (`linux/amd64` + `linux/arm64`).
 
 See **[`STANDALONE.md`](./STANDALONE.md)** for the complete setup guide:
 Docker quickstart, infrastructure & env vars, using

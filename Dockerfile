@@ -1,20 +1,26 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 
+# Required for git-URL dependencies (e.g. github:redbricksoftware/eval-svc-sdk).
+RUN apk add --no-cache git
+
 COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY nest-cli.json tsconfig.json tsconfig.build.json ./
 COPY src ./src
-RUN npm run build
+RUN npm run build && npm prune --omit=dev && npm cache clean --force
 
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+LABEL org.opencontainers.image.source="https://github.com/redbricksoftware/eval-svc"
+LABEL org.opencontainers.image.description="Standalone LLM evaluation service"
+LABEL org.opencontainers.image.licenses="MIT"
 
+COPY package.json ./
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
 USER node

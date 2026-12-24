@@ -71,6 +71,14 @@ Read **once** on initial install when the singleton `eval_settings` row does not
 
 ### Docker Quickstart
 
+Pull the prebuilt multi-arch image (`linux/amd64` + `linux/arm64`) from GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/redbricksoftware/eval-svc:latest
+```
+
+Or build and run the full stack locally with Postgres and Redis:
+
 ```bash
 export EVAL_ENCRYPTION_KEY=$(openssl rand -hex 32)
 export EVAL_INTERNAL_TOKEN=$(openssl rand -hex 32)
