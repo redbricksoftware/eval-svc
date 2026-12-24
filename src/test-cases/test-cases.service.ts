@@ -18,8 +18,8 @@ import {
   TestCaseDTO,
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
-} from '@kineticflux/shared-dto/eval/test-case.dto';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+} from '@redbricksoftware/eval-svc-shared-dto/eval/test-case.dto';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 import {
   validateTestCaseInvariants,

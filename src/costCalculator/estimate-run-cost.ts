@@ -1,5 +1,5 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
 import { usesJudge } from '../evaluator/eval-type.util.js';
 import type { EvalSettingsService } from '../settings/eval-settings.service.js';
 import type { CostEstimateInput } from './cost-calculator.interface.js';

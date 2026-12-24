@@ -1,4 +1,4 @@
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
 
 /**
  * Eval types whose output is free-form TEXT (judged by an LLM), not JSON.

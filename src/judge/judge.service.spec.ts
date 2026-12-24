@@ -1,4 +1,4 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import { JudgeService } from './judge.service.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
 import { MockLLMDriver } from '../llmMcpClient/drivers/mock.driver.js';

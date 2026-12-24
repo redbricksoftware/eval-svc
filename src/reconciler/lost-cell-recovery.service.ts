@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
 import { NON_TERMINAL_CELL_STATUSES } from '../run-cells/cell-status.util.js';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunsService } from '../runs/runs.service.js';

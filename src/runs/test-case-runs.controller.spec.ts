@@ -97,7 +97,10 @@ describe('TestCaseRunsController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', ()
     });
 
     it('falls back cursor to undefined when the query param is an empty string', async () => {
-      service.listForTestCase.mockResolvedValue({ items: [], nextCursor: null });
+      service.listForTestCase.mockResolvedValue({
+        items: [],
+        nextCursor: null,
+      });
 
       await controller.listRuns('tc-1', undefined, '');
 
@@ -112,9 +115,9 @@ describe('TestCaseRunsController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', ()
     // NaN. If listRuns ever reverted to `limit ? Number(limit) : undefined`,
     // this call would resolve instead of throwing.
     it('rejects a non-numeric limit instead of forwarding NaN', () => {
-      expect(() => controller.listRuns('tc-1', 'not-a-number', undefined)).toThrow(
-        'invalid limit',
-      );
+      expect(() =>
+        controller.listRuns('tc-1', 'not-a-number', undefined),
+      ).toThrow('invalid limit');
       expect(service.listForTestCase).not.toHaveBeenCalled();
     });
   });

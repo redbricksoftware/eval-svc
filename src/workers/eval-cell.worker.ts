@@ -10,10 +10,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity.js';
 import { z } from 'zod';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import {
   TERMINAL_CELL_STATUSES,
@@ -42,7 +42,7 @@ import {
 import { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
-import { apiKeyForProvider } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { apiKeyForProvider } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
 import {
   EvalCellQueueService,
   CellJobPayload,

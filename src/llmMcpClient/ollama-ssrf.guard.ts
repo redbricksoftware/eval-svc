@@ -1,7 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import * as net from 'node:net';
-import { isProductionLike } from '@kineticflux/shared-dto/env/isProductionLike';
-import { isBlockedIp } from '@kineticflux/shared-dto/network';
+import { isProductionLike } from '../shared/is-production-like.js';
+import { isBlockedIp } from '../shared/is-blocked-ip.js';
 import { Agent, fetch as undiciFetch } from 'undici';
 
 const pinnedFetch = undiciFetch as unknown as typeof fetch;

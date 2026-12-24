@@ -1,6 +1,6 @@
 import { TokenSvcCostCalculator } from './token-svc-cost-calculator.js';
 import type { TokenSvcRatesClient } from './token-svc-rates.client.js';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 
 describe('TokenSvcCostCalculator', () => {
   const getRate = jest.fn() as jest.MockedFunction<

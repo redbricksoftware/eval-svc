@@ -14,7 +14,7 @@
  * a known dev token, and unit/e2e harnesses set their own — a hard requirement
  * would only get in the way locally.
  */
-import { isProductionLike } from '@kineticflux/shared-dto/env/isProductionLike';
+import { isProductionLike } from '../shared/is-production-like.js';
 
 /**
  * True when running in a deployed environment (anything other than normalized

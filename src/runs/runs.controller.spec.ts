@@ -1,7 +1,7 @@
 import { firstValueFrom, toArray } from 'rxjs';
 import { BadRequestException } from '@nestjs/common';
 import { v7 as uuidv7 } from 'uuid';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
 import { RunsController } from './runs.controller.js';
 import type { RunsService } from './runs.service.js';
 import type { RunCellsService } from '../run-cells/run-cells.service.js';
