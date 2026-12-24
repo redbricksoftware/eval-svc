@@ -1,5 +1,5 @@
 import { ArgumentMetadata, ValidationPipe } from '@nestjs/common';
-import { UpdateEvalSettingsDTO } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { UpdateEvalSettingsDTO } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
 
 /**
  * M10: exercise `UpdateEvalSettingsDTO` through the SAME ValidationPipe config

@@ -1,5 +1,5 @@
 import type { Queue } from 'bullmq';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import {
   EvalCellQueueService,
   CELL_ADD_OPTIONS,

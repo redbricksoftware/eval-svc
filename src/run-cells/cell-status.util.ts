@@ -1,4 +1,4 @@
-import { EvalRunCellStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-cell-status.enum';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
 
 /**
  * Cell statuses that are a FINAL outcome for a cell.

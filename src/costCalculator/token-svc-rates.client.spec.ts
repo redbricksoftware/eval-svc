@@ -1,5 +1,5 @@
 import { TokenSvcRatesClient } from './token-svc-rates.client.js';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 
 /**
  * Build a token-svc `GET /v1/catalog/models` response body. Prices are

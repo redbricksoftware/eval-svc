@@ -1,4 +1,4 @@
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
 import { RunCompletedNotifier } from './run-completed-notifier.service.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
 import type { RunsService } from '../runs/runs.service.js';

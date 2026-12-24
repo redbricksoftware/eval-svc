@@ -23,7 +23,7 @@ const lookupMock =
   >();
 jest.unstable_mockModule('node:dns/promises', () => ({ lookup: lookupMock }));
 // The servers listen on 127.0.0.1, which must count as a public address here.
-jest.unstable_mockModule('@kineticflux/shared-dto/network', () => ({
+jest.unstable_mockModule('../shared/is-blocked-ip.js', () => ({
   isBlockedIp: () => false,
 }));
 const { fetchOllamaPinned } = await import('./ollama-ssrf.guard.js');

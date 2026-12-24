@@ -10,7 +10,7 @@
  * external service). Ollama is local and free — rateFor(OLLAMA, *) always
  * returns the zero-rate, so no Ollama model can be missing.
  */
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import {
   STATIC_ANTHROPIC_MODELS,
   STATIC_GEMINI_MODELS,

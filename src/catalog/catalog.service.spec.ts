@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EvalSettingsResolved } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalSettingsResolved } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
 import { CatalogService } from './catalog.service.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import type {

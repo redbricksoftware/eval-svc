@@ -1,5 +1,5 @@
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
-import { EVAL_SETTINGS_SINGLETON_ID } from '@kineticflux/shared-dto/eval/eval-settings.dto';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EVAL_SETTINGS_SINGLETON_ID } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-settings.dto';
 import { StartupSettingsSeeder } from './startup-settings-seeder.service.js';
 
 /**

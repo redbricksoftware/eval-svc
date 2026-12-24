@@ -5,7 +5,7 @@ import { EvalRunFinalizeWorker } from './eval-run-finalize.worker.js';
 import type { RunsService } from '../runs/runs.service.js';
 import type { SseEventBus } from '../sse/sse-event-bus.js';
 import { SSE_EVENT } from '../sse/sse-event-names.js';
-import { EvalRunStatusENUM } from '@kineticflux/shared-dto/enums/eval-run-status.enum';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
 import type { RunFinalizePayload } from './eval-cell-queue.service.js';
 
 /**

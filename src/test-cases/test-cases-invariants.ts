@@ -1,4 +1,4 @@
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
 // The canonical plain-object test the evaluator grades with (N6). Sharing it is
 // the point of evaluatorser-1-2: what the grader cannot compare, the writer must
 // not accept. It is a pure predicate — no NestJS, no DB.

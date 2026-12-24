@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import {
   CatalogResponseDTO,
   CatalogProviderDTO,
   CatalogModelDTO,
-} from '@kineticflux/shared-dto/eval/catalog.dto';
+} from '@redbricksoftware/eval-svc-shared-dto/eval/catalog.dto';
 import { fetchOllamaPinned } from '../llmMcpClient/ollama-ssrf.guard.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { TokenSvcRatesClient } from '../costCalculator/token-svc-rates.client.js';

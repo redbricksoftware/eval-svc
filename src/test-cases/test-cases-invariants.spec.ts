@@ -2,7 +2,7 @@ import {
   validateTestCaseInvariants,
   InvariantError,
 } from './test-cases-invariants.js';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
 
 const base = {
   name: 'x',

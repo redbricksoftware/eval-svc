@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { StartupReconciler } from './startup-reconciler.service.js';
 import type { BullRegistrar } from '@nestjs/bullmq';
 import type { DataSource, EntityManager } from 'typeorm';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 import type { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import type { RunsService } from '../runs/runs.service.js';
 import type { RunCompletedNotifier } from './run-completed-notifier.service.js';

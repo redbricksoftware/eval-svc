@@ -4,8 +4,8 @@ import * as http from 'node:http';
 import { evalDataSource } from '../src/data-source.js';
 import { bootstrapTestApp } from './bootstrap-test-app.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
-import { EvalTypeENUM } from '@kineticflux/shared-dto/enums/eval-type.enum';
-import { EvalProviderENUM } from '@kineticflux/shared-dto/enums/eval-provider.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
 
 interface TestCaseBody {
   id: string;
@@ -148,7 +148,7 @@ describe('test-cases e2e', () => {
     // CreateTestCaseDTO.name @Transform trims first, so a whitespace-only name
     // collapses to '' and @IsNotEmpty rejects it — parity with CloneTestCaseDTO
     // (H16). Now assertable here because the shared-dto dist carrying the trim is
-    // installed (`npm update @kineticflux/shared-dto`).
+    // installed (`npm update @redbricksoftware/eval-svc-shared-dto`).
     await request(app.getHttpServer() as http.Server)
       .post('/test-cases')
       .set('Authorization', INTERNAL_AUTH_HEADER)
