@@ -16,7 +16,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { RunDTO } from '@redbricksoftware/eval-svc-shared-dto/eval/run.dto';
+import { RunDTO } from '../dto/run.dto.js';
 import { RunsService } from './runs.service.js';
 import { UserIdHeaderPipe } from '../guards/user-id-header.pipe.js';
 

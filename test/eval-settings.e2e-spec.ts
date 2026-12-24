@@ -5,7 +5,7 @@ import { bootstrapTestApp } from './bootstrap-test-app.js';
 import { evalDataSource } from '../src/data-source.js';
 import { isEvalTestDbName } from './e2e-setup.js';
 import { INTERNAL_AUTH_HEADER } from './authHeader.js';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 
 /**
  * EVALSVC-TEST-005 — GET/PATCH /settings, the surface that manages encrypted

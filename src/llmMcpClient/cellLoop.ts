@@ -11,8 +11,8 @@
  * todo_and_plans/eval-svc-3-cellloop-production-wiring.md).
  */
 import { v7 as uuidv7 } from 'uuid';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
-import type { EvalRunCellDTO } from '@redbricksoftware/eval-svc-shared-dto/eval/eval-run-cell.dto';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import type { EvalRunCellDTO } from '../dto/eval-run-cell.dto.js';
 import { DriverError } from './errors.js';
 import type { LLMDriver, McpToolDef } from './types.js';
 import { McpServerService } from './mcpServer/mcp-server.service.js';

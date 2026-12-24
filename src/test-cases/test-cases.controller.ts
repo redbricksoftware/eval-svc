@@ -13,7 +13,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { parseLimitParam } from '../common/parse-limit-param.js';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-type.enum';
+import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import {
   ApiHeader,
   ApiOkResponse,
@@ -25,7 +25,7 @@ import {
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
   CloneTestCaseDTO,
-} from '@redbricksoftware/eval-svc-shared-dto/eval/test-case.dto';
+} from '../dto/test-case.dto.js';
 import { TestCasesService } from './test-cases.service.js';
 import { UserIdHeaderPipe } from '../guards/user-id-header.pipe.js';
 

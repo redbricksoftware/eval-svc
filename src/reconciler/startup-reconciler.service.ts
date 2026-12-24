@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { BullRegistrar } from '@nestjs/bullmq';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
 import { RunsService } from '../runs/runs.service.js';
 import { RunCompletedNotifier } from './run-completed-notifier.service.js';

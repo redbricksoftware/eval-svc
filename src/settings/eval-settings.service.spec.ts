@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { EvalSettingsService } from './eval-settings.service.js';
 import { encryptKey } from './crypto/eval-key-crypto.js';
 

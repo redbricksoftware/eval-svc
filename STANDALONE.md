@@ -4,14 +4,14 @@
 
 It has **zero KineticFlux domain or package dependencies**. Its companion packages are:
 
-- **Shared DTOs & enums:** `@redbricksoftware/eval-svc-shared-dto` (`github:redbricksoftware/eval-svc-shared-dto`)
+- **TypeScript SDK & proxy helpers:** `@redbricksoftware/eval-svc-sdk` (`github:redbricksoftware/eval-svc-sdk`)
 - **Admin UI & React hooks:** `@redbricksoftware/eval-svc-ui` (`github:redbricksoftware/eval-svc-ui`)
 
 ---
 
 ## 1. Evaluation Modes & Providers
 
-Supported `EvalTypeENUM` grading modes (defined in `@redbricksoftware/eval-svc-shared-dto`):
+Supported `EvalTypeENUM` grading modes (defined in `@redbricksoftware/eval-svc-sdk/types`):
 
 | Mode | Grading Method | Required Fields |
 | --- | --- | --- |
@@ -69,7 +69,17 @@ Read **once** on initial install when the singleton `eval_settings` row does not
 | `TOKEN_SVC_BASE_URL`, `TOKEN_SVC_ADMIN_KEY` | *(blank)* | Optional live catalog/pricing endpoint (see §4) |
 | `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `false` | Optional OpenTelemetry gRPC trace export |
 
-### Database Migrations & Startup
+### Docker Quickstart
+
+```bash
+export EVAL_ENCRYPTION_KEY=$(openssl rand -hex 32)
+export EVAL_INTERNAL_TOKEN=$(openssl rand -hex 32)
+docker compose up -d --build
+docker compose run --rm eval-svc node node_modules/typeorm/cli.js migration:run -d dist/data-source.js
+curl -sf http://localhost:3002/readyz
+```
+
+### Database Migrations & Startup (Local Node)
 
 ```bash
 npm install
@@ -82,7 +92,27 @@ npm run start:prod        # node --import ./dist/instrument.js dist/main.js
 
 ## 3. Host Reverse Proxy Contract (Required)
 
-`eval-svc` intentionally has **no end-user auth/RBAC** and **no CORS** (`src/main.ts`). Do **not** expose it directly to browsers. Place a thin authenticated proxy in your backend in front of it.
+`eval-svc` intentionally has **no end-user auth/RBAC** and **no CORS** (`src/main.ts`). Do **not** expose it directly to browsers.
+
+### Recommended: Use `@redbricksoftware/eval-svc-sdk/proxy`
+
+```ts
+// Express / NestJS / Fastify (raw)
+import { createNodeProxyHandler } from '@redbricksoftware/eval-svc-sdk/proxy';
+
+app.use(
+  '/admin/eval-svc',
+  requireAdmin,
+  createNodeProxyHandler({
+    baseUrl: process.env.EVAL_SVC_URL!,
+    internalToken: process.env.EVAL_INTERNAL_TOKEN!,
+    stripPrefix: '/admin/eval-svc',
+    getUserId: (req) => req.user?.id,
+  }),
+);
+```
+
+For Next.js App Router / Remix / Edge runtimes, use `createFetchProxyHandler` from `@redbricksoftware/eval-svc-sdk/proxy`. For backend scripts or CI eval gates, use `createEvalSvcClient` from `@redbricksoftware/eval-svc-sdk`.
 
 ### Proxy Responsibilities
 1. **Authenticate & authorize** callers (admin/internal role only).
@@ -200,18 +230,12 @@ first, then execute these steps:
      compatible `GET /v1/catalog/models?llm=<slug>` endpoint.
 
 3. Backend reverse proxy (do NOT expose eval-svc directly to browsers):
-   - Create an admin-only proxy route in this project's backend (e.g.
-     `/admin/eval-svc/*`).
-   - Strip the mount prefix, inject `Authorization: Bearer <EVAL_INTERNAL_TOKEN>`,
-     do NOT forward browser cookies, and optionally send `X-Kf-User-Id` as a
-     valid RFC-4122 UUID (omit if unavailable — non-UUID strings return 400).
-   - URL-decode and normalize paths; reject `/internal` and `/internal/*` with
-     403 before forwarding.
-   - Implement SSE streaming pass-through for `GET /runs/:id/events`: connect
-     timeout only (no body timeout), `Content-Type: text/event-stream`,
-     `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`,
-     periodic `: ping\n\n` heartbeats every ~25s, and clean upstream teardown on
-     client close.
+   - Install `@redbricksoftware/eval-svc-sdk` and mount
+     `createNodeProxyHandler` (Express/NestJS/Fastify) or
+     `createFetchProxyHandler` (Next.js/Remix/Edge) from
+     `@redbricksoftware/eval-svc-sdk/proxy` behind an admin-only auth guard.
+   - Optionally use `createEvalSvcClient` from `@redbricksoftware/eval-svc-sdk`
+     for CI eval gates or backend automation.
 
 4. Verification:
    - Confirm unauthenticated requests to the proxy return 401/403.

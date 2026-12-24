@@ -6,8 +6,8 @@ import {
   Unique,
   type Relation,
 } from 'typeorm';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { RunEntity } from '../../runs/entities/run.entity.js';
 
 @Unique('uniq_run_cells_run_provider_model', ['runId', 'provider', 'modelId'])

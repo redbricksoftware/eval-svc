@@ -1,5 +1,5 @@
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-provider.enum';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-cell-status.enum';
+import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { CellLoop, maxToolArgsBytes } from './cellLoop.js';
 import type { CellInputSnapshot } from './cellLoop.js';
 import { DriverError } from './errors.js';

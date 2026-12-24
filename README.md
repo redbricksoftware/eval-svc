@@ -13,19 +13,22 @@ an expected result, and persists per-cell results, token usage, and cost.
 - **Persistence:** own Postgres database (default `kineticflux_eval`), own Redis
   namespace (BullMQ queues prefixed by `BULL_PREFIX`, default `eval-svc`).
 - **Listens on `:3002`** (`PORT`).
-- **Companion packages:** [`@redbricksoftware/eval-svc-shared-dto`](https://github.com/redbricksoftware/eval-svc-shared-dto)
+- **Companion packages:** [`@redbricksoftware/eval-svc-sdk`](https://github.com/redbricksoftware/eval-svc-sdk)
   and [`@redbricksoftware/eval-svc-ui`](https://github.com/redbricksoftware/eval-svc-ui).
 
 ## Standalone & External Use
 
 This service is **fully standalone and domain-agnostic** — it has zero
-KineticFlux package or domain dependencies and can be dropped into any project.
+KineticFlux package or domain dependencies and ships with a `Dockerfile` and
+`docker-compose.yml`.
 
 See **[`STANDALONE.md`](./STANDALONE.md)** for the complete setup guide:
-infrastructure & env vars, required reverse-proxy + SSE contract, configuring
-model catalogs/pricing without an external catalog service, REST/SSE route
-reference, and operational constraints (single-tenant, single-replica SSE,
-Ollama SSRF rules).
+Docker quickstart, infrastructure & env vars, using
+[`@redbricksoftware/eval-svc-sdk`](https://github.com/redbricksoftware/eval-svc-sdk)
+(typed client + drop-in `./proxy` middleware), configuring model
+catalogs/pricing without an external catalog service, REST/SSE route reference,
+and operational constraints (single-tenant, single-replica SSE, Ollama SSRF
+rules).
 
 ### Quick Agent Prompt (Pickup Consumers)
 
@@ -34,7 +37,8 @@ Paste this prompt into a coding agent inside the consuming project:
 ```text
 Integrate `@redbricksoftware/eval-svc` as a standalone LLM evaluation service
 into this project using its `STANDALONE.md` guide:
-1. Configure Postgres (dedicated DB + `npm run migration:run`), Redis (unique
+1. Run `eval-svc` via Docker (`docker compose up` or `Dockerfile`) with a
+   dedicated Postgres database (`npm run migration:run`), Redis (unique
    `BULL_PREFIX`), `EVAL_ENCRYPTION_KEY`, `EVAL_INTERNAL_TOKEN`, and initial
    provider keys / judge defaults. Deploy as a single replica.
 2. Verify all target non-Ollama model IDs exist in both
@@ -42,13 +46,11 @@ into this project using its `STANDALONE.md` guide:
    `src/costCalculator/cost-rates.ts` (`COST_RATES`) — missing entries fail
    closed — or wire `TOKEN_SVC_BASE_URL` / `TOKEN_SVC_ADMIN_KEY` to a compatible
    `GET /v1/catalog/models?llm=<slug>` endpoint.
-3. Build an admin-only reverse proxy route in this backend (e.g.
-   `/admin/eval-svc/*`) that strips the prefix, injects
-   `Authorization: Bearer <EVAL_INTERNAL_TOKEN>`, drops cookies (optionally
-   sets `X-Kf-User-Id` as a valid UUID), blocks decoded/normalized `/internal/*`
-   with 403, and streams `GET /runs/:id/events` as SSE with no body timeout,
-   `X-Accel-Buffering: no`, ~25s `: ping` heartbeats, and upstream cleanup on
-   disconnect.
+3. Install `@redbricksoftware/eval-svc-sdk` and mount its drop-in reverse proxy
+   (`createNodeProxyHandler` for Express/Nest/Fastify or
+   `createFetchProxyHandler` for Next.js/Edge from
+   `@redbricksoftware/eval-svc-sdk/proxy`) behind an admin-only auth guard.
+   Optionally use `createEvalSvcClient` for CI eval gates and scripts.
 4. Smoke-test auth rejection (401/403), `/internal/*` blocking (403), and a full
    test-case -> run -> SSE `run.completed` -> cells round-trip.
 ```

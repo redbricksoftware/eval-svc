@@ -6,8 +6,8 @@ import {
   PrimaryColumn,
   type Relation,
 } from 'typeorm';
-import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-kind.enum';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-shared-dto/enums/eval-run-status.enum';
+import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import { TestCaseEntity } from '../../test-cases/entities/test-case.entity.js';
 import { RunCellEntity } from '../../run-cells/entities/run-cell.entity.js';
 
