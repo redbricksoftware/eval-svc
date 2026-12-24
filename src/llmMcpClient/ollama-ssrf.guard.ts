@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import * as net from 'node:net';
+import { isProductionLike } from '@kineticflux/shared-dto/env/isProductionLike';
 import { isBlockedIp } from '@kineticflux/shared-dto/network';
 import { Agent, fetch as undiciFetch } from 'undici';
 
@@ -32,14 +33,8 @@ const pinnedFetch = undiciFetch as unknown as typeof fetch;
  */
 export class OllamaSsrfBlockedError extends Error {}
 
-const DEV_LIKE_ENVS = new Set<string | undefined>([
-  undefined,
-  'development',
-  'test',
-]);
-
 function isDevLikeEnv(): boolean {
-  return DEV_LIKE_ENVS.has(process.env.NODE_ENV);
+  return !isProductionLike(process.env.NODE_ENV);
 }
 
 function isLoopbackAddress(address: string): boolean {

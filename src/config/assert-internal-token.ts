@@ -14,25 +14,27 @@
  * a known dev token, and unit/e2e harnesses set their own — a hard requirement
  * would only get in the way locally.
  */
-const DEPLOYED_ENVS = new Set(['production', 'staging']);
+import { isProductionLike } from '@kineticflux/shared-dto/env/isProductionLike';
 
 /**
- * True when running in a deployed environment (production or staging). The
- * single source of truth for "is this a real deploy?" — used by both the
- * internal-token boot check and the Swagger mount gate (EVALSVC-SEC-004) so a
- * new deployed env only has to be added here.
+ * True when running in a deployed environment (anything other than normalized
+ * `development` / `test` — fail-closed allowlist via shared-dto
+ * `isProductionLike`). Used by both the internal-token boot check and the
+ * Swagger mount gate (EVALSVC-SEC-004).
  */
 export function isDeployedEnv(
-  nodeEnv: string | undefined = process.env.NODE_ENV,
+  ...args: [nodeEnv?: string | undefined]
 ): boolean {
-  return DEPLOYED_ENVS.has(nodeEnv ?? '');
+  const nodeEnv = args.length === 0 ? process.env.NODE_ENV : args[0];
+  return isProductionLike(nodeEnv ?? '');
 }
 
 export function assertEvalInternalToken(
-  nodeEnv: string | undefined = process.env.NODE_ENV,
-  token: string | undefined = process.env.EVAL_INTERNAL_TOKEN,
+  ...args: [nodeEnv?: string | undefined, token?: string | undefined]
 ): void {
-  if (!DEPLOYED_ENVS.has(nodeEnv ?? '')) return;
+  const nodeEnv = args.length === 0 ? process.env.NODE_ENV : args[0];
+  const token = args.length < 2 ? process.env.EVAL_INTERNAL_TOKEN : args[1];
+  if (!isProductionLike(nodeEnv ?? '')) return;
   if (!token || token.trim() === '') {
     throw new Error(
       'EVAL_INTERNAL_TOKEN must be set in a deployed environment ' +

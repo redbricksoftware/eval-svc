@@ -19,10 +19,19 @@ describe('assertEvalInternalToken (XC-jwt-cors-cookies-F6)', () => {
     ).not.toThrow();
   });
 
-  it.each(['development', 'test', undefined, ''])(
+  it.each(['development', 'test'])(
     'is a no-op in non-deployed env %s even with no token',
     (env) => {
       expect(() => assertEvalInternalToken(env, undefined)).not.toThrow();
+    },
+  );
+
+  it.each([undefined, '', 'Production', 'staging '])(
+    'fails closed in unset/unrecognized env %s when the token is missing',
+    (env) => {
+      expect(() => assertEvalInternalToken(env, undefined)).toThrow(
+        /EVAL_INTERNAL_TOKEN must be set/,
+      );
     },
   );
 });
