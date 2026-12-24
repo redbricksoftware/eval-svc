@@ -6,6 +6,9 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
@@ -18,22 +21,22 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@68827025e013f9ad46da1b6bc9f0b1f999bc9671 # v3.3.0
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@c50e29b119a774fbff6355eb08792078de3d3257 # v3.10.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@97b0f262272d8476834190c74f07e5c54483788d # v3.3.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@73249057b567d264f5298ff4866f57cc4332924b # v5.6.0
         with:
           images: ghcr.io/redbricksoftware/eval-svc
           tags: |
@@ -43,7 +46,7 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@4f58ea79222b3b96d9f5cd1d28fcf522f6764bc5 # v6.15.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
