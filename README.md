@@ -1,8 +1,32 @@
-# @redbricksoftware/eval-svc
+<h1 align="center">@redbricksoftware/eval-svc</h1>
 
-Standalone LLM evaluation service. It runs ops-authored test cases against
-multiple LLM providers/models, scores each model's JSON or text output against
-an expected result, and persists per-cell results, token usage, and cost.
+<p align="center">
+  Standalone LLM evaluation service for running multi-provider text and vision test cases, scoring outputs programmatically or via LLM judge, and tracking per-cell tokens, latency, and cost.
+</p>
+
+<p align="center">
+  <a href="https://github.com/redbricksoftware/eval-svc/blob/main/package.json"><img src="https://img.shields.io/github/package-json/v/redbricksoftware/eval-svc?color=0ea5e9&label=version" alt="Version" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/redbricksoftware/eval-svc?color=22c55e" alt="License" /></a>
+  <a href="https://github.com/redbricksoftware/eval-svc/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/redbricksoftware/eval-svc/ci.yml?branch=main&label=build" alt="Build Status" /></a>
+  <img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white" alt="Docker multi-arch" />
+  <a href="https://github.com/sponsors/redbricksoftware"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor RedBrick Software" /></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white" alt="NestJS 12" />
+  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6" />
+  <img src="https://img.shields.io/badge/PostgreSQL-TypeORM-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL and TypeORM" />
+  <img src="https://img.shields.io/badge/Redis-BullMQ-DC382D?logo=redis&logoColor=white" alt="Redis and BullMQ" />
+  <img src="https://img.shields.io/badge/Providers-Anthropic%20%7C%20OpenAI%20%7C%20Gemini%20%7C%20Ollama-0d9488" alt="LLM Providers" />
+</p>
+
+<p align="center">
+  <a href="#standalone--external-use">Standalone Setup</a> ·
+  <a href="#architecture-at-a-glance">Architecture</a> ·
+  <a href="#required-environment">Environment</a> ·
+  <a href="#database-setup-migrations-only">Database</a> ·
+  <a href="#license">License</a>
+</p>
 
 - **NestJS 12**, native ESM (`"type": "module"`, `module: nodenext` — every
   relative import ends in `.js`).
@@ -229,3 +253,7 @@ means the model didn't return parseable JSON for this prompt.
   - `GET /ai/status` — non-sensitive availability and configured provider/model.
   - `POST /ai/chat` — streaming SSE chat with read-only `@AgentFunction()` tools over test cases, runs, run cells, and model catalog.
 - **Live eval pipeline compatibility**: `McpServerService` (`src/llmMcpClient/mcpServer/mcp-server.service.ts`) and the overall direct-driver architecture remain intact, with targeted compatibility fixes for real provider APIs: `JudgeService` gates `temperature`/`seed` via `omitsSamplingParams`, `GeminiDriver` sets `responseMimeType: 'application/json'` for tool-free JSON evals, and `eval-cell.worker.ts` strips outer markdown code fences as a fallback before `JSON.parse` on non-text evals.
+
+## License
+
+[MIT](./LICENSE)
