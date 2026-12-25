@@ -16,10 +16,15 @@ import {
 import {
   EvalOutputEnforcementENUM,
   EvalOutputFormatENUM,
+  EvalProviderENUM,
+  EvalRunKindENUM,
   EvalTypeENUM,
   type CloneTestCaseDTO as SdkCloneTestCaseDTO,
   type CreateTestCaseDTO as SdkCreateTestCaseDTO,
+  type RotateWebhookTokenResponseDTO as SdkRotateWebhookTokenResponseDTO,
   type TestCaseDTO as SdkTestCaseDTO,
+  type TriggerWebhookDTO as SdkTriggerWebhookDTO,
+  type TriggerWebhookResponseDTO as SdkTriggerWebhookResponseDTO,
   type UpdateTestCaseDTO as SdkUpdateTestCaseDTO,
 } from '@redbricksoftware/eval-svc-sdk/types';
 import { ModelSelectionDTO } from './model-selection.dto.js';
@@ -61,6 +66,27 @@ export class TestCaseDTO implements SdkTestCaseDTO {
 
   @ApiProperty({ enum: EvalOutputEnforcementENUM })
   outputEnforcement!: EvalOutputEnforcementENUM;
+
+  @ApiPropertyOptional({ nullable: true, enum: EvalProviderENUM })
+  judgeModelProvider!: EvalProviderENUM | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  judgeModelId!: string | null;
+
+  @ApiProperty()
+  scheduleEnabled!: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  scheduleCron!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'date-time' })
+  nextScheduledRunAt!: string | null;
+
+  @ApiProperty()
+  webhookEnabled!: boolean;
+
+  @ApiProperty()
+  hasWebhookToken!: boolean;
 
   @ApiPropertyOptional({
     nullable: true,
@@ -166,6 +192,33 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
   @IsOptional()
   @IsEnum(EvalOutputEnforcementENUM)
   outputEnforcement?: EvalOutputEnforcementENUM;
+
+  @ApiPropertyOptional({ nullable: true, enum: EvalProviderENUM })
+  @IsOptional()
+  @IsEnum(EvalProviderENUM)
+  judgeModelProvider?: EvalProviderENUM | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  judgeModelId?: string | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  scheduleEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  scheduleCron?: string | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  webhookEnabled?: boolean;
 
   @ApiPropertyOptional({
     nullable: true,
@@ -282,6 +335,33 @@ export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @IsEnum(EvalOutputEnforcementENUM)
   outputEnforcement?: EvalOutputEnforcementENUM;
 
+  @ApiPropertyOptional({ nullable: true, enum: EvalProviderENUM })
+  @IsOptional()
+  @IsEnum(EvalProviderENUM)
+  judgeModelProvider?: EvalProviderENUM | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  judgeModelId?: string | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  scheduleEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  scheduleCron?: string | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  webhookEnabled?: boolean;
+
   @ApiPropertyOptional({
     nullable: true,
     type: 'object',
@@ -342,4 +422,31 @@ export class CloneTestCaseDTO implements SdkCloneTestCaseDTO {
   @IsNotEmpty()
   @MaxLength(200)
   name!: string;
+}
+
+export class RotateWebhookTokenResponseDTO implements SdkRotateWebhookTokenResponseDTO {
+  @ApiProperty()
+  token!: string;
+
+  @ApiProperty()
+  webhookPath!: string;
+}
+
+export class TriggerWebhookDTO implements SdkTriggerWebhookDTO {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  triggeredBy?: string;
+}
+
+export class TriggerWebhookResponseDTO implements SdkTriggerWebhookResponseDTO {
+  @ApiProperty({ format: 'uuid' })
+  runId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  testCaseId!: string;
+
+  @ApiProperty({ enum: EvalRunKindENUM })
+  kind!: EvalRunKindENUM;
 }

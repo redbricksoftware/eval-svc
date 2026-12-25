@@ -17,6 +17,7 @@ import { JudgeModule } from './judge/judge.module.js';
 import { EvalQueueModule } from './workers/eval-queue.module.js';
 import { WorkersModule } from './workers/workers.module.js';
 import { ReconcilerModule } from './reconciler/reconciler.module.js';
+import { TriggersModule } from './triggers/triggers.module.js';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity.js';
 import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
@@ -55,6 +56,7 @@ import { InternalGuard } from './guards/internal.guard.js';
     EvalQueueModule,
     WorkersModule,
     ReconcilerModule,
+    TriggersModule,
   ],
   providers: [
     // EVALSVC-ARCH-003/TEST-003: InternalGuard was applied only via

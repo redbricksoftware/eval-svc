@@ -13,6 +13,8 @@ import { EvalEnumGaps1779900000000 } from './1779900000000-eval-enum-gaps.js';
 import { CurrentModels1779910000000 } from './1779910000000-current-models.js';
 import { ReconcilerPartialIndexes1779920000000 } from './1779920000000-reconciler-partial-indexes.js';
 import { OutputContractFields1779930000000 } from './1779930000000-output-contract-fields.js';
+import { TestCaseJudgeOverride1779940000000 } from './1779940000000-test-case-judge-override.js';
+import { TestCaseTriggers1779950000000 } from './1779950000000-test-case-triggers.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
@@ -25,4 +27,6 @@ export const MIGRATIONS = [
   CurrentModels1779910000000,
   ReconcilerPartialIndexes1779920000000,
   OutputContractFields1779930000000,
+  TestCaseJudgeOverride1779940000000,
+  TestCaseTriggers1779950000000,
 ];

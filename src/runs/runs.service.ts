@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, type EntityManager } from 'typeorm';
+import { In, Repository, type EntityManager } from 'typeorm';
 import { v7 as uuidv7, validate as uuidValidate } from 'uuid';
 import { RunDTO } from '../dto/run.dto.js';
 import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-sdk/types';
@@ -52,6 +52,7 @@ export class RunsService {
   async createForTestCase(
     testCaseId: string,
     userId: string | null,
+    kind: EvalRunKindENUM = EvalRunKindENUM.MANUAL,
   ): Promise<{ runId: string }> {
     const testCase = await this.testCasesService.findById(testCaseId);
 
@@ -74,7 +75,7 @@ export class RunsService {
         id: runId,
         testCaseId,
         testCaseSnapshot: judge ? { ...testCase, judge } : testCase,
-        kind: EvalRunKindENUM.MANUAL,
+        kind,
         triggeredByUserId: userId,
         status: EvalRunStatusENUM.PENDING,
         totalCells: testCase.models.length,
@@ -142,6 +143,17 @@ export class RunsService {
     );
 
     return { runId };
+  }
+
+  async hasActiveRun(testCaseId: string): Promise<boolean> {
+    const active = await this.runs.findOne({
+      where: {
+        testCaseId,
+        status: In([EvalRunStatusENUM.PENDING, EvalRunStatusENUM.RUNNING]),
+      },
+      select: { id: true },
+    });
+    return active !== null;
   }
 
   async getById(id: string): Promise<RunDTO> {

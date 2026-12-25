@@ -13,6 +13,7 @@ function ctxWithHeader(authorization?: string): ExecutionContext {
 function ctxWith(opts: {
   authorization?: string;
   url?: string;
+  method?: string;
 }): ExecutionContext {
   return {
     getType: () => 'http',
@@ -20,6 +21,7 @@ function ctxWith(opts: {
       getRequest: () => ({
         headers: { authorization: opts.authorization },
         url: opts.url,
+        method: opts.method,
       }),
     }),
   } as unknown as ExecutionContext;
@@ -143,6 +145,50 @@ describe('InternalGuard', () => {
       expect(() => guard.canActivate(ctxWith({ url: '/not-health' }))).toThrow(
         UnauthorizedException,
       );
+    });
+  });
+
+  describe('webhook trigger bypass', () => {
+    const validUuid = '01900000-0000-7000-8000-000000000001';
+
+    it('allows POST /webhooks/test-cases/:uuid/trigger without internal token', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(
+        guard.canActivate(
+          ctxWith({
+            method: 'POST',
+            url: `/webhooks/test-cases/${validUuid}/trigger`,
+          }),
+        ),
+      ).toBe(true);
+    });
+
+    it('still guards GET or non-matching webhook paths', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      expect(() =>
+        guard.canActivate(
+          ctxWith({
+            method: 'GET',
+            url: `/webhooks/test-cases/${validUuid}/trigger`,
+          }),
+        ),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        guard.canActivate(
+          ctxWith({
+            method: 'POST',
+            url: '/webhooks/test-cases/not-a-uuid/trigger',
+          }),
+        ),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        guard.canActivate(
+          ctxWith({
+            method: 'POST',
+            url: `/webhooks/other/${validUuid}`,
+          }),
+        ),
+      ).toThrow(UnauthorizedException);
     });
   });
 });

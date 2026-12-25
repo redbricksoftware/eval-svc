@@ -1,12 +1,14 @@
 import {
   EvalOutputEnforcementENUM,
   EvalOutputFormatENUM,
+  EvalProviderENUM,
   EvalTypeENUM,
 } from '@redbricksoftware/eval-svc-sdk/types';
 // The canonical plain-object test the evaluator grades with (N6). Sharing it is
 // the point of evaluatorser-1-2: what the grader cannot compare, the writer must
 // not accept. It is a pure predicate — no NestJS, no DB.
 import { isPlainObject } from '../evaluator/json-deep-equal.js';
+import { validateCronExpression } from '../triggers/cron-schedule.js';
 
 export class InvariantError extends Error {
   constructor(
@@ -24,6 +26,10 @@ type Input = {
   outputSchema?: unknown;
   outputSample?: string | null;
   outputEnforcement?: EvalOutputEnforcementENUM;
+  judgeModelProvider?: EvalProviderENUM | null;
+  judgeModelId?: string | null;
+  scheduleEnabled?: boolean;
+  scheduleCron?: string | null;
   expectedJson: unknown;
   expectedText: string | null | undefined;
   evalPrompt: string | null | undefined;
@@ -61,6 +67,10 @@ export function validateTestCaseInvariants(input: Input): void {
     outputFormat,
     outputSchema,
     outputEnforcement,
+    judgeModelProvider,
+    judgeModelId,
+    scheduleEnabled,
+    scheduleCron,
     expectedJson,
     expectedText,
     evalPrompt,
@@ -106,6 +116,48 @@ export function validateTestCaseInvariants(input: Input): void {
         'outputSchema',
         'outputSchema is required when outputEnforcement is NATIVE',
       );
+    }
+  }
+
+  const hasJudgeProvider = isPresent(judgeModelProvider);
+  const hasJudgeModel = isPresent(judgeModelId) && judgeModelId!.trim() !== '';
+  if (hasJudgeProvider && !hasJudgeModel) {
+    throw new InvariantError(
+      'judgeModelId',
+      'judgeModelId is required when judgeModelProvider is set',
+    );
+  }
+  if (!hasJudgeProvider && hasJudgeModel) {
+    throw new InvariantError(
+      'judgeModelProvider',
+      'judgeModelProvider is required when judgeModelId is set',
+    );
+  }
+  if (
+    !hasJudgeProvider &&
+    isPresent(judgeModelId) &&
+    judgeModelId!.trim() === ''
+  ) {
+    throw new InvariantError('judgeModelId', 'judgeModelId must not be blank');
+  }
+
+  const trimmedCron =
+    typeof scheduleCron === 'string' ? scheduleCron.trim() : '';
+  if (scheduleEnabled === true) {
+    if (!trimmedCron) {
+      throw new InvariantError(
+        'scheduleCron',
+        'scheduleCron is required when scheduleEnabled is true',
+      );
+    }
+    const cronCheck = validateCronExpression(trimmedCron);
+    if (!cronCheck.valid) {
+      throw new InvariantError('scheduleCron', cronCheck.reason);
+    }
+  } else if (trimmedCron) {
+    const cronCheck = validateCronExpression(trimmedCron);
+    if (!cronCheck.valid) {
+      throw new InvariantError('scheduleCron', cronCheck.reason);
     }
   }
   if (isTextType) {

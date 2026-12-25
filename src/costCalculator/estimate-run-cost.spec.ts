@@ -71,4 +71,24 @@ describe('assertRunWithinCeiling', () => {
       run(50, { evalType: EvalTypeENUM.RUBRIC }, 'claude-future-99').done,
     ).rejects.toThrow(UnknownModelRateError);
   });
+
+  it('uses per-test-case judge override instead of default settings judge', async () => {
+    const getDTO = jest.fn().mockResolvedValue({
+      judgeModelProvider: EvalProviderENUM.ANTHROPIC,
+      judgeModelId: 'claude-sonnet-5-6',
+    });
+    const resolved = await judgeFor(
+      {
+        evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+        judgeModelProvider: EvalProviderENUM.GEMINI,
+        judgeModelId: 'gemini-3.8-flash',
+      },
+      { getDTO },
+    );
+    expect(resolved).toEqual({
+      provider: EvalProviderENUM.GEMINI,
+      modelId: 'gemini-3.8-flash',
+    });
+    expect(getDTO).not.toHaveBeenCalled();
+  });
 });

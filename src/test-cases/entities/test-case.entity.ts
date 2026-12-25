@@ -45,6 +45,27 @@ export class TestCaseEntity {
   })
   outputEnforcement!: EvalOutputEnforcementENUM;
 
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  judgeModelProvider!: EvalProviderENUM | null;
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  judgeModelId!: string | null;
+
+  @Column({ default: false })
+  scheduleEnabled!: boolean;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  scheduleCron!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  nextScheduledRunAt!: Date | null;
+
+  @Column({ default: false })
+  webhookEnabled!: boolean;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  webhookTokenHash!: string | null;
+
   @Column({ type: 'jsonb', nullable: true })
   expectedJson!: unknown;
 

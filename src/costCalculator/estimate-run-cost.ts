@@ -16,6 +16,8 @@ export interface EstimableTestCase {
   userPrompt?: string | null;
   inputData?: string | null;
   evalType?: EvalTypeENUM | null;
+  judgeModelProvider?: EvalProviderENUM | null;
+  judgeModelId?: string | null;
   expectedJson?: unknown;
   expectedText?: string | null;
   evalPrompt?: string | null;
@@ -45,12 +47,19 @@ export function promptCharsFor(tc: EstimableTestCase): number {
  * all cells of a run have the same (eval-svc-002-02).
  */
 export async function judgeFor(
-  { evalType }: EstimableTestCase,
+  { evalType, judgeModelProvider, judgeModelId }: EstimableTestCase,
   settings: Pick<EvalSettingsService, 'getDTO'>,
 ): Promise<EstimableModel | undefined> {
   if (!evalType || !usesJudge(evalType)) return undefined;
-  const { judgeModelProvider, judgeModelId } = await settings.getDTO();
-  return { provider: judgeModelProvider, modelId: judgeModelId };
+  const overrideModel = judgeModelId?.trim();
+  if (judgeModelProvider && overrideModel) {
+    return { provider: judgeModelProvider, modelId: overrideModel };
+  }
+  const defaults = await settings.getDTO();
+  return {
+    provider: defaults.judgeModelProvider,
+    modelId: defaults.judgeModelId,
+  };
 }
 
 /** Room for the text that frames a judge's prompt, which is about 2,000 long. */
