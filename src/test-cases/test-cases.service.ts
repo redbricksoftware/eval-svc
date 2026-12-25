@@ -14,14 +14,18 @@ import {
   Repository,
 } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   TestCaseDTO,
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
+  RotateWebhookTokenResponseDTO,
 } from '../dto/test-case.dto.js';
+import { computeNextCronRun } from '../triggers/cron-schedule.js';
 import {
   EvalOutputEnforcementENUM,
   EvalOutputFormatENUM,
+  EvalProviderENUM,
   EvalTypeENUM,
 } from '@redbricksoftware/eval-svc-sdk/types';
 import { isTextEval } from '../evaluator/eval-type.util.js';
@@ -71,6 +75,14 @@ export class TestCasesService {
       if (existing)
         throw new ConflictException(`name "${dto.name}" already in use`);
 
+      const scheduleEnabled = dto.scheduleEnabled ?? false;
+      const scheduleCron = dto.scheduleCron?.trim() || null;
+      const enabled = dto.enabled ?? true;
+      const nextScheduledRunAt =
+        enabled && scheduleEnabled && scheduleCron
+          ? computeNextCronRun(scheduleCron, now)
+          : null;
+
       const entity = em.create(TestCaseEntity, {
         id,
         name: dto.name,
@@ -88,13 +100,20 @@ export class TestCasesService {
         outputSample: dto.outputSample ?? null,
         outputEnforcement:
           dto.outputEnforcement ?? EvalOutputEnforcementENUM.NONE,
+        judgeModelProvider: dto.judgeModelProvider ?? null,
+        judgeModelId: dto.judgeModelId?.trim() || null,
+        scheduleEnabled,
+        scheduleCron,
+        nextScheduledRunAt,
+        webhookEnabled: dto.webhookEnabled ?? false,
+        webhookTokenHash: null,
         expectedJson: dto.expectedJson ?? null,
         expectedText: dto.expectedText ?? null,
         evalPrompt: dto.evalPrompt ?? null,
         models: dto.models,
         fieldOverrides: dto.fieldOverrides ?? null,
         tags: dto.tags ?? [],
-        enabled: dto.enabled ?? true,
+        enabled,
         createdBy: userId,
         updatedBy: userId,
         createdAt: now,
@@ -223,12 +242,20 @@ export class TestCasesService {
         entity.outputSample = dto.outputSample ?? null;
       if (dto.outputEnforcement !== undefined)
         entity.outputEnforcement = dto.outputEnforcement;
-      // Use `!== undefined` (NOT `'x' in dto`): after class-transformer builds
-      // the UpdateTestCaseDTO instance, every declared optional property exists
-      // on the instance as `undefined`, so `'expectedJson' in dto` is always
-      // true and would clobber the persisted value to null on any PATCH that
-      // omits the field. An explicit `null` still passes `!== undefined`, so
-      // callers can still clear the field (e.g. switching evalType to RUBRIC).
+      if (dto.judgeModelProvider !== undefined)
+        entity.judgeModelProvider = dto.judgeModelProvider ?? null;
+      const prevScheduleEnabled = entity.scheduleEnabled;
+      const prevScheduleCron = entity.scheduleCron;
+      const prevEnabled = entity.enabled;
+
+      if (dto.judgeModelId !== undefined)
+        entity.judgeModelId = dto.judgeModelId?.trim() || null;
+      if (dto.scheduleEnabled !== undefined)
+        entity.scheduleEnabled = dto.scheduleEnabled;
+      if (dto.scheduleCron !== undefined)
+        entity.scheduleCron = dto.scheduleCron?.trim() || null;
+      if (dto.webhookEnabled !== undefined)
+        entity.webhookEnabled = dto.webhookEnabled;
       if (dto.expectedJson !== undefined)
         entity.expectedJson = dto.expectedJson ?? null;
       if (dto.expectedText !== undefined)
@@ -244,6 +271,22 @@ export class TestCasesService {
       entity.updatedAt = new Date();
 
       this.applyInvariants(entity);
+
+      if (entity.enabled && entity.scheduleEnabled && entity.scheduleCron) {
+        const shouldRecompute =
+          !prevEnabled ||
+          !prevScheduleEnabled ||
+          prevScheduleCron !== entity.scheduleCron ||
+          !entity.nextScheduledRunAt;
+        if (shouldRecompute) {
+          entity.nextScheduledRunAt = computeNextCronRun(
+            entity.scheduleCron,
+            entity.updatedAt,
+          );
+        }
+      } else {
+        entity.nextScheduledRunAt = null;
+      }
 
       try {
         await em.save(entity);
@@ -272,6 +315,10 @@ export class TestCasesService {
         outputSchema: src.outputSchema ?? undefined,
         outputSample: src.outputSample ?? undefined,
         outputEnforcement: src.outputEnforcement,
+        judgeModelProvider: src.judgeModelProvider ?? undefined,
+        judgeModelId: src.judgeModelId ?? undefined,
+        scheduleEnabled: false,
+        webhookEnabled: false,
         expectedJson: src.expectedJson ?? undefined,
         expectedText: src.expectedText ?? undefined,
         evalPrompt: src.evalPrompt ?? undefined,
@@ -290,12 +337,50 @@ export class TestCasesService {
       throw new NotFoundException(`test case ${id} not found`);
   }
 
+  async rotateWebhookToken(
+    id: string,
+    userId: string | null,
+  ): Promise<RotateWebhookTokenResponseDTO> {
+    const entity = await this.repo.findOne({ where: { id } });
+    if (!entity) throw new NotFoundException(`test case ${id} not found`);
+    const token = `eval_wh_${randomBytes(24).toString('hex')}`;
+    entity.webhookTokenHash = createHash('sha256')
+      .update(token, 'utf8')
+      .digest('hex');
+    entity.webhookEnabled = true;
+    entity.updatedBy = userId;
+    entity.updatedAt = new Date();
+    await this.repo.save(entity);
+    return {
+      token,
+      webhookPath: `/webhooks/test-cases/${entity.id}/trigger`,
+    };
+  }
+
+  async revokeWebhookToken(id: string, userId: string | null): Promise<void> {
+    const entity = await this.repo.findOne({ where: { id } });
+    if (!entity) throw new NotFoundException(`test case ${id} not found`);
+    entity.webhookTokenHash = null;
+    entity.webhookEnabled = false;
+    entity.updatedBy = userId;
+    entity.updatedAt = new Date();
+    await this.repo.save(entity);
+  }
+
+  async findEntityForWebhook(id: string): Promise<TestCaseEntity | null> {
+    return this.repo.findOne({ where: { id } });
+  }
+
   private applyInvariants(input: {
     evalType: unknown;
     outputFormat?: unknown;
     outputSchema?: unknown;
     outputSample?: unknown;
     outputEnforcement?: unknown;
+    judgeModelProvider?: unknown;
+    judgeModelId?: unknown;
+    scheduleEnabled?: unknown;
+    scheduleCron?: unknown;
     expectedJson?: unknown;
     expectedText?: unknown;
     evalPrompt?: unknown;
@@ -310,6 +395,11 @@ export class TestCasesService {
         outputSample: input.outputSample as string | null | undefined,
         outputEnforcement: input.outputEnforcement as
           EvalOutputEnforcementENUM | undefined,
+        judgeModelProvider: input.judgeModelProvider as
+          EvalProviderENUM | null | undefined,
+        judgeModelId: input.judgeModelId as string | null | undefined,
+        scheduleEnabled: input.scheduleEnabled as boolean | undefined,
+        scheduleCron: input.scheduleCron as string | null | undefined,
         expectedJson: input.expectedJson,
         expectedText: input.expectedText as string | null | undefined,
         evalPrompt: input.evalPrompt as string | null,
@@ -338,6 +428,15 @@ export class TestCasesService {
     dto.outputSample = entity.outputSample ?? null;
     dto.outputEnforcement =
       entity.outputEnforcement ?? EvalOutputEnforcementENUM.NONE;
+    dto.judgeModelProvider = entity.judgeModelProvider ?? null;
+    dto.judgeModelId = entity.judgeModelId ?? null;
+    dto.scheduleEnabled = Boolean(entity.scheduleEnabled);
+    dto.scheduleCron = entity.scheduleCron ?? null;
+    dto.nextScheduledRunAt = entity.nextScheduledRunAt
+      ? entity.nextScheduledRunAt.toISOString()
+      : null;
+    dto.webhookEnabled = Boolean(entity.webhookEnabled);
+    dto.hasWebhookToken = Boolean(entity.webhookTokenHash);
     dto.expectedJson = entity.expectedJson;
     dto.expectedText = entity.expectedText;
     dto.evalPrompt = entity.evalPrompt;

@@ -36,6 +36,23 @@ const PUBLIC_HEALTH_NAMES = ['healthz', 'health', 'readyz'] as const;
  * intent — `app.setGlobalPrefix` or a proxy path prefix) via EVAL_GLOBAL_PREFIX,
  * but only that one explicit segment, not arbitrary nesting.
  */
+const WEBHOOK_TRIGGER_RE =
+  /^\/webhooks\/test-cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/trigger$/i;
+
+function isWebhookTriggerPath(path: string, method?: string): boolean {
+  if ((method ?? '').toUpperCase() !== 'POST') return false;
+  const normalized =
+    path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  const prefix = (process.env.EVAL_GLOBAL_PREFIX ?? '')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  const stripped =
+    prefix !== '' && normalized.startsWith(`/${prefix}/`)
+      ? normalized.slice(prefix.length + 1)
+      : normalized;
+  return WEBHOOK_TRIGGER_RE.test(stripped);
+}
+
 function isPublicHealthPath(path: string): boolean {
   // Normalize: strip a single trailing slash (but keep root "/").
   const normalized =
@@ -79,13 +96,14 @@ export class InternalGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{
       headers: Record<string, string | string[] | undefined>;
       url?: string;
+      method?: string;
     }>();
 
-    // Health probes bypass auth entirely — checked BEFORE the token-config gate
-    // so liveness/readiness still answer during a token rotation or a local
-    // misconfiguration, rather than taking the whole service down with them.
+    // Health probes and webhook triggers (which authenticate with a per-case
+    // secret token inside WebhookTriggerController) bypass InternalGuard.
     const path = (request.url ?? '').split('?')[0];
     if (isPublicHealthPath(path)) return true;
+    if (isWebhookTriggerPath(path, request.method)) return true;
 
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
 

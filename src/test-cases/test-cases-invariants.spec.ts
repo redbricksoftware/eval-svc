@@ -434,4 +434,80 @@ describe('validateTestCaseInvariants', () => {
       ).toThrow(/NATIVE enforcement is only supported/);
     });
   });
+
+  describe('judge override invariants', () => {
+    it('accepts paired judgeModelProvider and judgeModelId', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+          expectedJson: { ok: true },
+          evalPrompt: 'check',
+          judgeModelProvider: 'GEMINI' as never,
+          judgeModelId: 'gemini-3.8-flash',
+        }),
+      ).not.toThrow();
+    });
+
+    it('rejects provider without modelId or modelId without provider', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+          expectedJson: { ok: true },
+          evalPrompt: 'check',
+          judgeModelProvider: 'GEMINI' as never,
+          judgeModelId: null,
+        }),
+      ).toThrow(/judgeModelId is required/);
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+          expectedJson: { ok: true },
+          evalPrompt: 'check',
+          judgeModelProvider: null,
+          judgeModelId: 'gemini-3.8-flash',
+        }),
+      ).toThrow(/judgeModelProvider is required/);
+    });
+  });
+
+  describe('schedule trigger invariants', () => {
+    it('accepts valid cron when scheduleEnabled is true', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          scheduleEnabled: true,
+          scheduleCron: '0 */6 * * *',
+        }),
+      ).not.toThrow();
+    });
+
+    it('rejects missing or invalid cron when scheduleEnabled is true', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          scheduleEnabled: true,
+          scheduleCron: '',
+        }),
+      ).toThrow(/scheduleCron is required/);
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          scheduleEnabled: true,
+          scheduleCron: 'not-a-cron',
+        }),
+      ).toThrow(/5 fields/);
+    });
+  });
 });

@@ -140,4 +140,23 @@ export class TestCasesController {
   delete(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.delete(id);
   }
+
+  @Post(':id/webhook-token/rotate')
+  @ApiOperation({ summary: 'Generate or rotate a test case webhook token' })
+  rotateWebhookToken(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
+  ) {
+    return this.service.rotateWebhookToken(id, userIdPipe.transform(rawUserId));
+  }
+
+  @Delete(':id/webhook-token')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Revoke a test case webhook token' })
+  revokeWebhookToken(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Headers('x-kf-user-id') rawUserId: string | undefined,
+  ) {
+    return this.service.revokeWebhookToken(id, userIdPipe.transform(rawUserId));
+  }
 }
