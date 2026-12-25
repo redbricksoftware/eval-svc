@@ -1,6 +1,10 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalProviderENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
 
 @Entity('test_cases')
 export class TestCaseEntity {
@@ -24,6 +28,22 @@ export class TestCaseEntity {
 
   @Column({ type: 'enum', enum: EvalTypeENUM, enumName: 'eval_type_enum' })
   evalType!: EvalTypeENUM;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  outputFormat!: EvalOutputFormatENUM | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  outputSchema!: Record<string, unknown> | null;
+
+  @Column({ type: 'text', nullable: true })
+  outputSample!: string | null;
+
+  @Column({
+    type: 'varchar',
+    length: 16,
+    default: EvalOutputEnforcementENUM.NONE,
+  })
+  outputEnforcement!: EvalOutputEnforcementENUM;
 
   @Column({ type: 'jsonb', nullable: true })
   expectedJson!: unknown;

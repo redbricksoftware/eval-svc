@@ -19,6 +19,7 @@ import {
 } from './response-schemas.js';
 import { MAX_OUTPUT_TOKENS } from './output-budget.js';
 import { rejectsForcedToolChoice } from './sampling-params-policy.js';
+import { normalizeSchemaForStrictOutput } from '../output-contract.js';
 
 /**
  * Stands in for a forced tool on models that reject one. The call is then not
@@ -62,6 +63,16 @@ export class AnthropicDriver implements LLMDriver {
           tools: toAnthropicTools(opts.tools),
           tool_choice:
             mustCallTool && canForce ? { type: 'any' } : { type: 'auto' },
+          ...(opts.outputSchema && opts.tools.length === 0
+            ? {
+                output_config: {
+                  format: {
+                    type: 'json_schema' as const,
+                    schema: normalizeSchemaForStrictOutput(opts.outputSchema),
+                  },
+                },
+              }
+            : {}),
           // opts.temperature and opts.seed are not sent: API version 2026-10-21
           // returns a 400 for a sampling parameter on every model, and Anthropic
           // has no seed (H10). Verdicts rely on the fixed system + prompt.

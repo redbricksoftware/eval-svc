@@ -12,6 +12,8 @@ import {
   apiKeyForProvider,
   type EvalSettingsDTO as SdkEvalSettingsDTO,
   type EvalSettingsResolved,
+  type TestProviderKeyDTO as SdkTestProviderKeyDTO,
+  type TestProviderKeyResultDTO as SdkTestProviderKeyResultDTO,
   type UpdateEvalSettingsDTO as SdkUpdateEvalSettingsDTO,
 } from '@redbricksoftware/eval-svc-sdk/types';
 
@@ -90,4 +92,49 @@ export class UpdateEvalSettingsDTO implements SdkUpdateEvalSettingsDTO {
   @IsString()
   @MaxLength(500)
   geminiApiKey?: string | null;
+}
+
+export class TestProviderKeyDTO implements SdkTestProviderKeyDTO {
+  @ApiProperty({ enum: EvalProviderENUM })
+  @IsEnum(EvalProviderENUM)
+  provider!: EvalProviderENUM;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Optional unsaved API key to test before saving; when omitted, tests the stored key',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  apiKey?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Optional unsaved Ollama base URL to test before saving; when omitted, tests the stored URL',
+  })
+  @IsOptional()
+  @IsString()
+  @IsUrl({
+    protocols: ['http', 'https'],
+    require_tld: false,
+    require_protocol: true,
+  })
+  @MaxLength(500)
+  ollamaBaseUrl?: string;
+}
+
+export class TestProviderKeyResultDTO implements SdkTestProviderKeyResultDTO {
+  @ApiProperty({ enum: EvalProviderENUM })
+  provider!: EvalProviderENUM;
+
+  @ApiProperty()
+  ok!: boolean;
+
+  @ApiProperty()
+  latencyMs!: number;
+
+  @ApiProperty()
+  message!: string;
 }

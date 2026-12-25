@@ -210,5 +210,28 @@ describe('OpenAIDriver', () => {
       await driver.invoke({ ...baseOpts, modelId: 'gpt-4.1', temperature: 0 });
       expect(body()).toMatchObject({ temperature: 0 });
     });
+
+    it('passes text.format json_schema with strict=true when outputSchema is strict and tools is empty', async () => {
+      const { body } = captureBody();
+      const schema = {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      };
+      await driver.invoke({
+        ...baseOpts,
+        tools: [],
+        outputSchema: schema,
+      });
+      expect(body().text).toEqual({
+        format: {
+          type: 'json_schema',
+          name: 'eval_output',
+          schema,
+          strict: true,
+        },
+      });
+    });
   });
 });

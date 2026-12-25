@@ -429,6 +429,107 @@ describe('EvalCellWorkerBase', () => {
     expect(evaluator.evaluate).not.toHaveBeenCalled();
   });
 
+  describe('markdown code fence JSON fallback', () => {
+    it.each([
+      ['```json\n{"amount": 2400}\n```'],
+      ['```JSON\r\n{"amount": 2400}\r\n```'],
+      ['```\n{"amount": 2400}\n```'],
+      ['  \n```json {"amount": 2400} ```\n  '],
+      ['```json{"amount": 2400}```'],
+    ])('strips outer markdown fence and parses JSON (%s)', async (fenced) => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: fenced,
+        tokens: { in: 10, out: 5 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(evaluator.evaluate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          capturedJson: { amount: 2400 },
+        }),
+      );
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.PASSED,
+          errorCode: null,
+        }),
+      );
+    });
+
+    it('preserves embedded triple backticks inside JSON string values wrapped in an outer fence', async () => {
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne
+        .mockResolvedValueOnce(makeRun())
+        .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+      cellsRepo.count.mockResolvedValueOnce(1);
+
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: '```json\n{"snippet": "```code```"}\n```',
+        tokens: { in: 10, out: 5 },
+      });
+
+      await worker.process({
+        data: { cellId: 'cell-1', runId: 'run-1' },
+      } as never);
+
+      expect(evaluator.evaluate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          capturedJson: { snippet: '```code```' },
+        }),
+      );
+    });
+
+    it.each([
+      ['```json\n{not valid json}\n```'],
+      ['```\nnot json at all\n```'],
+      ['Here is the JSON:\n```json\n{"amount": 2400}\n```'],
+      ['```json\n{"amount": 2400}'],
+      ['```json\n{"a": 1}\n```\n\n```json\n{"b": 2}\n```'],
+      ['```json\n\n```'],
+      ['```\n   \n```'],
+      ['```javascript\n{"amount": 2400}\n```'],
+    ])(
+      'still fails with MODEL_OUTPUT_INVALID_JSON on invalid fenced/unclosed output (%s)',
+      async (bad) => {
+        cellsRepo.findOne.mockResolvedValue(makeCell());
+        runsRepo.findOne
+          .mockResolvedValueOnce(makeRun())
+          .mockResolvedValueOnce(makeRun({ completedCells: 1, totalCells: 1 }));
+
+        mockDriver.queueResponse({
+          toolCalls: [],
+          textContent: bad,
+          tokens: { in: 10, out: 5 },
+        });
+
+        await worker.process({
+          data: { cellId: 'cell-1', runId: 'run-1' },
+        } as never);
+
+        expect(cellsRepo.update).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'cell-1' }),
+          expect.objectContaining({
+            status: EvalRunCellStatusENUM.FAILED,
+            errorCode: 'MODEL_OUTPUT_INVALID_JSON',
+          }),
+        );
+        expect(evaluator.evaluate).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   // Phase B: a truncated (output cap) or refused response is scored ERRORED
   // (its own erroredCells bucket), NOT FAILED — while a complete-but-wrong
   // answer stays FAILED and a PASSED result stays PASSED.

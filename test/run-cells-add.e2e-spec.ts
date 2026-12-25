@@ -250,6 +250,68 @@ describe('POST /runs/:id/cells (e2e)', () => {
   });
 
   // -------------------------------------------------------------------------
+  // Case 1b: 201 — model added to live test_cases.models after run snapshot
+  // -------------------------------------------------------------------------
+  it('201 — allows adding a model present in live test_cases.models after the run snapshot was frozen', async () => {
+    const testCaseId = uuidv7();
+    const runId = uuidv7();
+
+    // Live test case has BOTH Anthropic and Ollama (Ollama added after the run)
+    await insertTestCase(ds, testCaseId, [
+      {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-3-5-haiku-latest',
+      },
+      { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+    ]);
+
+    // Frozen snapshot ONLY had Anthropic when the run was created
+    await insertRun(ds, {
+      id: runId,
+      testCaseId,
+      status: EvalRunStatusENUM.COMPLETED,
+      totalCells: 1,
+      completedCells: 1,
+      completedAt: new Date(),
+      snapshotModels: [
+        {
+          provider: EvalProviderENUM.ANTHROPIC,
+          modelId: 'claude-3-5-haiku-latest',
+        },
+      ],
+    });
+
+    await insertRunCell(ds, {
+      id: uuidv7(),
+      runId,
+      provider: EvalProviderENUM.ANTHROPIC,
+      modelId: 'claude-3-5-haiku-latest',
+      status: EvalRunCellStatusENUM.PASSED,
+    });
+
+    const res = await request(app.getHttpServer() as http.Server)
+      .post(`/runs/${runId}/cells`)
+      .set('Authorization', INTERNAL_AUTH_HEADER)
+      .send({ provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' });
+
+    expect(res.status).toBe(201);
+    const body = res.body as {
+      provider: string;
+      modelId: string;
+      status: string;
+    };
+    expect(body.provider).toBe(EvalProviderENUM.OLLAMA);
+    expect(body.modelId).toBe('qwen3.6:latest');
+    expect(body.status).toBe(EvalRunCellStatusENUM.PENDING);
+
+    const [runRow] = await ds.query<
+      Array<{ status: string; totalCells: string }>
+    >(`SELECT status, "totalCells" FROM runs WHERE id = $1`, [runId]);
+    expect(runRow.status).toBe(EvalRunStatusENUM.RUNNING);
+    expect(Number(runRow.totalCells)).toBe(2);
+  });
+
+  // -------------------------------------------------------------------------
   // Case 2: 409 Conflict — cell already exists
   // -------------------------------------------------------------------------
   it('409 — returns Conflict when cell for that provider/model already exists on the run', async () => {

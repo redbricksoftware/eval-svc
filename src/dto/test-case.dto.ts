@@ -7,12 +7,15 @@ import {
   IsBoolean,
   IsEnum,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
 import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
   EvalTypeENUM,
   type CloneTestCaseDTO as SdkCloneTestCaseDTO,
   type CreateTestCaseDTO as SdkCreateTestCaseDTO,
@@ -42,6 +45,22 @@ export class TestCaseDTO implements SdkTestCaseDTO {
 
   @ApiProperty({ enum: EvalTypeENUM })
   evalType!: EvalTypeENUM;
+
+  @ApiPropertyOptional({ nullable: true, enum: EvalOutputFormatENUM })
+  outputFormat!: EvalOutputFormatENUM | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'object',
+    additionalProperties: true,
+  })
+  outputSchema!: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  outputSample!: string | null;
+
+  @ApiProperty({ enum: EvalOutputEnforcementENUM })
+  outputEnforcement!: EvalOutputEnforcementENUM;
 
   @ApiPropertyOptional({
     nullable: true,
@@ -119,6 +138,34 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
   @ApiProperty({ enum: EvalTypeENUM })
   @IsEnum(EvalTypeENUM)
   evalType!: EvalTypeENUM;
+
+  @ApiPropertyOptional({ nullable: true, enum: EvalOutputFormatENUM })
+  @IsOptional()
+  @IsEnum(EvalOutputFormatENUM)
+  outputFormat?: EvalOutputFormatENUM | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'object',
+    additionalProperties: true,
+  })
+  @IsOptional()
+  @IsObject()
+  outputSchema?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50000)
+  outputSample?: string | null;
+
+  @ApiPropertyOptional({
+    enum: EvalOutputEnforcementENUM,
+    default: EvalOutputEnforcementENUM.NONE,
+  })
+  @IsOptional()
+  @IsEnum(EvalOutputEnforcementENUM)
+  outputEnforcement?: EvalOutputEnforcementENUM;
 
   @ApiPropertyOptional({
     nullable: true,
@@ -209,6 +256,31 @@ export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @IsOptional()
   @IsEnum(EvalTypeENUM)
   evalType?: EvalTypeENUM;
+
+  @ApiPropertyOptional({ nullable: true, enum: EvalOutputFormatENUM })
+  @IsOptional()
+  @IsEnum(EvalOutputFormatENUM)
+  outputFormat?: EvalOutputFormatENUM | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'object',
+    additionalProperties: true,
+  })
+  @IsOptional()
+  @IsObject()
+  outputSchema?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50000)
+  outputSample?: string | null;
+
+  @ApiPropertyOptional({ enum: EvalOutputEnforcementENUM })
+  @IsOptional()
+  @IsEnum(EvalOutputEnforcementENUM)
+  outputEnforcement?: EvalOutputEnforcementENUM;
 
   @ApiPropertyOptional({
     nullable: true,

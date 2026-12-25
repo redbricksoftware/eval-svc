@@ -1,7 +1,18 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import {
   EvalSettingsDTO,
+  TestProviderKeyDTO,
+  TestProviderKeyResultDTO,
   UpdateEvalSettingsDTO,
 } from '../dto/eval-settings.dto.js';
 import { InternalGuard } from '../guards/internal.guard.js';
@@ -27,5 +38,17 @@ export class EvalSettingsController {
     @Body() body: UpdateEvalSettingsDTO,
   ): Promise<EvalSettingsDTO> {
     return this.settings.update(body);
+  }
+
+  @Post('test-provider')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Validate a provider API key or Ollama connection',
+  })
+  @ApiOkResponse({ type: TestProviderKeyResultDTO })
+  async testProvider(
+    @Body() body: TestProviderKeyDTO,
+  ): Promise<TestProviderKeyResultDTO> {
+    return this.settings.testProvider(body);
   }
 }

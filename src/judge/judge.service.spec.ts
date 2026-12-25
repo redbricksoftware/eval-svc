@@ -74,7 +74,8 @@ describe('JudgeService (@nestjs/ai + @nestjs/resilience)', () => {
         tokens: { in: 30, out: 10 },
       },
     });
-    expect(model.calls[0]?.options.temperature).toBe(0);
+    expect(model.calls[0]?.options.temperature).toBeUndefined();
+    expect(model.calls[0]?.options.seed).toBeUndefined();
     await moduleRef.close();
   });
 
@@ -242,5 +243,134 @@ describe('JudgeService (@nestjs/ai + @nestjs/resilience)', () => {
     });
     expect(model.calls[0]?.lastUserMessage).toContain('CUSTOM_JUDGE_RULE');
     await moduleRef.close();
+  });
+
+  describe('sampling parameter and seed gating', () => {
+    it.each([
+      {
+        provider: EvalProviderENUM.ANTHROPIC,
+        modelId: 'claude-sonnet-5-6',
+        expectTemp: undefined,
+        expectSeed: undefined,
+      },
+      {
+        provider: EvalProviderENUM.GEMINI,
+        modelId: 'gemini-3.8-flash',
+        expectTemp: undefined,
+        expectSeed: 1,
+      },
+      {
+        provider: EvalProviderENUM.GEMINI,
+        modelId: 'gemini-4-hydrogen',
+        expectTemp: undefined,
+        expectSeed: 1,
+      },
+      {
+        provider: EvalProviderENUM.GEMINI,
+        modelId: 'gemini-helium',
+        expectTemp: undefined,
+        expectSeed: 1,
+      },
+      {
+        provider: EvalProviderENUM.GEMINI,
+        modelId: 'gemini-2.0-flash',
+        expectTemp: 0,
+        expectSeed: 1,
+      },
+      {
+        provider: EvalProviderENUM.OPENAI,
+        modelId: 'gpt-4o-mini',
+        expectTemp: 0,
+        expectSeed: undefined,
+      },
+      {
+        provider: EvalProviderENUM.OPENAI,
+        modelId: 'gpt-5',
+        expectTemp: undefined,
+        expectSeed: undefined,
+      },
+      {
+        provider: EvalProviderENUM.OPENAI,
+        modelId: 'o3-mini',
+        expectTemp: undefined,
+        expectSeed: undefined,
+      },
+      {
+        provider: EvalProviderENUM.OLLAMA,
+        modelId: 'llama3.1:8b',
+        expectTemp: 0,
+        expectSeed: 1,
+      },
+    ])(
+      'gates temperature and seed for $provider / $modelId',
+      async ({ provider, modelId, expectTemp, expectSeed }) => {
+        const model = new FakeModel([
+          { object: { equivalent: true, reasoning: 'ok' } },
+        ]);
+        const { judge, moduleRef } = await build(model);
+        await judge.judge({
+          expected: 'a',
+          actual: 'a',
+          capturedToolName: 'noop',
+          judge: { provider, modelId },
+        });
+        expect(model.calls[0]?.options.temperature).toBe(expectTemp);
+        expect(model.calls[0]?.options.seed).toBe(expectSeed);
+        await moduleRef.close();
+      },
+    );
+
+    it('does not fall back on AiOutputError (MALFORMED_VERDICT) even when fallback is configured', async () => {
+      process.env.EVAL_JUDGE_FALLBACK_PROVIDER = EvalProviderENUM.OPENAI;
+      process.env.EVAL_JUDGE_FALLBACK_MODEL = 'gpt-4o-mini';
+
+      const model = new FakeModel([
+        { object: { equivalent: 'false', reasoning: 'malformed' } },
+        { object: { equivalent: true, reasoning: 'should not be called' } },
+      ]);
+      const calls: Array<{ provider: EvalProviderENUM; modelId: string }> = [];
+      const { judge, moduleRef } = await build(model, undefined, (c) =>
+        calls.push(c),
+      );
+
+      const verdict = await judge.judge({
+        expected: 'a',
+        actual: 'b',
+        capturedToolName: 'noop',
+      });
+
+      expect(verdict.unavailable).toBe(true);
+      expect(verdict.reasoning).toContain('MALFORMED_VERDICT');
+      expect(calls).toHaveLength(1);
+      expect(model.calls).toHaveLength(1);
+      await moduleRef.close();
+    });
+
+    it('applies sampling-param and seed gating to the fallback judge call', async () => {
+      process.env.EVAL_JUDGE_FALLBACK_PROVIDER = EvalProviderENUM.GEMINI;
+      process.env.EVAL_JUDGE_FALLBACK_MODEL = 'gemini-2.0-flash';
+
+      const model = new FakeModel([
+        providerError(401, { message: 'primary auth failed' }),
+        {
+          object: { equivalent: true, reasoning: 'gemini fallback' },
+          usage: { inputTokens: 15, outputTokens: 6 },
+        },
+      ]);
+      const { judge, moduleRef } = await build(model);
+
+      const verdict = await judge.judge({
+        expected: 'a',
+        actual: 'a',
+        capturedToolName: 'noop',
+      });
+
+      expect(verdict.equivalent).toBe(true);
+      expect(model.calls[0]?.options.temperature).toBeUndefined();
+      expect(model.calls[0]?.options.seed).toBeUndefined();
+      expect(model.calls[1]?.options.temperature).toBe(0);
+      expect(model.calls[1]?.options.seed).toBe(1);
+      await moduleRef.close();
+    });
   });
 });

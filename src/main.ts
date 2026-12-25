@@ -17,6 +17,10 @@ import {
 } from './config/assert-internal-token.js';
 import { createApp } from './create-app.js';
 import { installProcessGuards } from './process-guards.js';
+import {
+  StartupReconciler,
+  setDeferStartupReconciler,
+} from './reconciler/startup-reconciler.service.js';
 
 /**
  * Apply security response headers via helmet. eval-svc is JSON-only behind the
@@ -86,6 +90,10 @@ async function bootstrap() {
   // 401-everything outage on first svc-proxied traffic.
   assertEvalInternalToken();
 
+  // Defer StartupReconciler until after app.listen() binds the port so a second
+  // instance failing with EADDRINUSE never marks a live replica's RUNNING cells
+  // as WORKER_LOST.
+  setDeferStartupReconciler(true);
   const app = await createApp(AppModule);
   applySecurityMiddleware(app);
   app.useGlobalPipes(
@@ -127,6 +135,7 @@ async function bootstrap() {
   }
 
   await app.listen(process.env.PORT ? Number(process.env.PORT) : 3002);
+  await app.get(StartupReconciler).start();
 }
 
 // Guard: do NOT auto-bootstrap when imported by the test harness.

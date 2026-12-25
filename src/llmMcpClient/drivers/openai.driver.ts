@@ -15,6 +15,7 @@ import {
   safeParseResponse,
 } from './response-schemas.js';
 import { omitsSamplingParams } from './sampling-params-policy.js';
+import { isStrictJsonSchema } from '../output-contract.js';
 
 export class OpenAIDriver implements LLMDriver {
   readonly provider = EvalProviderENUM.OPENAI;
@@ -38,6 +39,18 @@ export class OpenAIDriver implements LLMDriver {
           max_output_tokens: MAX_OUTPUT_TOKENS,
           tools: toOpenAITools(opts.tools),
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
+          ...(opts.outputSchema && opts.tools.length === 0
+            ? {
+                text: {
+                  format: {
+                    type: 'json_schema' as const,
+                    name: 'eval_output',
+                    schema: opts.outputSchema,
+                    strict: isStrictJsonSchema(opts.outputSchema),
+                  },
+                },
+              }
+            : {}),
           // Responses API has NO top-level `seed` parameter (unlike the legacy
           // Chat Completions API), so seed is intentionally not forwarded here.
           // Phase A: reasoning models (o-series, GPT-5 reasoning family) reject

@@ -1,4 +1,8 @@
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
 // The canonical plain-object test the evaluator grades with (N6). Sharing it is
 // the point of evaluatorser-1-2: what the grader cannot compare, the writer must
 // not accept. It is a pure predicate — no NestJS, no DB.
@@ -16,6 +20,10 @@ export class InvariantError extends Error {
 
 type Input = {
   evalType: EvalTypeENUM;
+  outputFormat?: EvalOutputFormatENUM | null;
+  outputSchema?: unknown;
+  outputSample?: string | null;
+  outputEnforcement?: EvalOutputEnforcementENUM;
   expectedJson: unknown;
   expectedText: string | null | undefined;
   evalPrompt: string | null | undefined;
@@ -48,11 +56,58 @@ function isPresent(v: unknown): boolean {
 }
 
 export function validateTestCaseInvariants(input: Input): void {
-  const { evalType, expectedJson, expectedText, evalPrompt, models } = input;
+  const {
+    evalType,
+    outputFormat,
+    outputSchema,
+    outputEnforcement,
+    expectedJson,
+    expectedText,
+    evalPrompt,
+    models,
+  } = input;
 
   // expectedJson: required for JSON_* types; must be null for the text types.
   const isTextType =
     evalType === EvalTypeENUM.RUBRIC || evalType === EvalTypeENUM.TEXT_CLOSE;
+
+  const effectiveFormat =
+    outputFormat ??
+    (isTextType ? EvalOutputFormatENUM.TEXT : EvalOutputFormatENUM.JSON);
+
+  if (
+    !isTextType &&
+    outputFormat !== undefined &&
+    outputFormat !== null &&
+    outputFormat !== EvalOutputFormatENUM.JSON
+  ) {
+    throw new InvariantError(
+      'outputFormat',
+      'outputFormat must be JSON for JSON eval types',
+    );
+  }
+
+  if (isPresent(outputSchema) && !isPlainObject(outputSchema)) {
+    throw new InvariantError(
+      'outputSchema',
+      'outputSchema must be a JSON object',
+    );
+  }
+
+  if (outputEnforcement === EvalOutputEnforcementENUM.NATIVE) {
+    if (effectiveFormat !== EvalOutputFormatENUM.JSON) {
+      throw new InvariantError(
+        'outputEnforcement',
+        'NATIVE enforcement is only supported when outputFormat is JSON',
+      );
+    }
+    if (!isPresent(outputSchema)) {
+      throw new InvariantError(
+        'outputSchema',
+        'outputSchema is required when outputEnforcement is NATIVE',
+      );
+    }
+  }
   if (isTextType) {
     if (isPresent(expectedJson)) {
       throw new InvariantError(

@@ -6,6 +6,9 @@ import {
   UpdateEvalSettingsDTO,
   EvalSettingsResolved,
   EVAL_SETTINGS_SINGLETON_ID,
+  TestProviderKeyDTO,
+  TestProviderKeyResultDTO,
+  apiKeyForProvider,
 } from '../dto/eval-settings.dto.js';
 import { EvalSettingsEntity } from './entities/eval-settings.entity.js';
 import {
@@ -13,6 +16,7 @@ import {
   decryptKey,
   isEncrypted,
 } from './crypto/eval-key-crypto.js';
+import { probeProviderConnection } from './provider-key-probe.js';
 
 /** Decrypt a stored key, tolerating a legacy plaintext value (pre-backfill). */
 function decryptStored(value: string | null): string | null {
@@ -130,5 +134,25 @@ export class EvalSettingsService {
     await this.repo.save(row);
     this.resolved = null;
     return this.getDTO();
+  }
+
+  /** Validate a provider API key or Ollama URL (override or stored). */
+  async testProvider(
+    dto: TestProviderKeyDTO,
+  ): Promise<TestProviderKeyResultDTO> {
+    const resolved = await this.getResolved();
+    const apiKey =
+      dto.apiKey !== undefined && dto.apiKey.trim().length > 0
+        ? dto.apiKey.trim()
+        : apiKeyForProvider(resolved, dto.provider);
+    const ollamaBaseUrl =
+      dto.ollamaBaseUrl !== undefined && dto.ollamaBaseUrl.trim().length > 0
+        ? dto.ollamaBaseUrl.trim()
+        : resolved.ollamaBaseUrl;
+    return probeProviderConnection({
+      provider: dto.provider,
+      apiKey,
+      ollamaBaseUrl,
+    });
   }
 }

@@ -62,9 +62,22 @@ interface PendingCellRow {
  * it finds is never one they work on (eval-svc-005-01). EvalQueueModule turns
  * off their own start.
  */
+let deferBootstrapToPostListen = false;
+
+/**
+ * Defers StartupReconciler execution from Nest's `onApplicationBootstrap()`
+ * hook until `start()` is invoked explicitly after `app.listen()` succeeds.
+ * Prevents a second instance that will fail with EADDRINUSE from marking an
+ * already-running replica's in-flight RUNNING cells as WORKER_LOST.
+ */
+export function setDeferStartupReconciler(defer: boolean): void {
+  deferBootstrapToPostListen = defer;
+}
+
 @Injectable()
 export class StartupReconciler implements OnApplicationBootstrap {
   private readonly logger = new Logger(StartupReconciler.name);
+  private started = false;
 
   constructor(
     @InjectDataSource()
@@ -76,6 +89,13 @@ export class StartupReconciler implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    if (deferBootstrapToPostListen) return;
+    await this.start();
+  }
+
+  async start(): Promise<void> {
+    if (this.started) return;
+    this.started = true;
     await this.recover();
     this.bullRegistrar.register();
   }

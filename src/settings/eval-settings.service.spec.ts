@@ -142,4 +142,48 @@ describe('EvalSettingsService', () => {
       ).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('testProvider', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('uses the stored key when no override apiKey is provided', async () => {
+      repo.findOne.mockResolvedValue(makeRow());
+      const fetchSpy = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response('{}', { status: 200 }));
+      const result = await service.testProvider({
+        provider: EvalProviderENUM.ANTHROPIC,
+      });
+      expect(result.ok).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://api.anthropic.com/v1/models?limit=1',
+        expect.objectContaining({
+          headers: {
+            'x-api-key': 'sk-test-anth',
+            'anthropic-version': '2023-06-01',
+          },
+        }),
+      );
+    });
+
+    it('uses the override apiKey when provided', async () => {
+      repo.findOne.mockResolvedValue(makeRow());
+      const fetchSpy = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response('{}', { status: 200 }));
+      const result = await service.testProvider({
+        provider: EvalProviderENUM.OPENAI,
+        apiKey: 'sk-override-key',
+      });
+      expect(result.ok).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://api.openai.com/v1/models',
+        expect.objectContaining({
+          headers: { Authorization: 'Bearer sk-override-key' },
+        }),
+      );
+    });
+  });
 });

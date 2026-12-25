@@ -250,7 +250,7 @@ describe('CatalogService', () => {
       ).toContain('server-a:latest');
 
       // 2. Admin re-points ollamaBaseUrl to a different server (still inside the
-      //    10-minute TTL window).
+      //    TTL window).
       currentBaseUrl = 'http://9.9.9.9:11434';
 
       // 3. The catalog must re-probe the NEW server and must NOT serve server
@@ -522,5 +522,45 @@ describe('CatalogService', () => {
       expect.stringContaining('Ollama /api/tags response failed validation'),
     );
     warnSpy.mockRestore();
+  });
+
+  it('does not cache an empty Ollama model list so newly pulled models appear immediately', async () => {
+    const dbUrl = 'http://8.8.8.8:11434';
+    const service = new CatalogService(
+      makeSettings({ ollamaBaseUrl: dbUrl }),
+      makeRatesClient(),
+    );
+
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ models: [] }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            models: [{ name: 'eriktonon/deepseek-v4.1-flash-1017:latest' }],
+          }),
+          { status: 200 },
+        ),
+      );
+    try {
+      const first = await service.getCatalog();
+      const ollamaFirst = first.providers.find(
+        (p) => p.provider === EvalProviderENUM.OLLAMA,
+      )!;
+      expect(ollamaFirst.models).toEqual([]);
+
+      const second = await service.getCatalog();
+      const ollamaSecond = second.providers.find(
+        (p) => p.provider === EvalProviderENUM.OLLAMA,
+      )!;
+      expect(ollamaSecond.models.map((m) => m.modelId)).toEqual([
+        'eriktonon/deepseek-v4.1-flash-1017:latest',
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

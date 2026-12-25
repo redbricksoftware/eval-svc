@@ -12,6 +12,7 @@ import {
   DEFAULT_JUDGE_PROMPT,
   renderJudgePrompt,
 } from './default-judge-prompt.js';
+import { omitsSamplingParams } from '../llmMcpClient/drivers/sampling-params-policy.js';
 import { JudgeModelFactory } from './judge-model.factory.js';
 
 export interface JudgeRequest {
@@ -221,6 +222,10 @@ export class JudgeService {
       apiKey,
       ollamaBaseUrl,
     });
+    const omitSampling = omitsSamplingParams(provider, modelId);
+    const supportsSeed =
+      provider === EvalProviderENUM.GEMINI ||
+      provider === EvalProviderENUM.OLLAMA;
     const result = await this.ai.generateObject({
       label: 'eval-judge',
       model,
@@ -229,8 +234,8 @@ export class JudgeService {
       schemaDescription: 'Structured equivalence verdict for an eval cell',
       instructions: JUDGE_SYSTEM_INSTRUCTIONS,
       prompt: userPrompt,
-      temperature: JUDGE_TEMPERATURE,
-      seed: JUDGE_SEED,
+      ...(omitSampling ? {} : { temperature: JUDGE_TEMPERATURE }),
+      ...(supportsSeed ? { seed: JUDGE_SEED } : {}),
       timeout: JUDGE_TIMEOUT_MS,
       retry: false,
     });

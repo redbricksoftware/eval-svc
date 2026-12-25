@@ -351,6 +351,223 @@ describe('RunCellsService', () => {
       expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
     });
 
+    it('allows adding a model present in live test_cases.models even when absent from frozen snapshot.models', async () => {
+      const testCasesRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'tc-1',
+          models: [
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ],
+        }),
+      };
+      const serviceWithTestCases = new RunCellsService(
+        cellsRepo as never,
+        queueService as never,
+        runsService as never,
+        costGuard as never,
+        settingsService as never,
+        testCasesRepo as never,
+      );
+
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseId: 'tc-1',
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: jest.fn().mockResolvedValue(undefined),
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(
+        makeCell({
+          provider: EvalProviderENUM.OLLAMA,
+          modelId: 'qwen3.6:latest',
+        }),
+      );
+
+      const res = await serviceWithTestCases.addCellAndRun(
+        'run-1',
+        EvalProviderENUM.OLLAMA,
+        'qwen3.6:latest',
+      );
+      expect(testCasesRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'tc-1' },
+      });
+      expect(res.provider).toBe(EvalProviderENUM.OLLAMA);
+      expect(res.modelId).toBe('qwen3.6:latest');
+      expect(queueService.enqueueCell).toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when model is in neither snapshot.models nor live test_cases.models', async () => {
+      const testCasesRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'tc-1',
+          models: [
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ],
+        }),
+      };
+      const serviceWithTestCases = new RunCellsService(
+        cellsRepo as never,
+        queueService as never,
+        runsService as never,
+        costGuard as never,
+        settingsService as never,
+        testCasesRepo as never,
+      );
+
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseId: 'tc-1',
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
+
+      await expect(
+        serviceWithTestCases.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(testCasesRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'tc-1' },
+      });
+      expect(cellsRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
+    it('still allows snapshot models and rejects non-snapshot models cleanly when live test case is deleted', async () => {
+      const testCasesRepo = {
+        findOne: jest.fn().mockResolvedValue(null),
+      };
+      const serviceWithTestCases = new RunCellsService(
+        cellsRepo as never,
+        queueService as never,
+        runsService as never,
+        costGuard as never,
+        settingsService as never,
+        testCasesRepo as never,
+      );
+
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseId: 'tc-deleted',
+          testCaseSnapshot: snapshot([
+            { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-3' },
+          ]),
+        }),
+      );
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: jest.fn().mockResolvedValue(undefined),
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(makeCell());
+
+      // Snapshot model succeeds without needing live test case
+      await expect(
+        serviceWithTestCases.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.ANTHROPIC,
+          'claude-3',
+        ),
+      ).resolves.toBeDefined();
+      expect(testCasesRepo.findOne).not.toHaveBeenCalled();
+
+      // Absent model cleanly 400s when live test case is null
+      await expect(
+        serviceWithTestCases.addCellAndRun(
+          'run-1',
+          EvalProviderENUM.OLLAMA,
+          'qwen3.6:latest',
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(testCasesRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'tc-deleted' },
+      });
+    });
+
+    it('prices added live-test-case model against frozen snapshot prompts rather than live prompts', async () => {
+      const testCasesRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          id: 'tc-1',
+          systemPrompt: 'LIVE MUTATED SYSTEM PROMPT',
+          userPrompt: 'LIVE MUTATED USER PROMPT',
+          inputData: 'LIVE MUTATED INPUT',
+          models: [
+            { provider: EvalProviderENUM.OLLAMA, modelId: 'qwen3.6:latest' },
+          ],
+        }),
+      };
+      const serviceWithTestCases = new RunCellsService(
+        cellsRepo as never,
+        queueService as never,
+        runsService as never,
+        costGuard as never,
+        settingsService as never,
+        testCasesRepo as never,
+      );
+
+      runsService.getById.mockResolvedValue(
+        makeRun({
+          testCaseId: 'tc-1',
+          testCaseSnapshot: {
+            systemPrompt: 'FROZEN SYS',
+            userPrompt: 'FROZEN USR',
+            inputData: 'FROZEN IN',
+            models: [],
+          },
+        }),
+      );
+      cellsRepo.findOne.mockResolvedValueOnce(null);
+      cellsRepo.manager.transaction = jest
+        .fn()
+        .mockImplementation((fn: (em: unknown) => unknown) =>
+          fn({
+            save: jest.fn().mockResolvedValue(undefined),
+            query: jest.fn().mockResolvedValue(undefined),
+            update: jest.fn().mockResolvedValue(undefined),
+          }),
+        );
+      cellsRepo.findOne.mockResolvedValueOnce(
+        makeCell({
+          provider: EvalProviderENUM.OLLAMA,
+          modelId: 'qwen3.6:latest',
+        }),
+      );
+
+      await serviceWithTestCases.addCellAndRun(
+        'run-1',
+        EvalProviderENUM.OLLAMA,
+        'qwen3.6:latest',
+      );
+      expect(costGuard.assertEstimateUnderCeiling).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: EvalProviderENUM.OLLAMA,
+          modelId: 'qwen3.6:latest',
+          promptChars:
+            'FROZEN SYS'.length + 'FROZEN USR'.length + 'FROZEN IN'.length,
+        }),
+      );
+    });
+
     it('throws NotFoundException when run does not exist', async () => {
       runsService.getById.mockRejectedValue(
         new NotFoundException('run not found'),

@@ -10,10 +10,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity.js';
 import { z } from 'zod';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalRunCellStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalProviderENUM,
+  EvalRunCellStatusENUM,
+  EvalRunStatusENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
+import { applyOutputContractToPrompt } from '../llmMcpClient/output-contract.js';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import {
   TERMINAL_CELL_STATUSES,
@@ -69,6 +74,21 @@ const PROVIDER_AUTH_FAIL_CODE: DriverErrorCode = 'PROVIDER_AUTH_FAIL';
 // a loud error code instead of the worker sending garbage to the model.
 const TestCaseSnapshotSchema = z.object({
   evalType: z.nativeEnum(EvalTypeENUM),
+  outputFormat: z
+    .nativeEnum(EvalOutputFormatENUM)
+    .nullable()
+    .optional()
+    .default(null),
+  outputSchema: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .optional()
+    .default(null),
+  outputSample: z.string().nullable().optional().default(null),
+  outputEnforcement: z
+    .nativeEnum(EvalOutputEnforcementENUM)
+    .optional()
+    .default(EvalOutputEnforcementENUM.NONE),
   expectedJson: z.unknown(),
   // H15: gold text reference for TEXT_CLOSE. Older snapshots predate the column,
   // so accept missing/null and default to null.
@@ -320,14 +340,32 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       // the BullMQ queue's own job-start limiter above.
       await this.rateLimiter.acquire(cell.provider);
 
+      const effectiveFormat =
+        snapshot.outputFormat ??
+        (isTextEval(snapshot.evalType)
+          ? EvalOutputFormatENUM.TEXT
+          : EvalOutputFormatENUM.JSON);
+      const userPrompt = applyOutputContractToPrompt({
+        userPrompt: `${snapshot.userPrompt}\n\nInput Data:\n${snapshot.inputData}`,
+        outputFormat: effectiveFormat,
+        outputSchema: snapshot.outputSchema,
+        outputSample: snapshot.outputSample,
+        outputEnforcement: snapshot.outputEnforcement,
+      });
+
       const startMs = Date.now();
       const result = await driver.invoke({
         systemPrompt: snapshot.systemPrompt,
-        userPrompt: `${snapshot.userPrompt}\n\nInput Data:\n${snapshot.inputData}`,
+        userPrompt,
         tools: [],
-        ...(isTextEval(snapshot.evalType)
-          ? {}
-          : { responseFormat: 'json' as const }),
+        ...(effectiveFormat === EvalOutputFormatENUM.JSON
+          ? { responseFormat: 'json' as const }
+          : {}),
+        ...(snapshot.outputEnforcement === EvalOutputEnforcementENUM.NATIVE &&
+        effectiveFormat === EvalOutputFormatENUM.JSON &&
+        snapshot.outputSchema
+          ? { outputSchema: snapshot.outputSchema }
+          : {}),
         modelId: cell.modelId,
         // eval-svc-8: env-configurable timeout shared with CellLoop.
         // Override via EVAL_CELL_TIMEOUT_MS (default 60s).
@@ -348,7 +386,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       let parseError: string | null = null;
       if (!isTextEval(snapshot.evalType)) {
         try {
-          capturedJson = JSON.parse(capturedOutput ?? '');
+          capturedJson = parseJsonWithFenceFallback(capturedOutput ?? '');
         } catch {
           parseError = 'MODEL_OUTPUT_INVALID_JSON';
         }
@@ -781,6 +819,24 @@ export class EvalCellGeminiWorker extends EvalCellWorkerBase {}
 })
 @Injectable()
 export class EvalCellOllamaWorker extends EvalCellWorkerBase {}
+
+/**
+ * Parse JSON model output, stripping a single outer markdown code fence
+ * (e.g. ```json ... ``` or ``` ... ```) if bare JSON.parse fails.
+ * Rethrows on genuinely invalid JSON so callers still record MODEL_OUTPUT_INVALID_JSON.
+ */
+function parseJsonWithFenceFallback(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch (firstErr) {
+    const trimmed = raw.trim();
+    const match = /^```(?:json\b)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+    if (match) {
+      return JSON.parse(match[1]);
+    }
+    throw firstErr;
+  }
+}
 
 // Legacy alias kept for the spec test that imports EvalCellWorker by name.
 // Points at the Anthropic variant — unit tests mock all dependencies directly

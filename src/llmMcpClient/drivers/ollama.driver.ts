@@ -47,9 +47,19 @@ export class OllamaDriver implements LLMDriver {
                 tools: toOpenAICompatibleTools(opts.tools),
                 tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',
               }
-            : opts.responseFormat === 'json'
-              ? { response_format: { type: 'json_object' } }
-              : {}),
+            : opts.outputSchema
+              ? {
+                  response_format: {
+                    type: 'json_schema',
+                    json_schema: {
+                      name: 'eval_output',
+                      schema: opts.outputSchema,
+                    },
+                  },
+                }
+              : opts.responseFormat === 'json'
+                ? { response_format: { type: 'json_object' } }
+                : {}),
           // OpenAI-compatible chat endpoint accepts temperature + seed (H10).
           ...(opts.temperature !== undefined
             ? { temperature: opts.temperature }

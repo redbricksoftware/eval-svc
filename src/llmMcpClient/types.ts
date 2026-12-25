@@ -50,6 +50,8 @@ export interface DriverInvokeOpts {
    * the model writes it.
    */
   responseFormat?: 'json';
+  /** Optional JSON Schema for native structured output enforcement (when tools is empty). */
+  outputSchema?: Record<string, unknown>;
   /** For Ollama only — base URL of the local server. */
   baseUrl?: string;
   /**

@@ -4,7 +4,11 @@
  * Verifies Issue 2 fix: `search` and `evalType` query params are applied.
  */
 import { FindOperator, FindOptionsWhere, Repository } from 'typeorm';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
 import { TestCasesService } from './test-cases.service.js';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 
@@ -118,6 +122,10 @@ describe('TestCasesService.findAll — filter wiring (unit)', () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       evalType: EvalTypeENUM.JSON_EXACT,
+      outputFormat: EvalOutputFormatENUM.JSON,
+      outputSchema: null,
+      outputSample: null,
+      outputEnforcement: EvalOutputEnforcementENUM.NONE,
       systemPrompt: '',
       userPrompt: '',
       inputData: '',
