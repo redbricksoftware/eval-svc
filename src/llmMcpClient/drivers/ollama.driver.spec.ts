@@ -486,4 +486,35 @@ describe('OllamaDriver', () => {
       });
     expect((await driver.invoke(proseOpts)).finishReason).toBe('other');
   });
+
+  it('sends response_format json_schema when outputSchema is provided without tools', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    const schema = {
+      type: 'object',
+      properties: { customer: { type: 'string' } },
+      required: ['customer'],
+    };
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (b: Record<string, unknown>) => {
+        capturedBody = b;
+        return true;
+      })
+      .reply(200, {
+        choices: [{ message: { content: '{"customer":"Acme"}' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    await driver.invoke({
+      ...proseOpts,
+      tools: [],
+      responseFormat: 'json',
+      outputSchema: schema,
+    });
+    expect(capturedBody.response_format).toEqual({
+      type: 'json_schema',
+      json_schema: {
+        name: 'eval_output',
+        schema,
+      },
+    });
+  });
 });

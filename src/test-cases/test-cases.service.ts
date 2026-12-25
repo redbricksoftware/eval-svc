@@ -19,7 +19,12 @@ import {
   CreateTestCaseDTO,
   UpdateTestCaseDTO,
 } from '../dto/test-case.dto.js';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
+import { isTextEval } from '../evaluator/eval-type.util.js';
 import { TestCaseEntity } from './entities/test-case.entity.js';
 import {
   validateTestCaseInvariants,
@@ -74,6 +79,15 @@ export class TestCasesService {
         userPrompt: dto.userPrompt,
         inputData: dto.inputData,
         evalType: dto.evalType,
+        outputFormat:
+          dto.outputFormat ??
+          (isTextEval(dto.evalType)
+            ? EvalOutputFormatENUM.TEXT
+            : EvalOutputFormatENUM.JSON),
+        outputSchema: dto.outputSchema ?? null,
+        outputSample: dto.outputSample ?? null,
+        outputEnforcement:
+          dto.outputEnforcement ?? EvalOutputEnforcementENUM.NONE,
         expectedJson: dto.expectedJson ?? null,
         expectedText: dto.expectedText ?? null,
         evalPrompt: dto.evalPrompt ?? null,
@@ -201,6 +215,14 @@ export class TestCasesService {
       if (dto.userPrompt !== undefined) entity.userPrompt = dto.userPrompt;
       if (dto.inputData !== undefined) entity.inputData = dto.inputData;
       if (dto.evalType !== undefined) entity.evalType = dto.evalType;
+      if (dto.outputFormat !== undefined)
+        entity.outputFormat = dto.outputFormat ?? null;
+      if (dto.outputSchema !== undefined)
+        entity.outputSchema = dto.outputSchema ?? null;
+      if (dto.outputSample !== undefined)
+        entity.outputSample = dto.outputSample ?? null;
+      if (dto.outputEnforcement !== undefined)
+        entity.outputEnforcement = dto.outputEnforcement;
       // Use `!== undefined` (NOT `'x' in dto`): after class-transformer builds
       // the UpdateTestCaseDTO instance, every declared optional property exists
       // on the instance as `undefined`, so `'expectedJson' in dto` is always
@@ -246,6 +268,10 @@ export class TestCasesService {
         userPrompt: src.userPrompt,
         inputData: src.inputData,
         evalType: src.evalType,
+        outputFormat: src.outputFormat ?? undefined,
+        outputSchema: src.outputSchema ?? undefined,
+        outputSample: src.outputSample ?? undefined,
+        outputEnforcement: src.outputEnforcement,
         expectedJson: src.expectedJson ?? undefined,
         expectedText: src.expectedText ?? undefined,
         evalPrompt: src.evalPrompt ?? undefined,
@@ -266,6 +292,10 @@ export class TestCasesService {
 
   private applyInvariants(input: {
     evalType: unknown;
+    outputFormat?: unknown;
+    outputSchema?: unknown;
+    outputSample?: unknown;
+    outputEnforcement?: unknown;
     expectedJson?: unknown;
     expectedText?: unknown;
     evalPrompt?: unknown;
@@ -274,6 +304,12 @@ export class TestCasesService {
     try {
       validateTestCaseInvariants({
         evalType: input.evalType as never,
+        outputFormat: input.outputFormat as
+          EvalOutputFormatENUM | null | undefined,
+        outputSchema: input.outputSchema,
+        outputSample: input.outputSample as string | null | undefined,
+        outputEnforcement: input.outputEnforcement as
+          EvalOutputEnforcementENUM | undefined,
         expectedJson: input.expectedJson,
         expectedText: input.expectedText as string | null | undefined,
         evalPrompt: input.evalPrompt as string | null,
@@ -297,6 +333,11 @@ export class TestCasesService {
     dto.userPrompt = entity.userPrompt;
     dto.inputData = entity.inputData;
     dto.evalType = entity.evalType;
+    dto.outputFormat = entity.outputFormat ?? null;
+    dto.outputSchema = entity.outputSchema ?? null;
+    dto.outputSample = entity.outputSample ?? null;
+    dto.outputEnforcement =
+      entity.outputEnforcement ?? EvalOutputEnforcementENUM.NONE;
     dto.expectedJson = entity.expectedJson;
     dto.expectedText = entity.expectedText;
     dto.evalPrompt = entity.evalPrompt;

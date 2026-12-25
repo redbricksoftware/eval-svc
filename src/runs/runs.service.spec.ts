@@ -2,10 +2,14 @@ import { QUEUE_WAIT_MS } from '../workers/queue-wait.js';
 import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { v7 as uuidv7 } from 'uuid';
-import { EvalRunStatusENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalRunKindENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
-import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalOutputEnforcementENUM,
+  EvalOutputFormatENUM,
+  EvalProviderENUM,
+  EvalRunKindENUM,
+  EvalRunStatusENUM,
+  EvalTypeENUM,
+} from '@redbricksoftware/eval-svc-sdk/types';
 import { RunsService } from './runs.service.js';
 import { TestCasesService } from '../test-cases/test-cases.service.js';
 import { EvalCellQueueService } from '../workers/eval-cell-queue.service.js';
@@ -43,6 +47,10 @@ const makeTestCase = () => ({
   userPrompt: 'up',
   inputData: 'id',
   evalType: EvalTypeENUM.JSON_EXACT,
+  outputFormat: EvalOutputFormatENUM.JSON,
+  outputSchema: null,
+  outputSample: null,
+  outputEnforcement: EvalOutputEnforcementENUM.NONE,
   expectedJson: { a: 1 },
   expectedText: null,
   evalPrompt: null,

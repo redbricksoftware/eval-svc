@@ -58,7 +58,7 @@ export const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
   },
 ];
 
-const OLLAMA_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const OLLAMA_CACHE_TTL_MS = 30 * 1000; // 30 seconds
 
 /**
  * F3: schema for the slice of Ollama's /api/tags response we actually read.
@@ -191,6 +191,7 @@ export class CatalogService {
       !opts.forceRefresh &&
       this.ollamaCache &&
       this.ollamaCache.baseUrl === baseUrl &&
+      this.ollamaCache.models.length > 0 &&
       now - this.ollamaCache.fetchedAt < OLLAMA_CACHE_TTL_MS
     ) {
       return this.ollamaCache.models;

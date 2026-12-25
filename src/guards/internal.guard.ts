@@ -58,8 +58,8 @@ function isPublicHealthPath(path: string): boolean {
  *
  * Fails closed when `EVAL_INTERNAL_TOKEN` is unset — in EVERY environment, not
  * just production. The previous dev relaxation (allow-all on unset) left an
- * unauthenticated surface whenever the env var was missing locally; the
- * `start:dev` script now exports a known dev token so local dev still works.
+ * unauthenticated surface whenever the env var was missing locally; load
+ * `EVAL_INTERNAL_TOKEN` from `.env` or the process environment.
  *
  * See: meta/docs/superpowers/specs/2026-05-22-eval-svc-ui-design.md §4
  */

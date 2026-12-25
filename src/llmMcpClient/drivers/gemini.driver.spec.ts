@@ -193,4 +193,90 @@ describe('GeminiDriver', () => {
       expect(body()).toContain('"temperature"');
     });
   });
+
+  describe('responseFormat json mode', () => {
+    function captureBody(): { body: () => Record<string, unknown> } {
+      let captured: Record<string, unknown> = {};
+      nock('https://generativelanguage.googleapis.com')
+        .post(/generateContent/, (b: unknown) => {
+          captured = b as Record<string, unknown>;
+          return true;
+        })
+        .reply(200, {
+          candidates: [{ content: { parts: [{ text: '{}' }] } }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+        });
+      return { body: () => captured };
+    }
+
+    it('passes responseMimeType application/json when responseFormat is json and tools is empty', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        tools: [],
+        responseFormat: 'json',
+      });
+      expect(body().generationConfig).toMatchObject({
+        responseMimeType: 'application/json',
+      });
+    });
+
+    it('does not pass responseMimeType when tools are present even if responseFormat is json', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        responseFormat: 'json',
+      });
+      expect(
+        (body().generationConfig as Record<string, unknown> | undefined)
+          ?.responseMimeType,
+      ).toBeUndefined();
+    });
+
+    it('does not pass responseMimeType when responseFormat is omitted', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        tools: [],
+      });
+      expect(
+        (body().generationConfig as Record<string, unknown> | undefined)
+          ?.responseMimeType,
+      ).toBeUndefined();
+    });
+
+    it('passes responseMimeType application/json while still omitting temperature on thinking models', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        modelId: 'gemini-4-hydrogen',
+        tools: [],
+        responseFormat: 'json',
+        temperature: 0,
+        seed: 1,
+      });
+      const genCfg = body().generationConfig as Record<string, unknown>;
+      expect(genCfg.responseMimeType).toBe('application/json');
+      expect(genCfg.seed).toBe(1);
+      expect(genCfg.temperature).toBeUndefined();
+    });
+
+    it('passes responseJsonSchema when outputSchema is provided and tools is empty', async () => {
+      const { body } = captureBody();
+      const schema = {
+        type: 'object',
+        properties: { customer: { type: 'string' } },
+        required: ['customer'],
+      };
+      await driver.invoke({
+        ...baseOpts,
+        tools: [],
+        responseFormat: 'json',
+        outputSchema: schema,
+      });
+      const genCfg = body().generationConfig as Record<string, unknown>;
+      expect(genCfg.responseMimeType).toBe('application/json');
+      expect(genCfg.responseJsonSchema).toEqual(schema);
+    });
+  });
 });

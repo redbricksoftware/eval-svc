@@ -368,4 +368,70 @@ describe('validateTestCaseInvariants', () => {
     expect(caught).toBeInstanceOf(InvariantError);
     expect((caught as InvariantError).field).toBe('expectedJson');
   });
+
+  describe('output contract invariants', () => {
+    it('accepts valid JSON schema with NATIVE enforcement', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          outputFormat: 'JSON' as never,
+          outputSchema: {
+            type: 'object',
+            properties: { ok: { type: 'boolean' } },
+          },
+          outputEnforcement: 'NATIVE' as never,
+        }),
+      ).not.toThrow();
+    });
+
+    it('rejects non-JSON outputFormat on JSON eval types', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_REQUIRED_CLOSE,
+          expectedJson: { ok: true },
+          evalPrompt: 'check',
+          outputFormat: 'XML' as never,
+        }),
+      ).toThrow(/outputFormat must be JSON/);
+    });
+
+    it('rejects non-object outputSchema', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          outputSchema: ['not', 'an', 'object'],
+        }),
+      ).toThrow(/outputSchema must be a JSON object/);
+    });
+
+    it('rejects NATIVE enforcement without outputSchema or with XML format', () => {
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.JSON_EXACT,
+          expectedJson: { ok: true },
+          evalPrompt: null,
+          outputEnforcement: 'NATIVE' as never,
+        }),
+      ).toThrow(/outputSchema is required/);
+      expect(() =>
+        validateTestCaseInvariants({
+          ...base,
+          evalType: EvalTypeENUM.RUBRIC,
+          expectedJson: null,
+          evalPrompt: 'check xml',
+          outputFormat: 'XML' as never,
+          outputSchema: { type: 'object' },
+          outputEnforcement: 'NATIVE' as never,
+        }),
+      ).toThrow(/NATIVE enforcement is only supported/);
+    });
+  });
 });

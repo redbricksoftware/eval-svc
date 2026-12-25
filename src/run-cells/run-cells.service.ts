@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, QueryFailedError, Repository } from 'typeorm';
@@ -31,6 +32,7 @@ import {
 import { withinQueueWait } from '../workers/queue-wait.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { returningRows } from '../common/returning-rows.js';
+import { TestCaseEntity } from '../test-cases/entities/test-case.entity.js';
 
 // runcellsserv-1-2: the filter params come off the wire pre-validated by the
 // controller's ParseEnumPipe, so type them AS their enums here (a compile-time
@@ -90,6 +92,9 @@ export class RunCellsService {
     private readonly runsService: RunsService,
     private readonly costGuard: DryRunCostGuard,
     private readonly settings: EvalSettingsService,
+    @Optional()
+    @InjectRepository(TestCaseEntity)
+    private readonly testCases?: Repository<TestCaseEntity>,
   ) {}
 
   /**
@@ -288,20 +293,30 @@ export class RunCellsService {
     // Throws NotFoundException via runsService if the run doesn't exist.
     const run = await this.runsService.getById(runId);
 
-    // runcellsserv-1-3: validate membership + estimate cost against the FROZEN
-    // `run.testCaseSnapshot` — the same source the worker executes from — NOT
-    // the live test case. This makes add-cell validation match execution even
-    // after the test case's models/prompts drift (a model still in the snapshot
-    // but removed from live config can be add-run'd, and vice-versa) or the test
-    // case is deleted.
+    // Validate model membership against the frozen `run.testCaseSnapshot`
+    // OR the live `test_cases.models` (e.g. when a user edits a test case to
+    // add a model and then clicks Run on its "Not yet tested" row in an
+    // existing run). Cost guard and worker execution continue to use the frozen
+    // `snapshot` prompts/expected values.
     const snapshot = this.parseSnapshot(runId, run.testCaseSnapshot);
 
-    const inConfig = snapshot.models.some(
+    const inSnapshot = snapshot.models.some(
       (m) => m.provider === provider && m.modelId === modelId,
     );
-    if (!inConfig) {
+    let inLiveTestCase = false;
+    if (!inSnapshot && this.testCases) {
+      const liveTestCase = await this.testCases.findOne({
+        where: { id: run.testCaseId },
+      });
+      inLiveTestCase =
+        Array.isArray(liveTestCase?.models) &&
+        liveTestCase.models.some(
+          (m) => m.provider === provider && m.modelId === modelId,
+        );
+    }
+    if (!inSnapshot && !inLiveTestCase) {
       throw new BadRequestException(
-        `model ${provider}/${modelId} is not in run ${runId}'s snapshot models`,
+        `model ${provider}/${modelId} is not in run ${runId}'s snapshot models or current test case models`,
       );
     }
 

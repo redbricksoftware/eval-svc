@@ -12,6 +12,7 @@ import { RunsCreatedAtIndex1779800000000 } from './1779800000000-runs-createdAt-
 import { EvalEnumGaps1779900000000 } from './1779900000000-eval-enum-gaps.js';
 import { CurrentModels1779910000000 } from './1779910000000-current-models.js';
 import { ReconcilerPartialIndexes1779920000000 } from './1779920000000-reconciler-partial-indexes.js';
+import { OutputContractFields1779930000000 } from './1779930000000-output-contract-fields.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
@@ -23,4 +24,5 @@ export const MIGRATIONS = [
   EvalEnumGaps1779900000000,
   CurrentModels1779910000000,
   ReconcilerPartialIndexes1779920000000,
+  OutputContractFields1779930000000,
 ];

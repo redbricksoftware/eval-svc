@@ -1,5 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { StartupReconciler } from './startup-reconciler.service.js';
+import {
+  StartupReconciler,
+  setDeferStartupReconciler,
+} from './startup-reconciler.service.js';
 import type { BullRegistrar } from '@nestjs/bullmq';
 import type { DataSource, EntityManager } from 'typeorm';
 import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
@@ -51,7 +54,10 @@ describe('StartupReconciler (M3)', () => {
       .mockImplementation(() => undefined);
   });
 
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    setDeferStartupReconciler(false);
+    jest.restoreAllMocks();
+  });
 
   function makeReconciler(ds: DataSource): StartupReconciler {
     return new StartupReconciler(ds, queueService, runsService, notifier, {
@@ -101,6 +107,28 @@ describe('StartupReconciler (M3)', () => {
       { cellId: 'cell-pending-2', runId: 'run-1', attempt: 0 },
       EvalProviderENUM.OPENAI,
     );
+  });
+
+  it('defers recovery until start() when setDeferStartupReconciler(true) is set, and start() is idempotent', async () => {
+    setDeferStartupReconciler(true);
+    const managerQuery = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    const { ds } = makeDataSource(managerQuery);
+    const reconciler = makeReconciler(ds);
+
+    await reconciler.onApplicationBootstrap();
+    expect(managerQuery).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
+
+    await reconciler.start();
+    expect(managerQuery).toHaveBeenCalledTimes(2);
+    expect(register).toHaveBeenCalledTimes(1);
+
+    await reconciler.start();
+    expect(managerQuery).toHaveBeenCalledTimes(2);
+    expect(register).toHaveBeenCalledTimes(1);
   });
 
   it('finalizes RUNNING orphan runs via RunsService.finalizeRuns inside the boot txn (shared source of truth)', async () => {

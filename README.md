@@ -98,7 +98,7 @@ Copy `.env.example` and fill in:
 | Var | Required | Notes |
 |---|---|---|
 | `EVAL_ENCRYPTION_KEY` | **yes** | 64-char (32-byte) hex; `openssl rand -hex 32`. AES-256-GCM key for API keys at rest. Boot **fails fast** if unset or malformed. |
-| `EVAL_INTERNAL_TOKEN` | **yes** | Shared secret for the svc-proxy → eval-svc internal channel. `InternalGuard` fails closed when unset. `npm run start:dev` exports a dev default if blank. |
+| `EVAL_INTERNAL_TOKEN` | **yes** | Shared secret for the svc-proxy → eval-svc internal channel. `InternalGuard` fails closed when unset. Must be set in `.env` or the process environment. |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | yes | Postgres connection. `DB_NAME` defaults to `kineticflux_eval` (or `kineticflux_eval_test` under `NODE_ENV=test`). |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | **yes** | BullMQ/ioredis connection (default `localhost:6379`). Required — the cell + finalize queues will not work without a reachable Redis. |
 | `BULL_PREFIX` | no | Namespaces every BullMQ key so a queue collision can't drain another service's jobs. Default `eval-svc`. |
@@ -108,6 +108,7 @@ Copy `.env.example` and fill in:
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OLLAMA_BASE_URL` | no | Seeded into `eval_settings` at first boot, then ignored — runtime reads/writes go through the settings page. |
 | `EVAL_HARD_CEILING_MAX_USD` / `EVAL_CELL_CONCURRENCY` / `EVAL_CELL_TIMEOUT_MS` / `EVAL_MAX_OUTPUT_TOKENS` / `EVAL_MAX_TOOL_RESULT_BYTES` | no | Cost-guard + cell-loop knobs (see `.env.example`). |
 | `TOKEN_SVC_BASE_URL` / `TOKEN_SVC_ADMIN_KEY` | no | **Live cost rates (H12 "Plan 3").** When **both** are set, the cost guard + cell-worker resolve per-model rates from token-svc's catalog (`GET <base>/v1/catalog/models?llm=<slug>`, `x-admin-key` auth), falling back to the hand-maintained table in `src/costCalculator/cost-rates.ts` for any model token-svc doesn't price. When either is blank, eval-svc uses the static table only — **no hard dependency on token-svc** (and it tolerates token-svc being down at runtime via a last-known-good cache). `TOKEN_SVC_ADMIN_KEY` must be an admin-scoped key minted in token-svc (`POST /v1/admin/api-keys`); token-svc runs on `:3001` in local dev. |
+| `EVAL_JUDGE_FALLBACK_PROVIDER` / `EVAL_JUDGE_FALLBACK_MODEL` | no | Optional fallback judge used by `@nestjs/ai` `JudgeService` when the primary judge fails with a retryable/unavailable error (e.g. `OPENAI` / `gpt-4o-mini`). |
 
 ## Database setup (migrations-only)
 
@@ -127,7 +128,7 @@ npm run migration:generate   # author a new migration from entity drift
 
 ```bash
 npm install
-npm run start:dev   # watch mode (exports a dev EVAL_INTERNAL_TOKEN)
+npm run start:dev   # watch mode (reads .env)
 npm run start:prod  # node --import ./dist/instrument.js dist/main.js (after `npm run build`)
 ```
 
@@ -172,15 +173,14 @@ The recipe below exercises the live run path — direct `driver.invoke()` +
 `evaluator` grading (no MCP tool-calling; see "Live run path" above) — against
 the Ollama driver, end to end through persistence.
 
-Prereqs: eval-svc running on `:3002` with `EVAL_INTERNAL_TOKEN` set (`npm run
-start:dev` exports `dev-eval-internal-token` if you don't set one), Postgres +
-Redis up, an Ollama model pulled locally.
+Prereqs: eval-svc running on `:3002` with `EVAL_INTERNAL_TOKEN` set in `.env` or
+the environment, Postgres + Redis up, an Ollama model pulled locally.
 
 ```bash
 ollama pull llama3.1:8b
 curl -s http://localhost:11434/api/tags | jq '.models[].name'  # confirm
 
-TOKEN=${EVAL_INTERNAL_TOKEN:-dev-eval-internal-token}
+TOKEN="${EVAL_INTERNAL_TOKEN:?Set EVAL_INTERNAL_TOKEN}"
 ```
 
 Create a test case. `evalType: JSON_EXACT` requires the model's raw JSON output
@@ -221,3 +221,11 @@ Expected: the run's `status` reaches `COMPLETED` (a cell can still be
 individually `FAILED` if the model's JSON doesn't match — both prove the stack
 worked end-to-end) with `errorCode` `null` on the cell. `MODEL_OUTPUT_INVALID_JSON`
 means the model didn't return parseable JSON for this prompt.
+
+## `@nestjs/ai` Adoption (Judge & Read-Only Eval Copilot)
+
+- **`JudgeService` (`src/judge/`)**: Uses `AiService.generateObject()` (`RecordVerdictArgsSchema`) + `@nestjs/resilience` `RetryPolicy` (acquiring `ProviderRateLimiter.acquire(provider)` per attempt) + optional `EVAL_JUDGE_FALLBACK_PROVIDER` / `EVAL_JUDGE_FALLBACK_MODEL` fallback, reusing AES-256-GCM decrypted keys from `EvalSettingsService.getResolved()`.
+- **Read-only Eval Copilot (`src/ai/`)**: Protected by `InternalGuard` (`AiExecutionContext` requiring `internal` scope) and reuses existing `eval_settings` keys (no extra migration or crypto).
+  - `GET /ai/status` — non-sensitive availability and configured provider/model.
+  - `POST /ai/chat` — streaming SSE chat with read-only `@AgentFunction()` tools over test cases, runs, run cells, and model catalog.
+- **Live eval pipeline compatibility**: `McpServerService` (`src/llmMcpClient/mcpServer/mcp-server.service.ts`) and the overall direct-driver architecture remain intact, with targeted compatibility fixes for real provider APIs: `JudgeService` gates `temperature`/`seed` via `omitsSamplingParams`, `GeminiDriver` sets `responseMimeType: 'application/json'` for tool-free JSON evals, and `eval-cell.worker.ts` strips outer markdown code fences as a fallback before `JSON.parse` on non-text evals.

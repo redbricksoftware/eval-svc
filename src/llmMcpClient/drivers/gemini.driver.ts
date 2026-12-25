@@ -52,6 +52,12 @@ export class GeminiDriver implements LLMDriver {
         timeoutMs: opts.timeoutMs,
       }),
     };
+    if (opts.outputSchema && opts.tools.length === 0) {
+      config.responseMimeType = 'application/json';
+      config.responseJsonSchema = opts.outputSchema;
+    } else if (opts.responseFormat === 'json' && opts.tools.length === 0) {
+      config.responseMimeType = 'application/json';
+    }
     // Gemini supports seed (H10). Phase A: models from Gemini 3 on
     // deprecate or ignore temperature/top_p/top_k — omit temperature there; determinism relies on the fixed system+prompt.
     if (

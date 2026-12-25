@@ -39,7 +39,7 @@ Supported `EvalProviderENUM` providers: `ANTHROPIC`, `OPENAI`, `GEMINI`, `OLLAMA
 | Variable | Description |
 | --- | --- |
 | `EVAL_ENCRYPTION_KEY` | 64-char hex (32-byte) AES-256-GCM key (`openssl rand -hex 32`) used to encrypt provider API keys at rest. **Service refuses to boot if missing or malformed.** |
-| `EVAL_INTERNAL_TOKEN` | Shared bearer secret protecting all non-health endpoints. `InternalGuard` **fails closed** in all environments if unset. `npm run start:dev` injects a dev default only for local convenience. |
+| `EVAL_INTERNAL_TOKEN` | Shared bearer secret protecting all non-health endpoints. `InternalGuard` **fails closed** in all environments if unset. |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Postgres connection. Migrations-only (`synchronize: false`). |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis connection for BullMQ (discrete vars, **not** `REDIS_URL`). |
 

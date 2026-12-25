@@ -329,5 +329,29 @@ describe('AnthropicDriver', () => {
       expect(body().tool_choice).toEqual({ type: 'auto' });
       expect(body().system).toBe(baseOpts.systemPrompt);
     });
+
+    it('passes normalized output_config json_schema when outputSchema is provided and tools is empty', async () => {
+      const { body } = captureRequest();
+      await driver.invoke({
+        ...baseOpts,
+        tools: [],
+        outputSchema: {
+          type: 'object',
+          properties: { customer: { type: 'string' } },
+          required: ['customer'],
+        },
+      });
+      expect(body().output_config).toEqual({
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: { customer: { type: 'string' } },
+            required: ['customer'],
+            additionalProperties: false,
+          },
+        },
+      });
+    });
   });
 });

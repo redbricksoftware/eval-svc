@@ -10,9 +10,9 @@
  * boot to first traffic. Mirrors svc's SVC_INTERNAL_TOKEN fail-fast and the
  * sse-gateway's validateSvcInternalToken.
  *
- * Dev (`NODE_ENV` unset / `development` / `test`) is exempt: `start:dev` exports
- * a known dev token, and unit/e2e harnesses set their own — a hard requirement
- * would only get in the way locally.
+ * Dev (`NODE_ENV` unset / `development` / `test`) is exempt: local dev loads
+ * `EVAL_INTERNAL_TOKEN` from `.env`, and unit/e2e harnesses set their own — a
+ * hard requirement would only get in the way locally.
  */
 import { isProductionLike } from '../shared/is-production-like.js';
 
