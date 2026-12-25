@@ -5,6 +5,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AiExecutionContext } from '@nestjs/ai';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 /**
@@ -67,6 +68,14 @@ export class InternalGuard implements CanActivate {
   private readonly logger = new Logger(InternalGuard.name);
 
   canActivate(context: ExecutionContext): boolean {
+    if (context.getType<string>() === 'ai') {
+      const callCtx = AiExecutionContext.create(context).getContext();
+      if (!callCtx.scopes?.includes('internal')) {
+        throw new UnauthorizedException('Internal scope required for AI tool');
+      }
+      return true;
+    }
+
     const request = context.switchToHttp().getRequest<{
       headers: Record<string, string | string[] | undefined>;
       url?: string;

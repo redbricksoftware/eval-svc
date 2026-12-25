@@ -75,13 +75,19 @@ export class UpdateEvalSettingsDTO implements SdkUpdateEvalSettingsDTO {
     description: 'null clears the key; a string sets it',
   })
   @IsOptional()
+  @IsString()
+  @MaxLength(500)
   anthropicApiKey?: string | null;
 
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
+  @IsString()
+  @MaxLength(500)
   openaiApiKey?: string | null;
 
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
+  @IsString()
+  @MaxLength(500)
   geminiApiKey?: string | null;
 }

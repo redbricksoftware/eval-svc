@@ -13,6 +13,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { parseLimitParam } from '../common/parse-limit-param.js';
+import { validate as uuidValidate } from 'uuid';
 import { EvalTypeENUM } from '@redbricksoftware/eval-svc-sdk/types';
 import {
   ApiHeader,
@@ -77,6 +78,14 @@ export class TestCasesController {
       evalTypeFilter = evalType as EvalTypeENUM;
     }
 
+    const normalizedCursor = cursor || undefined;
+    if (normalizedCursor !== undefined && !uuidValidate(normalizedCursor)) {
+      throw new BadRequestException({
+        code: 'INVALID_CURSOR',
+        message: 'cursor must be a valid UUID',
+      });
+    }
+
     return this.service.findAll({
       tags: tags
         ? tags
@@ -90,7 +99,7 @@ export class TestCasesController {
       // EVALSVC-BUG-015 / SEC-013: 400 on a non-integer limit instead of letting
       // NaN reach the service clamp and TypeORM `.take(NaN)` (500 / dropped LIMIT).
       limit: parseLimitParam(limit),
-      cursor: cursor || undefined,
+      cursor: normalizedCursor,
     });
   }
 

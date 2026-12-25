@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -142,6 +143,7 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
   @ApiProperty({ type: [ModelSelectionDTO] })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => ModelSelectionDTO)
   models!: ModelSelectionDTO[];
@@ -157,7 +159,9 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(50)
   @IsString({ each: true })
+  @MaxLength(64, { each: true })
   tags?: string[];
 
   @ApiPropertyOptional({ default: true })
@@ -169,7 +173,11 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
 export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @ApiPropertyOptional()
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
+  @IsNotEmpty()
   @MaxLength(200)
   name?: string;
 
@@ -226,6 +234,7 @@ export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => ModelSelectionDTO)
   models?: ModelSelectionDTO[];
@@ -241,7 +250,9 @@ export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(50)
   @IsString({ each: true })
+  @MaxLength(64, { each: true })
   tags?: string[];
 
   @ApiPropertyOptional()

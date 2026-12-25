@@ -20,6 +20,7 @@ import {
   NON_TERMINAL_CELL_STATUSES,
   isTerminalCellStatus,
 } from '../run-cells/cell-status.util.js';
+import { returningRows } from '../common/returning-rows.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { isTextEval } from '../evaluator/eval-type.util.js';
@@ -629,28 +630,30 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     const statusPlaceholders = NON_TERMINAL_CELL_STATUSES.map(
       (_, i) => `$${8 + i}::eval_run_cell_status_enum`,
     ).join(', ');
-    const rows: Array<{ id: string }> = await this.cells.query(
-      `UPDATE run_cells SET
-         status = ${erroredStatusParam},
-         "errorCode" = ${errorCodeParam},
-         "errorMessage" = 'Provider auth failed; sibling cell short-circuited the slice.',
-         "completedAt" = $1
-       WHERE "runId" = $2
-         AND provider = $3::eval_provider_enum
-         AND "modelId" = $4
-         AND status IN (${statusPlaceholders})
-         AND id != $5
-       RETURNING id`,
-      [
-        now,
-        runId,
-        provider,
-        modelId,
-        excludeCellId,
-        EvalRunCellStatusENUM.ERRORED,
-        PROVIDER_AUTH_FAIL_CODE,
-        ...NON_TERMINAL_CELL_STATUSES,
-      ],
+    const rows = returningRows<{ id: string }>(
+      await this.cells.query(
+        `UPDATE run_cells SET
+           status = ${erroredStatusParam},
+           "errorCode" = ${errorCodeParam},
+           "errorMessage" = 'Provider auth failed; sibling cell short-circuited the slice.',
+           "completedAt" = $1
+         WHERE "runId" = $2
+           AND provider = $3::eval_provider_enum
+           AND "modelId" = $4
+           AND status IN (${statusPlaceholders})
+           AND id != $5
+         RETURNING id`,
+        [
+          now,
+          runId,
+          provider,
+          modelId,
+          excludeCellId,
+          EvalRunCellStatusENUM.ERRORED,
+          PROVIDER_AUTH_FAIL_CODE,
+          ...NON_TERMINAL_CELL_STATUSES,
+        ],
+      ),
     );
 
     if (rows.length === 0) return false;

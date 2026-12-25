@@ -347,9 +347,11 @@ export class RunsService {
   ): Promise<string[]> {
     const runner = manager ?? this.runs;
     const single = 'runId' in scope;
-    // Restrict the aggregate to the one run for finalize()'s hot path; the boot
-    // reconciler aggregates every run (once per process, low volume).
-    const aggWhere = single ? 'WHERE "runId" = $1' : '';
+    // Restrict the aggregate to the target run for finalize(), or to currently
+    // RUNNING runs for the periodic reconciler (avoiding full-table historical scans).
+    const aggWhere = single
+      ? 'WHERE "runId" = $1'
+      : `WHERE "runId" IN (SELECT id FROM runs WHERE status = '${EvalRunStatusENUM.RUNNING}'::eval_run_status_enum)`;
     // finalize() targets an explicit run id; the reconciler sweeps RUNNING runs.
     // RES-EVAL-3: the periodic sweep additionally age-gates on the last cell's
     // completedAt (agg."lastCellCompletedAt") — only touching a run whose cells
