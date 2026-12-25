@@ -353,5 +353,37 @@ describe('AnthropicDriver', () => {
         },
       });
     });
+
+    it('keeps text-only message content string when images are omitted or empty', async () => {
+      const { body } = captureRequest();
+      await driver.invoke({ ...baseOpts, images: [] });
+      expect(body().messages).toEqual([
+        { role: 'user', content: baseOpts.userPrompt },
+      ]);
+    });
+
+    it('maps images to Anthropic base64 image blocks before text block', async () => {
+      const { body } = captureRequest();
+      await driver.invoke({
+        ...baseOpts,
+        images: [{ mimeType: 'image/webp', dataBase64: 'ZGVm' }],
+      });
+      expect(body().messages).toEqual([
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: 'image/webp',
+                data: 'ZGVm',
+              },
+            },
+            { type: 'text', text: baseOpts.userPrompt },
+          ],
+        },
+      ]);
+    });
   });
 });

@@ -15,6 +15,7 @@ import { ReconcilerPartialIndexes1779920000000 } from './1779920000000-reconcile
 import { OutputContractFields1779930000000 } from './1779930000000-output-contract-fields.js';
 import { TestCaseJudgeOverride1779940000000 } from './1779940000000-test-case-judge-override.js';
 import { TestCaseTriggers1779950000000 } from './1779950000000-test-case-triggers.js';
+import { EvalAttachments1779960000000 } from './1779960000000-eval-attachments.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
@@ -29,4 +30,5 @@ export const MIGRATIONS = [
   OutputContractFields1779930000000,
   TestCaseJudgeOverride1779940000000,
   TestCaseTriggers1779950000000,
+  EvalAttachments1779960000000,
 ];

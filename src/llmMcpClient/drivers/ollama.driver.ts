@@ -40,7 +40,13 @@ export class OllamaDriver implements LLMDriver {
           max_tokens: MAX_OUTPUT_TOKENS,
           messages: [
             { role: 'system', content: opts.systemPrompt },
-            { role: 'user', content: opts.userPrompt },
+            {
+              role: 'user',
+              content: opts.userPrompt,
+              ...(opts.images && opts.images.length > 0
+                ? { images: opts.images.map((img) => img.dataBase64) }
+                : {}),
+            },
           ],
           ...(hasTools
             ? {

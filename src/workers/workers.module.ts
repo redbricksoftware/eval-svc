@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvalAttachmentEntity } from '../attachments/entities/eval-attachment.entity.js';
 import { EvaluatorModule } from '../evaluator/evaluator.module.js';
 import { CostCalculatorModule } from '../costCalculator/cost-calculator.module.js';
 import { JudgeModule, DRIVER_REGISTRY_TOKEN } from '../judge/judge.module.js';
@@ -40,7 +41,7 @@ const WORKER_PROCESSORS = [
     // @Global — same singleton JudgeModule's JudgeService consumes, so the
     // model-under-test and judge call sites share one budget (EVALSVC-PERF-001).
     ProviderRateLimiterModule,
-    TypeOrmModule.forFeature([RunCellEntity, RunEntity]),
+    TypeOrmModule.forFeature([RunCellEntity, RunEntity, EvalAttachmentEntity]),
     EvaluatorModule,
     CostCalculatorModule,
     JudgeModule,

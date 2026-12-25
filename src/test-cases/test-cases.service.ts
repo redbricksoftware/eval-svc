@@ -113,6 +113,7 @@ export class TestCasesService {
         models: dto.models,
         fieldOverrides: dto.fieldOverrides ?? null,
         tags: dto.tags ?? [],
+        attachments: dto.attachments ?? [],
         enabled,
         createdBy: userId,
         updatedBy: userId,
@@ -266,6 +267,7 @@ export class TestCasesService {
       if (dto.fieldOverrides !== undefined)
         entity.fieldOverrides = dto.fieldOverrides ?? null;
       if (dto.tags !== undefined) entity.tags = dto.tags;
+      if (dto.attachments !== undefined) entity.attachments = dto.attachments;
       if (dto.enabled !== undefined) entity.enabled = dto.enabled;
       entity.updatedBy = userId;
       entity.updatedAt = new Date();
@@ -325,6 +327,7 @@ export class TestCasesService {
         models: src.models,
         fieldOverrides: src.fieldOverrides ?? undefined,
         tags: src.tags,
+        attachments: src.attachments,
         enabled: src.enabled,
       },
       userId,
@@ -443,6 +446,9 @@ export class TestCasesService {
     dto.models = entity.models;
     dto.fieldOverrides = entity.fieldOverrides;
     dto.tags = entity.tags;
+    dto.attachments = Array.isArray(entity.attachments)
+      ? entity.attachments
+      : [];
     dto.enabled = entity.enabled;
     dto.createdBy = entity.createdBy;
     dto.updatedBy = entity.updatedBy;

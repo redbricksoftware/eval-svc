@@ -11,6 +11,8 @@ export interface CostEstimateInput {
   modelId: string;
   promptChars: number;
   expectedOutputTokens?: number;
+  /** Additional conservative input token allowance (e.g. attached images). */
+  extraInputTokens?: number;
 }
 
 /**

@@ -1,4 +1,11 @@
-import { Controller, Get, INestApplication, Module } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  INestApplication,
+  Module,
+  Post,
+} from '@nestjs/common';
 import { Writable } from 'node:stream';
 import type { App } from 'supertest/types.js';
 import request from 'supertest';
@@ -29,6 +36,16 @@ class FailingController {
   @Get('fails')
   fails(): never {
     throw failedInsert();
+  }
+
+  @Post('attachments')
+  uploadAttachment(@Body() body: { size?: number }): { ok: boolean } {
+    return { ok: Boolean(body) };
+  }
+
+  @Post('other')
+  other(@Body() body: { data?: string }): { len: number } {
+    return { len: body?.data?.length ?? 0 };
   }
 }
 
@@ -74,5 +91,19 @@ describe('createApp', () => {
     expect(written).toContain('PK_eval_settings');
     expect(written).not.toContain('value-in-parameters');
     expect(written).not.toContain('value-in-detail');
+  });
+
+  it('scopes raised 15mb JSON body limit strictly to POST /attachments', async () => {
+    const payload = { dataBase64: 'a'.repeat(700_000) };
+
+    const attRes = await request(app.getHttpServer() as App)
+      .post('/attachments')
+      .send(payload);
+    expect(attRes.status).toBe(201);
+
+    const otherRes = await request(app.getHttpServer() as App)
+      .post('/other')
+      .send(payload);
+    expect(otherRes.status).toBe(413);
   });
 });

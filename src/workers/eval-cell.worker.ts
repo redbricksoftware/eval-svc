@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
@@ -27,6 +28,7 @@ import {
 } from '../run-cells/cell-status.util.js';
 import { returningRows } from '../common/returning-rows.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvalAttachmentEntity } from '../attachments/entities/eval-attachment.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { isTextEval } from '../evaluator/eval-type.util.js';
 import {
@@ -105,6 +107,19 @@ const TestCaseSnapshotSchema = z.object({
       modelId: z.string(),
     })
     .optional(),
+  // Lightweight attachment references; older snapshots predate this field so
+  // default to []. Bytes are resolved right before driver.invoke().
+  attachments: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        sha256: z.string().min(1),
+        mimeType: z.string().min(1),
+        filename: z.string().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 type TestCaseSnapshot = z.infer<typeof TestCaseSnapshotSchema>;
 
@@ -161,6 +176,9 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
     protected readonly queueService: EvalCellQueueService,
     protected readonly settingsService: EvalSettingsService,
     protected readonly rateLimiter: ProviderRateLimiter,
+    @Optional()
+    @InjectRepository(EvalAttachmentEntity)
+    protected readonly attachmentsRepo?: Repository<EvalAttachmentEntity>,
   ) {
     super();
   }
@@ -227,35 +245,12 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
         issues: snapshotParse.error.issues,
       });
       // M2: status-gated terminal write + counter increment (see markCellTerminal).
-      const transitioned = await this.markCellTerminal(job.data, {
-        status: EvalRunCellStatusENUM.ERRORED,
-        errorCode: 'INVALID_SNAPSHOT',
-        errorMessage: 'run.testCaseSnapshot failed schema validation',
-        completedAt: new Date(),
-      });
-      if (transitioned) {
-        await this.runs.query(
-          `UPDATE runs SET
-            "completedCells" = "completedCells" + 1,
-            "erroredCells" = "erroredCells" + 1
-          WHERE id = $1`,
-          [runId],
-        );
-        this.sseEventBus.publish(runId, {
-          type: SSE_EVENT.CELL_COMPLETED,
-          data: {
-            cellId,
-            status: EvalRunCellStatusENUM.ERRORED,
-            passedDelta: 0,
-            failedDelta: 0,
-            erroredDelta: 1,
-            costDelta: 0,
-          },
-        });
-      }
-      if (await this.isRunTerminal(runId)) {
-        await this.queueService.enqueueRunFinalize({ runId });
-      }
+      await this.failCellErrored(
+        job.data,
+        runId,
+        'INVALID_SNAPSHOT',
+        'run.testCaseSnapshot failed schema validation',
+      );
       return;
     }
     const snapshot: TestCaseSnapshot = snapshotParse.data;
@@ -333,6 +328,41 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
           ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
           : undefined;
 
+      // Resolve any attached image bytes right before driver.invoke(). If a
+      // referenced attachment is missing, fail cleanly as ATTACHMENT_NOT_FOUND
+      // without acquiring a rate-limiter slot or invoking the provider.
+      const images: Array<{ mimeType: string; dataBase64: string }> = [];
+      if (snapshot.attachments.length > 0) {
+        const uniqueIds = [...new Set(snapshot.attachments.map((a) => a.id))];
+        const rows = this.attachmentsRepo
+          ? await this.attachmentsRepo.find({ where: { id: In(uniqueIds) } })
+          : [];
+        const byId = new Map<string, EvalAttachmentEntity>(
+          rows.map((row) => [row.id, row]),
+        );
+        for (const ref of snapshot.attachments) {
+          const found = byId.get(ref.id);
+          if (!found) {
+            this.log.error('Attachment not found for cell, erroring cell', {
+              cellId,
+              runId,
+              attachmentId: ref.id,
+            });
+            await this.failCellErrored(
+              job.data,
+              runId,
+              'ATTACHMENT_NOT_FOUND',
+              `Attachment ${ref.id} not found`,
+            );
+            return;
+          }
+          images.push({
+            mimeType: found.mimeType,
+            dataBase64: found.data.toString('base64'),
+          });
+        }
+      }
+
       // EVALSVC-PERF-001: acquire a slot from the SAME shared budget
       // JudgeService.judge() consumes from, so real provider request volume
       // (model call + any judge call this cell also triggers) never exceeds
@@ -357,6 +387,7 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
       const result = await driver.invoke({
         systemPrompt: snapshot.systemPrompt,
         userPrompt,
+        ...(images.length > 0 ? { images } : {}),
         tools: [],
         ...(effectiveFormat === EvalOutputFormatENUM.JSON
           ? { responseFormat: 'json' as const }
@@ -752,6 +783,43 @@ export class EvalCellWorkerBase extends WorkerHost implements OnModuleDestroy {
    * on the return value, so neither a BullMQ retry nor a post-increment failure
    * (success path increments, then throws, catch path re-marks) can double-count.
    */
+  private async failCellErrored(
+    jobData: CellJobPayload,
+    runId: string,
+    errorCode: string,
+    errorMessage: string,
+  ): Promise<void> {
+    const transitioned = await this.markCellTerminal(jobData, {
+      status: EvalRunCellStatusENUM.ERRORED,
+      errorCode,
+      errorMessage,
+      completedAt: new Date(),
+    });
+    if (transitioned) {
+      await this.runs.query(
+        `UPDATE runs SET
+          "completedCells" = "completedCells" + 1,
+          "erroredCells" = "erroredCells" + 1
+        WHERE id = $1`,
+        [runId],
+      );
+      this.sseEventBus.publish(runId, {
+        type: SSE_EVENT.CELL_COMPLETED,
+        data: {
+          cellId: jobData.cellId,
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+          costDelta: 0,
+        },
+      });
+    }
+    if (await this.isRunTerminal(runId)) {
+      await this.queueService.enqueueRunFinalize({ runId });
+    }
+  }
+
   private async markCellTerminal(
     { cellId, attempt }: CellJobPayload,
     fields: QueryDeepPartialEntity<RunCellEntity>,

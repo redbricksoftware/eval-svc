@@ -29,13 +29,30 @@ export class OpenAIDriver implements LLMDriver {
     const client = new OpenAI({ apiKey: opts.apiKey, maxRetries: 0 });
     const start = Date.now();
 
+    const input =
+      opts.images && opts.images.length > 0
+        ? [
+            {
+              role: 'user' as const,
+              content: [
+                { type: 'input_text' as const, text: opts.userPrompt },
+                ...opts.images.map((img) => ({
+                  type: 'input_image' as const,
+                  image_url: `data:${img.mimeType};base64,${img.dataBase64}`,
+                  detail: 'auto' as const,
+                })),
+              ],
+            },
+          ]
+        : opts.userPrompt;
+
     let raw: unknown;
     try {
       raw = await client.responses.create(
         {
           model: opts.modelId,
           instructions: opts.systemPrompt,
-          input: opts.userPrompt,
+          input,
           max_output_tokens: MAX_OUTPUT_TOKENS,
           tools: toOpenAITools(opts.tools),
           tool_choice: opts.forceToolUse === 'ANY' ? 'required' : 'auto',

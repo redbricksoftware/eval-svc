@@ -67,6 +67,7 @@ const makeTestCase = () => ({
   ],
   fieldOverrides: null,
   tags: [],
+  attachments: [],
   enabled: true,
   createdBy: null,
   updatedBy: null,

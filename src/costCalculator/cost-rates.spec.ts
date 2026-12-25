@@ -53,12 +53,15 @@ describe('cost-rates catalog consistency (eval-svc-1)', () => {
       'claude-opus-5-6',
       'claude-sonnet-5-6',
       'claude-haiku-5-5',
+      'claude-sonnet-4-20250514',
     ]);
     expect(STATIC_OPENAI_MODELS.map((m) => m.modelId)).toEqual([
       'gpt-6.3-astra',
       'gpt-6.2-sol',
       'gpt-6.1-terra',
       'gpt-6-luna',
+      'gpt-4.1',
+      'gpt-4o-mini',
     ]);
   });
 });

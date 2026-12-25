@@ -77,6 +77,17 @@ const RunTestCaseSnapshotSchema = z.object({
       }),
     )
     .default([]),
+  attachments: z
+    .array(
+      z.object({
+        id: z.string(),
+        sha256: z.string(),
+        mimeType: z.string(),
+        filename: z.string().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 type RunTestCaseSnapshot = z.infer<typeof RunTestCaseSnapshotSchema>;
 

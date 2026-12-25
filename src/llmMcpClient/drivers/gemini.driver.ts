@@ -68,12 +68,25 @@ export class GeminiDriver implements LLMDriver {
     }
     if (opts.seed !== undefined) config.seed = opts.seed;
 
+    const parts =
+      opts.images && opts.images.length > 0
+        ? [
+            ...opts.images.map((img) => ({
+              inlineData: {
+                mimeType: img.mimeType,
+                data: img.dataBase64,
+              },
+            })),
+            { text: opts.userPrompt },
+          ]
+        : [{ text: opts.userPrompt }];
+
     const start = Date.now();
     let raw: unknown;
     try {
       raw = await ai.models.generateContent({
         model: opts.modelId,
-        contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
+        contents: [{ role: 'user', parts }],
         config,
       });
     } catch (e) {

@@ -1797,4 +1797,138 @@ describe('EvalCellWorkerBase', () => {
       expect(() => bareEmitter.emit('error', new Error('boom'))).toThrow();
     });
   });
+
+  describe('attachment resolution', () => {
+    const ATT_1 = '01900000-0000-7000-8000-000000000001';
+    const ATT_2 = '01900000-0000-7000-8000-000000000002';
+
+    it('resolves attachment bytes in snapshot order and passes images to driver.invoke', async () => {
+      const attachmentsRepo = {
+        find: jest.fn().mockResolvedValue([
+          {
+            id: ATT_2,
+            mimeType: 'image/jpeg',
+            data: Buffer.from('second'),
+          },
+          {
+            id: ATT_1,
+            mimeType: 'image/png',
+            data: Buffer.from('first'),
+          },
+        ]),
+      };
+      const workerWithAttachments = new EvalCellWorkerBase(
+        cellsRepo as never,
+        runsRepo as never,
+        evaluator as never,
+        costCalc as never,
+        driverRegistry,
+        sseEventBus as never,
+        queueService as never,
+        settingsService as never,
+        rateLimiter,
+        attachmentsRepo as never,
+      );
+
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: {
+            evalType: EvalTypeENUM.JSON_EXACT,
+            expectedJson: { amount: 2400 },
+            evalPrompt: null,
+            systemPrompt: 'sys',
+            userPrompt: 'identify',
+            inputData: '',
+            attachments: [
+              { id: ATT_1, sha256: 'a'.repeat(64), mimeType: 'image/png' },
+              { id: ATT_2, sha256: 'b'.repeat(64), mimeType: 'image/jpeg' },
+            ],
+          },
+        }),
+      );
+      mockDriver.queueResponse({
+        toolCalls: [],
+        textContent: '{"amount":2400}',
+        tokens: { in: 100, out: 10 },
+      });
+
+      await workerWithAttachments.process({
+        data: { cellId: 'cell-1', runId: 'run-1', attempt: 0 },
+      } as never);
+
+      expect(attachmentsRepo.find).toHaveBeenCalledTimes(1);
+      expect(mockDriver.invocations).toHaveLength(1);
+      expect(mockDriver.invocations[0].images).toEqual([
+        {
+          mimeType: 'image/png',
+          dataBase64: Buffer.from('first').toString('base64'),
+        },
+        {
+          mimeType: 'image/jpeg',
+          dataBase64: Buffer.from('second').toString('base64'),
+        },
+      ]);
+    });
+
+    it('fails cell cleanly as ATTACHMENT_NOT_FOUND without calling driver when missing', async () => {
+      const attachmentsRepo = {
+        find: jest.fn().mockResolvedValue([]),
+      };
+      const workerWithAttachments = new EvalCellWorkerBase(
+        cellsRepo as never,
+        runsRepo as never,
+        evaluator as never,
+        costCalc as never,
+        driverRegistry,
+        sseEventBus as never,
+        queueService as never,
+        settingsService as never,
+        rateLimiter,
+        attachmentsRepo as never,
+      );
+
+      cellsRepo.findOne.mockResolvedValue(makeCell());
+      runsRepo.findOne.mockResolvedValue(
+        makeRun({
+          testCaseSnapshot: {
+            evalType: EvalTypeENUM.JSON_EXACT,
+            expectedJson: { amount: 2400 },
+            evalPrompt: null,
+            systemPrompt: 'sys',
+            userPrompt: 'identify',
+            inputData: '',
+            attachments: [
+              { id: ATT_1, sha256: 'a'.repeat(64), mimeType: 'image/png' },
+            ],
+          },
+        }),
+      );
+
+      await workerWithAttachments.process({
+        data: { cellId: 'cell-1', runId: 'run-1', attempt: 0 },
+      } as never);
+
+      expect(mockDriver.invocations).toHaveLength(0);
+      expect(cellsRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'cell-1' }),
+        expect.objectContaining({
+          status: EvalRunCellStatusENUM.ERRORED,
+          errorCode: 'ATTACHMENT_NOT_FOUND',
+          errorMessage: `Attachment ${ATT_1} not found`,
+        }),
+      );
+      expect(sseEventBus.publish).toHaveBeenCalledWith('run-1', {
+        type: 'cell.completed',
+        data: {
+          cellId: 'cell-1',
+          status: EvalRunCellStatusENUM.ERRORED,
+          passedDelta: 0,
+          failedDelta: 0,
+          erroredDelta: 1,
+          costDelta: 0,
+        },
+      });
+    });
+  });
 });

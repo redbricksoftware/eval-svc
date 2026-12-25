@@ -39,6 +39,7 @@ export class LocalCostCalculator implements CostCalculator {
     modelId: string;
     promptChars: number;
     expectedOutputTokens?: number;
+    extraInputTokens?: number;
   }): Promise<number | null> {
     if (input.provider === EvalProviderENUM.OLLAMA) return Promise.resolve(0);
     const rate = rateFor(input.provider, input.modelId);
@@ -48,6 +49,7 @@ export class LocalCostCalculator implements CostCalculator {
         rate,
         input.promptChars,
         input.expectedOutputTokens ?? MAX_OUTPUT_TOKENS,
+        input.extraInputTokens ?? 0,
       ),
     );
   }

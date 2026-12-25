@@ -37,8 +37,10 @@ export function estimateFromRate(
   rate: RateRow,
   promptChars: number,
   outputTokens: number,
+  extraInputTokens = 0,
 ): number {
-  const inputTokens = Math.ceil(promptChars / CHARS_PER_TOKEN_HEURISTIC);
+  const inputTokens =
+    Math.ceil(promptChars / CHARS_PER_TOKEN_HEURISTIC) + extraInputTokens;
   return (
     (inputTokens / 1_000_000) * rate.inUsdPer1M +
     (outputTokens / 1_000_000) * rate.outUsdPer1M
