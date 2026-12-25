@@ -3,6 +3,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AiModule } from '@nestjs/ai';
+import { createUnconfiguredSentinelModel } from './ai/ai.constants.js';
+import { EvalAiModule } from './ai/eval-ai.module.js';
 import { evalDataSource } from './data-source.js';
 import { HealthModule } from './health/health.module.js';
 import { McpServerModule } from './llmMcpClient/mcpServer/mcp-server.module.js';
@@ -25,6 +28,11 @@ import { InternalGuard } from './guards/internal.guard.js';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     EventEmitterModule.forRoot(),
+    AiModule.forRoot({
+      isGlobal: true,
+      models: { default: createUnconfiguredSentinelModel() },
+      defaults: { timeout: '60s', maxSteps: 8 },
+    }),
     TypeOrmModule.forRoot({
       ...evalDataSource.options,
       entities: [TestCaseEntity, RunEntity, RunCellEntity, EvalSettingsEntity],
@@ -38,6 +46,7 @@ import { InternalGuard } from './guards/internal.guard.js';
     EvaluatorModule,
     CatalogModule,
     EvalSettingsModule,
+    EvalAiModule,
     // EvalQueueModule (@Global) must come before WorkersModule so the BullMQ
     // connection and queue registrations are available when WorkersModule and
     // its worker processors initialize. The @Global flag means RunsService and

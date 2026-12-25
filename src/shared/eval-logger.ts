@@ -9,6 +9,7 @@ import {
   safeErrorMessage,
   withSafeMessages,
 } from './database-errors.js';
+import { isProductionLike } from './is-production-like.js';
 
 export type EvalLogLevel =
   'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
@@ -141,8 +142,7 @@ function isSensitiveKey(key: string): boolean {
 }
 
 function isDevEnv(): boolean {
-  const env = process.env.NODE_ENV;
-  return env === 'development' || env === undefined;
+  return !isProductionLike(process.env.NODE_ENV);
 }
 
 function capStack(stack: string): string {

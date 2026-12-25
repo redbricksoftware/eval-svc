@@ -39,6 +39,7 @@ export class LostCellRecovery {
 
     let requeued = 0;
     let ended = 0;
+    const touchedRunIds = new Set<string>();
     const finalizedRunIds: string[] = [];
     for (const cell of open) {
       try {
@@ -74,12 +75,24 @@ export class LostCellRecovery {
         );
         if (!affected) continue;
         ended++;
-        finalizedRunIds.push(
-          ...(await this.runsService.finalizeRuns({ runId: cell.runId })),
-        );
+        touchedRunIds.add(cell.runId);
       } catch (err) {
         this.logger.error(
           `could not recover cell ${cell.id} of run ${cell.runId}, the next sweep tries again: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          err instanceof Error ? err.stack : undefined,
+        );
+      }
+    }
+    for (const runId of touchedRunIds) {
+      try {
+        finalizedRunIds.push(
+          ...(await this.runsService.finalizeRuns({ runId })),
+        );
+      } catch (err) {
+        this.logger.error(
+          `could not finalize recovered run ${runId}, the next sweep tries again: ${
             err instanceof Error ? err.message : String(err)
           }`,
           err instanceof Error ? err.stack : undefined,

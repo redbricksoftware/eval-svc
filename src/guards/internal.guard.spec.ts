@@ -3,6 +3,7 @@ import { InternalGuard } from './internal.guard.js';
 
 function ctxWithHeader(authorization?: string): ExecutionContext {
   return {
+    getType: () => 'http',
     switchToHttp: () => ({
       getRequest: () => ({ headers: { authorization } }),
     }),
@@ -14,6 +15,7 @@ function ctxWith(opts: {
   url?: string;
 }): ExecutionContext {
   return {
+    getType: () => 'http',
     switchToHttp: () => ({
       getRequest: () => ({
         headers: { authorization: opts.authorization },

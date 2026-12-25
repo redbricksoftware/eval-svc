@@ -11,6 +11,7 @@ import { TextEvalTypes1779700000000 } from './1779700000000-text-eval-types.js';
 import { RunsCreatedAtIndex1779800000000 } from './1779800000000-runs-createdAt-index.js';
 import { EvalEnumGaps1779900000000 } from './1779900000000-eval-enum-gaps.js';
 import { CurrentModels1779910000000 } from './1779910000000-current-models.js';
+import { ReconcilerPartialIndexes1779920000000 } from './1779920000000-reconciler-partial-indexes.js';
 
 export const MIGRATIONS = [
   EvalTablesV21779460088014,
@@ -21,4 +22,5 @@ export const MIGRATIONS = [
   RunsCreatedAtIndex1779800000000,
   EvalEnumGaps1779900000000,
   CurrentModels1779910000000,
+  ReconcilerPartialIndexes1779920000000,
 ];

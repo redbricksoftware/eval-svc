@@ -1,22 +1,18 @@
-import { Injectable } from '@nestjs/common';
-import { z } from 'zod';
+import { Injectable, Logger } from '@nestjs/common';
+import { AiModelError, AiOutputError, AiService } from '@nestjs/ai';
+import { RetryPolicy, isClientError } from '@nestjs/resilience';
 import { EvalProviderENUM } from '@redbricksoftware/eval-svc-sdk/types';
+import { APICallError } from 'ai';
+import { z } from 'zod';
 import { apiKeyForProvider } from '../dto/eval-settings.dto.js';
 import type { CostCalcInput } from '../costCalculator/cost-calculator.interface.js';
-import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
-import { DriverError, isRetriable } from '../llmMcpClient/errors.js';
-import type {
-  DriverInvokeOpts,
-  DriverResult,
-  LLMDriver,
-} from '../llmMcpClient/types.js';
 import { EvalSettingsService } from '../settings/eval-settings.service.js';
 import { ProviderRateLimiter } from '../rateLimiter/provider-rate-limiter.js';
 import {
   DEFAULT_JUDGE_PROMPT,
-  VERDICT_TOOL,
   renderJudgePrompt,
 } from './default-judge-prompt.js';
+import { JudgeModelFactory } from './judge-model.factory.js';
 
 export interface JudgeRequest {
   expected: unknown;
@@ -32,69 +28,112 @@ export interface JudgeVerdict {
   reasoning: string;
   /**
    * L11: structured discriminator set when the judge could not produce a real
-   * verdict (driver error, no record_verdict call, or malformed verdict args).
-   * Callers map this to the `JUDGE_UNAVAILABLE` error code instead of sniffing a
-   * `reasoning` string prefix. `reasoning` stays human-readable for display.
+   * verdict (provider error, timeout, or malformed verdict args).
    */
   unavailable?: boolean;
   /** What the call used, so that its price is known; none if it failed. */
   usage?: CostCalcInput;
 }
 
-// L10: the judge's record_verdict args are model-supplied and must be strictly
-// typed before use. A stringy `"false"` is NOT a boolean, so `z.boolean()`
-// rejects it (the old `Boolean(args.equivalent)` coerced `"false"` to `true`,
-// silently turning a fail into a pass). A parse failure is treated as
-// JUDGE_UNAVAILABLE rather than a verdict.
-const RecordVerdictArgsSchema = z.object({
+// L10: strictly typed structured output schema. A stringy `"false"` is NOT a
+// boolean, so `z.boolean()` rejects it (never coerced to truthy).
+export const RecordVerdictArgsSchema = z.object({
   equivalent: z.boolean(),
   reasoning: z.string(),
 });
 
 const JUDGE_TIMEOUT_MS = 30_000;
-
-/**
- * How long to wait before asking again after an error that may pass. Only here:
- * the drivers do not retry, and a retry of the whole job would pay for the
- * model's answer again (eval-svc-003-06).
- */
-const RETRY_DELAYS_MS = [1_000, 2_000];
-
-// H10: the judge should be reproducible, so it asks for temperature 0 and a
-// fixed seed. Each driver sends only what its provider and model accept:
-// Anthropic takes neither, and OpenAI Responses has no seed.
 const JUDGE_TEMPERATURE = 0;
 const JUDGE_SEED = 1;
+const JUDGE_SYSTEM_INSTRUCTIONS =
+  'You are an evaluation judge. Return a structured JSON object with boolean `equivalent` and string `reasoning`.';
+
+function isRetryableJudgeError(error: unknown): boolean {
+  if (error instanceof AiOutputError) return false;
+  if (error instanceof AiModelError) {
+    return error.attempts.some((a) => isRetryableJudgeError(a.error));
+  }
+  if (APICallError.isInstance(error)) {
+    return (
+      error.isRetryable ||
+      error.statusCode === 408 ||
+      error.statusCode === 409 ||
+      error.statusCode === 429 ||
+      (typeof error.statusCode === 'number' && error.statusCode >= 500)
+    );
+  }
+  if (error instanceof Error) {
+    const name = error.name;
+    if (name === 'TimeoutError' || name === 'ResilienceTimeoutError') {
+      return true;
+    }
+  }
+  return !isClientError(error);
+}
+
+function resolveErrorCode(error: unknown): string {
+  const cause =
+    error instanceof AiModelError
+      ? (error.attempts.at(-1)?.error ?? error)
+      : error;
+  if (error instanceof AiOutputError) return 'MALFORMED_VERDICT';
+  if (APICallError.isInstance(cause)) {
+    if (cause.statusCode === 401 || cause.statusCode === 403) {
+      return 'PROVIDER_AUTH_FAIL';
+    }
+    if (cause.statusCode === 429) return 'PROVIDER_RATE_LIMIT';
+    if (typeof cause.statusCode === 'number' && cause.statusCode >= 500) {
+      return 'PROVIDER_5XX';
+    }
+    return `PROVIDER_HTTP_${cause.statusCode ?? 'ERR'}`;
+  }
+  if (cause instanceof Error && cause.name.includes('Timeout')) {
+    return 'PROVIDER_TIMEOUT';
+  }
+  return 'UNKNOWN';
+}
+
+function parseFallbackJudgeFromEnv(): {
+  provider: EvalProviderENUM;
+  modelId: string;
+} | null {
+  const rawProvider = process.env.EVAL_JUDGE_FALLBACK_PROVIDER?.trim();
+  const modelId = process.env.EVAL_JUDGE_FALLBACK_MODEL?.trim();
+  if (!rawProvider || !modelId) return null;
+  if (
+    Object.values(EvalProviderENUM).includes(rawProvider as EvalProviderENUM)
+  ) {
+    return { provider: rawProvider as EvalProviderENUM, modelId };
+  }
+  return null;
+}
 
 @Injectable()
 export class JudgeService {
+  private readonly logger = new Logger(JudgeService.name);
+  private readonly retryPolicy = new RetryPolicy({
+    name: 'eval-judge-retry',
+    attempts: 3,
+    backoff: (attempt) => (attempt === 1 ? 1_000 : 2_000),
+    retryIf: (err) => isRetryableJudgeError(err),
+  });
+
   constructor(
-    private readonly registry: DriverRegistry,
+    private readonly ai: AiService,
+    private readonly modelFactory: JudgeModelFactory,
     private readonly settings: EvalSettingsService,
     private readonly rateLimiter: ProviderRateLimiter,
   ) {}
 
   async judge(req: JudgeRequest): Promise<JudgeVerdict> {
-    // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys — never
-    // log it (or a caught error's `cause`) raw; see the warning on
-    // EvalSettingsService.getResolved().
+    // EVALSVC-XUX-003: `resolved` carries decrypted provider API keys — never log it raw.
     const resolved = await this.settings.getResolved();
-    const { provider, modelId } = req.judge ?? {
+    const primary = req.judge ?? {
       provider: resolved.judgeModelProvider,
       modelId: resolved.judgeModelId,
     };
-    const driver = this.registry.get(provider);
-    const apiKey = apiKeyForProvider(resolved, provider) ?? undefined;
-    const baseUrl =
-      provider === EvalProviderENUM.OLLAMA
-        ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
-        : undefined;
-    // evaluatorser-1-1: nullish-only (`??`) let a blank override through as the
-    // ENTIRE template, so renderJudgePrompt emitted just the injection clause
-    // plus the defensively-appended EXPECTED/ACTUAL fences — a judge call with
-    // no grading instruction at all. A blank override is no override. (The
-    // evaluator and the test-case invariant both guard this too; this is the
-    // last line of defense for any other caller.)
+
+    // evaluatorser-1-1: blank override falls back to DEFAULT_JUDGE_PROMPT.
     const promptOverride = req.judgePromptOverride?.trim()
       ? req.judgePromptOverride
       : undefined;
@@ -108,90 +147,116 @@ export class JudgeService {
     );
 
     try {
-      const result = await this.invoke(driver, {
-        systemPrompt:
-          'You are an evaluation judge. Always call record_verdict with your decision.',
+      return await this.invokeWithRetry(
+        primary.provider,
+        primary.modelId,
         userPrompt,
-        tools: [VERDICT_TOOL],
-        modelId,
-        timeoutMs: JUDGE_TIMEOUT_MS,
-        forceToolUse: 'ANY',
-        // N9: no external abort to wire — JUDGE_TIMEOUT_MS (via effectiveSignal
-        // in the driver) is the cancellation mechanism. Omit abortSignal rather
-        // than passing a decorative controller that never fires.
-        apiKey,
-        baseUrl,
-        temperature: JUDGE_TEMPERATURE,
-        seed: JUDGE_SEED,
-      });
-      const usage: CostCalcInput = {
-        provider,
-        modelId,
-        tokens: { in: result.tokens.in, out: result.tokens.out },
-      };
-      const call = result.toolCalls[0];
-      if (!call || call.name !== 'record_verdict') {
-        // eval-svc-02-F2: a judge that emits no record_verdict call produced no
-        // real verdict — flag it unavailable (like the driver-error and
-        // malformed-args branches) so the evaluator maps it to
-        // JUDGE_UNAVAILABLE instead of scoring it as a genuine FAILED against
-        // the model under test.
-        return {
-          equivalent: false,
-          unavailable: true,
-          reasoning:
-            'JUDGE_UNAVAILABLE (NO_VERDICT): judge did not call record_verdict',
-          usage,
-        };
+        apiKeyForProvider(resolved, primary.provider) ?? undefined,
+        primary.provider === EvalProviderENUM.OLLAMA
+          ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
+          : undefined,
+      );
+    } catch (primaryErr) {
+      const fallback = parseFallbackJudgeFromEnv();
+      const canFallback =
+        fallback !== null &&
+        !(primaryErr instanceof AiOutputError) &&
+        (fallback.provider !== primary.provider ||
+          fallback.modelId !== primary.modelId);
+
+      if (canFallback) {
+        this.logger.warn(
+          `Primary judge (${primary.provider}/${primary.modelId}) failed; attempting fallback judge (${fallback.provider}/${fallback.modelId}).`,
+        );
+        try {
+          await this.rateLimiter.acquire(fallback.provider);
+          return await this.invokeOnce(
+            fallback.provider,
+            fallback.modelId,
+            userPrompt,
+            apiKeyForProvider(resolved, fallback.provider) ?? undefined,
+            fallback.provider === EvalProviderENUM.OLLAMA
+              ? (resolved.ollamaBaseUrl ?? 'http://localhost:11434')
+              : undefined,
+          );
+        } catch (fallbackErr) {
+          return this.toUnavailable(fallbackErr);
+        }
       }
-      // L10: strictly validate the verdict args. A non-boolean `equivalent`
-      // (e.g. stringy `"false"`) fails the schema and is treated as the judge
-      // being unavailable — never silently coerced to a pass.
-      const parsed = RecordVerdictArgsSchema.safeParse(call.args);
-      if (!parsed.success) {
-        return {
-          equivalent: false,
-          unavailable: true,
-          reasoning: `JUDGE_UNAVAILABLE (MALFORMED_VERDICT): record_verdict args failed validation: ${parsed.error.issues
-            .map((i) => i.message)
-            .join('; ')}`,
-          usage,
-        };
-      }
-      return {
-        equivalent: parsed.data.equivalent,
-        reasoning: parsed.data.reasoning,
-        usage,
-      };
-    } catch (e) {
-      const code = e instanceof DriverError ? e.code : 'UNKNOWN';
-      return {
-        equivalent: false,
-        unavailable: true,
-        reasoning: `JUDGE_UNAVAILABLE (${code}): ${(e as Error).message}`,
-      };
+
+      return this.toUnavailable(primaryErr);
     }
   }
 
-  private async invoke(
-    driver: LLMDriver,
-    opts: DriverInvokeOpts,
-  ): Promise<DriverResult> {
-    for (const delayMs of [...RETRY_DELAYS_MS, null]) {
-      // EVALSVC-PERF-001: judge calls are a SEPARATE request stream from the
-      // worker's model-under-test call, fired synchronously inside the same
-      // job for judge-based eval types — without this, they were entirely
-      // unthrottled and could push real provider volume to ~2x the configured
-      // per-provider cap when judge provider == model provider. Shared with
-      // eval-cell.worker.ts's own acquire() call via the same DI singleton.
-      await this.rateLimiter.acquire(driver.provider);
-      try {
-        return await driver.invoke(opts);
-      } catch (e) {
-        if (delayMs === null || !isRetriable(e)) throw e;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
-    }
-    throw new Error('unreachable: the last attempt returns or throws');
+  private invokeWithRetry(
+    provider: EvalProviderENUM,
+    modelId: string,
+    userPrompt: string,
+    apiKey?: string,
+    ollamaBaseUrl?: string,
+  ): Promise<JudgeVerdict> {
+    return this.retryPolicy.execute(async () => {
+      // EVALSVC-PERF-001: acquire per attempt so retries stay within the rate limit.
+      await this.rateLimiter.acquire(provider);
+      return this.invokeOnce(
+        provider,
+        modelId,
+        userPrompt,
+        apiKey,
+        ollamaBaseUrl,
+      );
+    });
+  }
+
+  private async invokeOnce(
+    provider: EvalProviderENUM,
+    modelId: string,
+    userPrompt: string,
+    apiKey?: string,
+    ollamaBaseUrl?: string,
+  ): Promise<JudgeVerdict> {
+    const model = this.modelFactory.build({
+      provider,
+      modelId,
+      apiKey,
+      ollamaBaseUrl,
+    });
+    const result = await this.ai.generateObject({
+      label: 'eval-judge',
+      model,
+      schema: RecordVerdictArgsSchema,
+      schemaName: 'record_verdict',
+      schemaDescription: 'Structured equivalence verdict for an eval cell',
+      instructions: JUDGE_SYSTEM_INSTRUCTIONS,
+      prompt: userPrompt,
+      temperature: JUDGE_TEMPERATURE,
+      seed: JUDGE_SEED,
+      timeout: JUDGE_TIMEOUT_MS,
+      retry: false,
+    });
+
+    const usage: CostCalcInput = {
+      provider,
+      modelId,
+      tokens: {
+        in: result.usage.inputTokens,
+        out: result.usage.outputTokens,
+      },
+    };
+    return {
+      equivalent: result.object.equivalent,
+      reasoning: result.object.reasoning,
+      usage,
+    };
+  }
+
+  private toUnavailable(error: unknown): JudgeVerdict {
+    const code = resolveErrorCode(error);
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      equivalent: false,
+      unavailable: true,
+      reasoning: `JUDGE_UNAVAILABLE (${code}): ${message}`,
+    };
   }
 }

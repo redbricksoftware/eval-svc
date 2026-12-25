@@ -130,4 +130,16 @@ export function validateTestCaseInvariants(input: Input): void {
       'models must contain at least one entry',
     );
   }
+
+  const seenModels = new Set<string>();
+  for (const m of models) {
+    const key = `${m.provider}:${m.modelId}`;
+    if (seenModels.has(key)) {
+      throw new InvariantError(
+        'models',
+        `duplicate model entry: ${m.provider}/${m.modelId}`,
+      );
+    }
+    seenModels.add(key);
+  }
 }
