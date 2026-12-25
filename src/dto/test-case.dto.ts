@@ -27,6 +27,10 @@ import {
   type TriggerWebhookResponseDTO as SdkTriggerWebhookResponseDTO,
   type UpdateTestCaseDTO as SdkUpdateTestCaseDTO,
 } from '@redbricksoftware/eval-svc-sdk/types';
+import {
+  EvalAttachmentRefDTO,
+  MAX_TEST_CASE_ATTACHMENTS,
+} from './attachment.dto.js';
 import { ModelSelectionDTO } from './model-selection.dto.js';
 
 export class TestCaseDTO implements SdkTestCaseDTO {
@@ -113,6 +117,9 @@ export class TestCaseDTO implements SdkTestCaseDTO {
 
   @ApiProperty({ type: [String] })
   tags!: string[];
+
+  @ApiProperty({ type: [EvalAttachmentRefDTO] })
+  attachments!: EvalAttachmentRefDTO[];
 
   @ApiProperty()
   enabled!: boolean;
@@ -264,6 +271,14 @@ export class CreateTestCaseDTO implements SdkCreateTestCaseDTO {
   @MaxLength(64, { each: true })
   tags?: string[];
 
+  @ApiPropertyOptional({ type: [EvalAttachmentRefDTO] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_TEST_CASE_ATTACHMENTS)
+  @ValidateNested({ each: true })
+  @Type(() => EvalAttachmentRefDTO)
+  attachments?: EvalAttachmentRefDTO[];
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()
@@ -406,6 +421,14 @@ export class UpdateTestCaseDTO implements SdkUpdateTestCaseDTO {
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({ type: [EvalAttachmentRefDTO] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_TEST_CASE_ATTACHMENTS)
+  @ValidateNested({ each: true })
+  @Type(() => EvalAttachmentRefDTO)
+  attachments?: EvalAttachmentRefDTO[];
 
   @ApiPropertyOptional()
   @IsOptional()

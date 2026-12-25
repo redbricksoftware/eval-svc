@@ -28,6 +28,11 @@ export const STATIC_ANTHROPIC_MODELS: CatalogModelDTO[] = [
     family: 'claude',
   },
   { modelId: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', family: 'claude' },
+  {
+    modelId: 'claude-sonnet-4-20250514',
+    label: 'Claude Sonnet 4 (2025-05-14)',
+    family: 'claude',
+  },
 ];
 
 export const STATIC_OPENAI_MODELS: CatalogModelDTO[] = [
@@ -35,6 +40,8 @@ export const STATIC_OPENAI_MODELS: CatalogModelDTO[] = [
   { modelId: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', family: 'gpt-6' },
   { modelId: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', family: 'gpt-6' },
   { modelId: 'gpt-6-luna', label: 'GPT-6 Luna', family: 'gpt-6' },
+  { modelId: 'gpt-4.1', label: 'GPT-4.1', family: 'gpt-4' },
+  { modelId: 'gpt-4o-mini', label: 'GPT-4o Mini', family: 'gpt-4o' },
 ];
 
 export const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
@@ -55,6 +62,21 @@ export const STATIC_GEMINI_MODELS: CatalogModelDTO[] = [
     modelId: 'gemini-3.5-flash-lite',
     label: 'Gemini 3.5 Flash-Lite',
     family: 'gemini-3',
+  },
+  {
+    modelId: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash',
+    family: 'gemini-2.5',
+  },
+  {
+    modelId: 'gemini-flash-latest',
+    label: 'Gemini Flash Latest',
+    family: 'gemini',
+  },
+  {
+    modelId: 'gemini-pro-latest',
+    label: 'Gemini Pro Latest',
+    family: 'gemini',
   },
 ];
 

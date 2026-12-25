@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module.js';
+import { applyBodyParsers } from '../src/create-app.js';
 import { evalDataSource } from '../src/data-source.js';
 
 /**
@@ -56,7 +57,8 @@ export async function bootstrapTestApp(): Promise<INestApplication> {
     imports: [AppModule],
   }).compile();
 
-  const app = moduleRef.createNestApplication();
+  const app = moduleRef.createNestApplication({ bodyParser: false });
+  applyBodyParsers(app);
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

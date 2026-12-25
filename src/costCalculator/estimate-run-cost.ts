@@ -7,6 +7,9 @@ import { DryRunCostGuard } from './dry-run-cost-guard.js';
 import { MAX_OUTPUT_TOKENS } from './local-cost-calculator.js';
 import { CHARS_PER_TOKEN_HEURISTIC } from './rate-math.js';
 
+/** Conservative fixed input token allowance per attached image. */
+export const IMAGE_INPUT_TOKENS_ALLOWANCE = 2_000;
+
 /**
  * Minimal shape of a test case needed to estimate run cost. Kept structural so
  * both the TestCaseDTO and a run's testCaseSnapshot satisfy it.
@@ -21,6 +24,7 @@ export interface EstimableTestCase {
   expectedJson?: unknown;
   expectedText?: string | null;
   evalPrompt?: string | null;
+  attachments?: ReadonlyArray<unknown> | null;
 }
 
 export interface EstimableModel {
@@ -106,6 +110,9 @@ export async function assertRunWithinCeiling(
   judge: EstimableModel | undefined,
 ): Promise<void> {
   const promptChars = promptCharsFor(tc);
+  const imageInputTokens =
+    (Array.isArray(tc.attachments) ? tc.attachments.length : 0) *
+    IMAGE_INPUT_TOKENS_ALLOWANCE;
   const judgeCall = judgeCallFor(tc, judge);
   for (const model of models) {
     await guard.assertEstimateUnderCeiling(
@@ -114,6 +121,7 @@ export async function assertRunWithinCeiling(
         modelId: model.modelId,
         promptChars,
         expectedOutputTokens: MAX_OUTPUT_TOKENS,
+        ...(imageInputTokens > 0 ? { extraInputTokens: imageInputTokens } : {}),
       },
       ...judgeCall,
     );

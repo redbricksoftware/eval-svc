@@ -65,6 +65,11 @@ export interface DriverInvokeOpts {
    * (OpenAI / Gemini / Ollama); Anthropic has no seed parameter and ignores it.
    */
   seed?: number;
+  /**
+   * Optional multimodal image attachments. When omitted or empty, drivers keep
+   * the exact text-only wire shape unchanged.
+   */
+  images?: Array<{ mimeType: string; dataBase64: string }>;
 }
 
 /**

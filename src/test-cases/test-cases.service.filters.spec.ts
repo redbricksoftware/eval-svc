@@ -138,6 +138,7 @@ describe('TestCasesService.findAll — filter wiring (unit)', () => {
       inputData: '',
       models: [],
       tags: [],
+      attachments: [],
       enabled: true,
       createdBy: null,
       updatedBy: null,

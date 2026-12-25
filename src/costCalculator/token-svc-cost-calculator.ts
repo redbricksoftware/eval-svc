@@ -52,6 +52,7 @@ export class TokenSvcCostCalculator implements CostCalculator {
     modelId: string;
     promptChars: number;
     expectedOutputTokens?: number;
+    extraInputTokens?: number;
   }): Promise<number | null> {
     const rate = await this.resolveRate(input.provider, input.modelId);
     if (!rate) return null;
@@ -59,6 +60,7 @@ export class TokenSvcCostCalculator implements CostCalculator {
       rate,
       input.promptChars,
       input.expectedOutputTokens ?? MAX_OUTPUT_TOKENS,
+      input.extraInputTokens ?? 0,
     );
   }
 }

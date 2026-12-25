@@ -517,4 +517,50 @@ describe('OllamaDriver', () => {
       },
     });
   });
+
+  it('omits images key on user message when images are omitted or empty', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (b: Record<string, unknown>) => {
+        capturedBody = b;
+        return true;
+      })
+      .reply(200, {
+        choices: [{ message: { content: 'ok' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    await driver.invoke({ ...proseOpts, images: [] });
+    const messages = capturedBody.messages as Array<Record<string, unknown>>;
+    expect(messages[1]).toEqual({
+      role: 'user',
+      content: proseOpts.userPrompt,
+    });
+    expect(messages[1]).not.toHaveProperty('images');
+  });
+
+  it('passes base64 images array on user message when images are provided', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    nock('http://localhost:11434')
+      .post('/v1/chat/completions', (b: Record<string, unknown>) => {
+        capturedBody = b;
+        return true;
+      })
+      .reply(200, {
+        choices: [{ message: { content: 'specimen' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    await driver.invoke({
+      ...proseOpts,
+      images: [
+        { mimeType: 'image/png', dataBase64: 'YWJj' },
+        { mimeType: 'image/jpeg', dataBase64: 'ZGVm' },
+      ],
+    });
+    const messages = capturedBody.messages as Array<Record<string, unknown>>;
+    expect(messages[1]).toEqual({
+      role: 'user',
+      content: proseOpts.userPrompt,
+      images: ['YWJj', 'ZGVm'],
+    });
+  });
 });

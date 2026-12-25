@@ -37,12 +37,19 @@ export const COST_RATES: Record<EvalProviderENUM, Record<string, RateRow>> = {
       outUsdPer1M: 0.5,
       cachedUsdPer1M: 0.01,
     },
+    'claude-sonnet-4-20250514': {
+      inUsdPer1M: 3,
+      outUsdPer1M: 15,
+      cachedUsdPer1M: 0.3,
+    },
   },
   OPENAI: {
     'gpt-6.3-astra': { inUsdPer1M: 8, outUsdPer1M: 40 },
     'gpt-6.2-sol': { inUsdPer1M: 2, outUsdPer1M: 10 },
     'gpt-6.1-terra': { inUsdPer1M: 1, outUsdPer1M: 5 },
     'gpt-6-luna': { inUsdPer1M: 0.1, outUsdPer1M: 0.5 },
+    'gpt-4.1': { inUsdPer1M: 2, outUsdPer1M: 8, cachedUsdPer1M: 0.5 },
+    'gpt-4o-mini': { inUsdPer1M: 0.15, outUsdPer1M: 0.6, cachedUsdPer1M: 0.08 },
   },
   GEMINI: {
     'gemini-4-hydrogen': { inUsdPer1M: 1.5, outUsdPer1M: 7.5 },
@@ -52,6 +59,13 @@ export const COST_RATES: Record<EvalProviderENUM, Record<string, RateRow>> = {
     // The price from 2027-01-01; half of it until then.
     'gemini-3.8-flash': { inUsdPer1M: 1.5, outUsdPer1M: 7.5 },
     'gemini-3.5-flash-lite': { inUsdPer1M: 0.3, outUsdPer1M: 2.5 },
+    'gemini-2.5-flash': {
+      inUsdPer1M: 0.3,
+      outUsdPer1M: 2.5,
+      cachedUsdPer1M: 0.08,
+    },
+    'gemini-flash-latest': { inUsdPer1M: 1.5, outUsdPer1M: 7.5 },
+    'gemini-pro-latest': { inUsdPer1M: 4, outUsdPer1M: 20 },
   },
   OLLAMA: {
     // Local models — always free (see OLLAMA_FREE_RATE in rateFor).

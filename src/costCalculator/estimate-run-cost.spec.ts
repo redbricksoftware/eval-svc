@@ -5,7 +5,11 @@ import {
   DryRunCostGuardError,
   UnknownModelRateError,
 } from './dry-run-cost-guard.js';
-import { assertRunWithinCeiling, judgeFor } from './estimate-run-cost.js';
+import {
+  assertRunWithinCeiling,
+  IMAGE_INPUT_TOKENS_ALLOWANCE,
+  judgeFor,
+} from './estimate-run-cost.js';
 import {
   LocalCostCalculator,
   MAX_OUTPUT_TOKENS,
@@ -90,5 +94,44 @@ describe('assertRunWithinCeiling', () => {
       modelId: 'gemini-3.8-flash',
     });
     expect(getDTO).not.toHaveBeenCalled();
+  });
+
+  it('adds IMAGE_INPUT_TOKENS_ALLOWANCE per attachment to model estimate only', async () => {
+    // gpt-6-luna: $0.1 / 1M input, $0.5 / 1M output.
+    const outputUsd = (MAX_OUTPUT_TOKENS / 1_000_000) * 0.5;
+    const threeImagesUsd =
+      ((3 * IMAGE_INPUT_TOKENS_ALLOWANCE) / 1_000_000) * 0.1;
+
+    // Ceiling sits right between text-only and 3-image estimate.
+    const tightCeiling = outputUsd + threeImagesUsd / 2;
+    await expect(
+      run(tightCeiling, { evalType: EvalTypeENUM.JSON_EXACT }).done,
+    ).resolves.toBeUndefined();
+
+    await expect(
+      run(tightCeiling, {
+        evalType: EvalTypeENUM.JSON_EXACT,
+        attachments: [{ id: '1' }, { id: '2' }, { id: '3' }],
+      }).done,
+    ).rejects.toThrow(DryRunCostGuardError);
+
+    // Judge call must NOT receive extraInputTokens.
+    const assertSpy = jest.fn().mockResolvedValue(undefined);
+    await assertRunWithinCeiling(
+      { assertEstimateUnderCeiling: assertSpy } as unknown as DryRunCostGuard,
+      {
+        evalType: EvalTypeENUM.RUBRIC,
+        attachments: [{ id: '1' }, { id: '2' }],
+      },
+      [MODEL],
+      { provider: EvalProviderENUM.ANTHROPIC, modelId: 'claude-sonnet-5-6' },
+    );
+    expect(assertSpy).toHaveBeenCalledTimes(1);
+    const [modelCall, judgeCall] = assertSpy.mock.calls[0] as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    expect(modelCall.extraInputTokens).toBe(2 * IMAGE_INPUT_TOKENS_ALLOWANCE);
+    expect(judgeCall).not.toHaveProperty('extraInputTokens');
   });
 });

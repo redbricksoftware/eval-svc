@@ -233,5 +233,32 @@ describe('OpenAIDriver', () => {
         },
       });
     });
+
+    it('keeps text-only input string when images are omitted or empty', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, images: [] });
+      expect(body().input).toBe(baseOpts.userPrompt);
+    });
+
+    it('maps images to Responses API input_image blocks', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        images: [{ mimeType: 'image/png', dataBase64: 'YWJj' }],
+      });
+      expect(body().input).toEqual([
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: baseOpts.userPrompt },
+            {
+              type: 'input_image',
+              image_url: 'data:image/png;base64,YWJj',
+              detail: 'auto',
+            },
+          ],
+        },
+      ]);
+    });
   });
 });

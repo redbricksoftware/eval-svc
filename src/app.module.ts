@@ -18,10 +18,13 @@ import { EvalQueueModule } from './workers/eval-queue.module.js';
 import { WorkersModule } from './workers/workers.module.js';
 import { ReconcilerModule } from './reconciler/reconciler.module.js';
 import { TriggersModule } from './triggers/triggers.module.js';
+import { AttachmentsModule } from './attachments/attachments.module.js';
+import { SuitesModule } from './suites/suites.module.js';
 import { TestCaseEntity } from './test-cases/entities/test-case.entity.js';
 import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
 import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
+import { EvalAttachmentEntity } from './attachments/entities/eval-attachment.entity.js';
 import { EvalSettingsModule } from './settings/eval-settings.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
 
@@ -36,7 +39,13 @@ import { InternalGuard } from './guards/internal.guard.js';
     }),
     TypeOrmModule.forRoot({
       ...evalDataSource.options,
-      entities: [TestCaseEntity, RunEntity, RunCellEntity, EvalSettingsEntity],
+      entities: [
+        TestCaseEntity,
+        RunEntity,
+        RunCellEntity,
+        EvalSettingsEntity,
+        EvalAttachmentEntity,
+      ],
       autoLoadEntities: true,
     }),
     HealthModule,
@@ -57,6 +66,8 @@ import { InternalGuard } from './guards/internal.guard.js';
     WorkersModule,
     ReconcilerModule,
     TriggersModule,
+    AttachmentsModule,
+    SuitesModule,
   ],
   providers: [
     // EVALSVC-ARCH-003/TEST-003: InternalGuard was applied only via

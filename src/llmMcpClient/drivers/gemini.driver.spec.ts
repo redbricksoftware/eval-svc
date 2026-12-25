@@ -278,5 +278,35 @@ describe('GeminiDriver', () => {
       expect(genCfg.responseMimeType).toBe('application/json');
       expect(genCfg.responseJsonSchema).toEqual(schema);
     });
+
+    it('keeps text-only parts shape when images are omitted or empty', async () => {
+      const { body } = captureBody();
+      await driver.invoke({ ...baseOpts, images: [] });
+      expect(body().contents).toEqual([
+        { role: 'user', parts: [{ text: baseOpts.userPrompt }] },
+      ]);
+    });
+
+    it('maps images to Gemini inlineData parts before text part', async () => {
+      const { body } = captureBody();
+      await driver.invoke({
+        ...baseOpts,
+        images: [{ mimeType: 'image/jpeg', dataBase64: 'aGVsbG8=' }],
+      });
+      expect(body().contents).toEqual([
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'image/jpeg',
+                data: 'aGVsbG8=',
+              },
+            },
+            { text: baseOpts.userPrompt },
+          ],
+        },
+      ]);
+    });
   });
 });

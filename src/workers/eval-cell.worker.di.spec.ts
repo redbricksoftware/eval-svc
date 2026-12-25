@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { RunCellEntity } from '../run-cells/entities/run-cell.entity.js';
 import { RunEntity } from '../runs/entities/run.entity.js';
+import { EvalAttachmentEntity } from '../attachments/entities/eval-attachment.entity.js';
 import { EvaluatorService } from '../evaluator/evaluator.service.js';
 import { COST_CALCULATOR_TOKEN } from '../costCalculator/cost-calculator.module.js';
 import { DriverRegistry } from '../llmMcpClient/drivers/index.js';
@@ -48,6 +49,7 @@ describe('per-provider cell worker DI + @Processor bindings', () => {
   const queueService = { __tag: 'queueService' };
   const settingsService = { __tag: 'settings' };
   const rateLimiter = { __tag: 'rateLimiter' };
+  const attachmentsRepo = { __tag: 'attachments' };
 
   const WORKERS = [
     EvalCellAnthropicWorker,
@@ -68,6 +70,10 @@ describe('per-provider cell worker DI + @Processor bindings', () => {
         { provide: EvalCellQueueService, useValue: queueService },
         { provide: EvalSettingsService, useValue: settingsService },
         { provide: ProviderRateLimiter, useValue: rateLimiter },
+        {
+          provide: getRepositoryToken(EvalAttachmentEntity),
+          useValue: attachmentsRepo,
+        },
         ...WORKERS,
       ],
     }).compile();
@@ -97,6 +103,7 @@ describe('per-provider cell worker DI + @Processor bindings', () => {
       expect(worker['queueService']).toBe(queueService);
       expect(worker['settingsService']).toBe(settingsService);
       expect(worker['rateLimiter']).toBe(rateLimiter);
+      expect(worker['attachmentsRepo']).toBe(attachmentsRepo);
     },
   );
 

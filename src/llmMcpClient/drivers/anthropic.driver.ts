@@ -48,6 +48,22 @@ export class AnthropicDriver implements LLMDriver {
     const mustCallTool = opts.forceToolUse === 'ANY';
     const canForce = !rejectsForcedToolChoice(opts.modelId);
 
+    const userContent =
+      opts.images && opts.images.length > 0
+        ? [
+            ...opts.images.map((img) => ({
+              type: 'image' as const,
+              source: {
+                type: 'base64' as const,
+                media_type: img.mimeType as
+                  'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp',
+                data: img.dataBase64,
+              },
+            })),
+            { type: 'text' as const, text: opts.userPrompt },
+          ]
+        : opts.userPrompt;
+
     let raw: unknown;
     try {
       raw = await client.messages.create(
@@ -59,7 +75,7 @@ export class AnthropicDriver implements LLMDriver {
             mustCallTool && !canForce
               ? `${opts.systemPrompt}\n\n${CALL_A_TOOL_INSTRUCTION}`
               : opts.systemPrompt,
-          messages: [{ role: 'user', content: opts.userPrompt }],
+          messages: [{ role: 'user', content: userContent }],
           tools: toAnthropicTools(opts.tools),
           tool_choice:
             mustCallTool && canForce ? { type: 'any' } : { type: 'auto' },

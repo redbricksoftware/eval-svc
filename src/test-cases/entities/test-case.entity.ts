@@ -1,5 +1,6 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 import {
+  type EvalAttachmentRefDTO,
   EvalOutputEnforcementENUM,
   EvalOutputFormatENUM,
   EvalProviderENUM,
@@ -85,6 +86,9 @@ export class TestCaseEntity {
 
   @Column({ type: 'text', array: true, default: '{}' })
   tags!: string[];
+
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  attachments!: EvalAttachmentRefDTO[];
 
   @Column({ default: true })
   enabled!: boolean;
