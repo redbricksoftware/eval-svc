@@ -15,7 +15,10 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from '../dto/attachment.dto.js';
 import { EvalAttachmentEntity } from './entities/eval-attachment.entity.js';
-import { extractImageDimensions } from './image-metadata.js';
+import {
+  extractImageDimensions,
+  hasValidImageMagicBytes,
+} from './image-metadata.js';
 
 const ALLOWED_MIME_SET: ReadonlySet<string> = new Set(
   ALLOWED_ATTACHMENT_MIME_TYPES,
@@ -67,6 +70,12 @@ export class AttachmentsService {
     if (opts.buffer.length > MAX_ATTACHMENT_BYTES) {
       throw new PayloadTooLargeException(
         `attachment exceeds maximum size of ${MAX_ATTACHMENT_BYTES} bytes`,
+      );
+    }
+
+    if (!hasValidImageMagicBytes(opts.buffer, mimeType)) {
+      throw new BadRequestException(
+        `attachment contents do not match declared mimeType '${mimeType}'`,
       );
     }
 

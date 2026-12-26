@@ -205,4 +205,39 @@ describe('AttachmentsService', () => {
     });
     expect(oversized.filename).toHaveLength(255);
   });
+
+  it('rejects spoofed content whose magic bytes do not match declared MIME type and accepts valid JPEG/WebP', async () => {
+    const spoofed = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    );
+    for (const mimeType of ['image/png', 'image/jpeg', 'image/webp']) {
+      await expect(
+        service.upload({ buffer: spoofed, mimeType, filename: 'fake.img' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+
+    const validJpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    ]);
+    repo.findOne.mockResolvedValue(null);
+    await expect(
+      service.upload({
+        buffer: validJpeg,
+        mimeType: 'image/jpeg',
+        filename: 'ok.jpg',
+      }),
+    ).resolves.toMatchObject({ mimeType: 'image/jpeg', filename: 'ok.jpg' });
+
+    const validWebp = Buffer.alloc(16);
+    validWebp.write('RIFF', 0, 'ascii');
+    validWebp.write('WEBP', 8, 'ascii');
+    repo.findOne.mockResolvedValue(null);
+    await expect(
+      service.upload({
+        buffer: validWebp,
+        mimeType: 'image/webp',
+        filename: 'ok.webp',
+      }),
+    ).resolves.toMatchObject({ mimeType: 'image/webp', filename: 'ok.webp' });
+  });
 });
