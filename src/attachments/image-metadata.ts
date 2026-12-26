@@ -6,6 +6,44 @@ export interface ImageDimensions {
 const NULL_DIMENSIONS: ImageDimensions = { width: null, height: null };
 
 /**
+ * Validates leading file-signature magic bytes against the declared image MIME type.
+ */
+export function hasValidImageMagicBytes(
+  buffer: Buffer,
+  mimeType: string,
+): boolean {
+  switch (mimeType) {
+    case 'image/png':
+      return (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+      );
+    case 'image/jpeg':
+      return (
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff
+      );
+    case 'image/webp':
+      return (
+        buffer.length >= 12 &&
+        buffer.toString('ascii', 0, 4) === 'RIFF' &&
+        buffer.toString('ascii', 8, 12) === 'WEBP'
+      );
+    default:
+      return false;
+  }
+}
+
+/**
  * Zero-dependency header parser for PNG, JPEG, and WebP dimensions.
  * Returns `{ width: null, height: null }` gracefully when the buffer is too
  * short or does not contain a recognizable dimension header.
