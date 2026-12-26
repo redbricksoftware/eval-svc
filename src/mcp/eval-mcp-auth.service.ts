@@ -22,10 +22,16 @@ function extractBearerFromHeaders(
   headers: Record<string, string | string[] | undefined> | undefined,
 ): string | null {
   if (!headers) return null;
-  const raw = headers['authorization'] ?? headers['Authorization'];
+  let raw: string | string[] | undefined;
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'authorization') {
+      raw = v;
+      break;
+    }
+  }
   const header = Array.isArray(raw) ? raw[0] : raw;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice('Bearer '.length).trim();
+  if (!header || !/^bearer\s+/i.test(header)) return null;
+  const token = header.replace(/^bearer\s+/i, '').trim();
   return token.length > 0 ? token : null;
 }
 
@@ -35,8 +41,9 @@ function constantTimeEquals(a: string, b: string): boolean {
   return timingSafeEqual(digestA, digestB);
 }
 
-function getAuthMode(): McpAuthMode {
+function getAuthMode(): McpAuthMode | 'invalid' {
   const raw = (process.env.MCP_AUTH_MODE ?? 'auto').trim().toLowerCase();
+  if (raw === '') return 'auto';
   if (
     raw === 'custom' ||
     raw === 'oauth' ||
@@ -45,7 +52,25 @@ function getAuthMode(): McpAuthMode {
   ) {
     return raw;
   }
-  return 'auto';
+  return 'invalid';
+}
+
+function clampReadOnly(result: AuthResult): AuthResult {
+  if (process.env.MCP_EVAL_READONLY !== 'true') {
+    return result;
+  }
+  const readOnlyScopes = new Set<string>();
+  if (result.principal.scopes.has('eval:read')) {
+    readOnlyScopes.add('eval:read');
+  }
+  return {
+    ...result,
+    principal: {
+      ...result.principal,
+      role: 'viewer',
+      scopes: readOnlyScopes,
+    },
+  };
 }
 
 function isMcpPrincipal(value: unknown): value is McpPrincipal {
@@ -159,18 +184,27 @@ export class EvalMcpAuthService implements McpTokenVerifier {
     bearerToken: string | null,
   ): Promise<AuthResult | null> {
     const mode = getAuthMode();
+    let result: AuthResult | null = null;
 
     switch (mode) {
+      case 'invalid':
+        return null;
       case 'custom':
-        return this.tryCustomValidator(req);
+        result = await this.tryCustomValidator(req);
+        break;
       case 'oauth':
-        return bearerToken ? this.tryOAuthJwt(bearerToken) : null;
+        result = bearerToken ? await this.tryOAuthJwt(bearerToken) : null;
+        break;
       case 'standalone':
-        return bearerToken ? this.tryStandalone(bearerToken) : null;
+        result = bearerToken ? await this.tryStandalone(bearerToken) : null;
+        break;
       case 'auto': {
         if (this.customValidator) {
           const custom = await this.tryCustomValidator(req);
-          if (custom) return custom;
+          if (custom) {
+            result = custom;
+            break;
+          }
         }
         if (
           bearerToken &&
@@ -178,14 +212,19 @@ export class EvalMcpAuthService implements McpTokenVerifier {
           JwksJwtVerifier.looksLikeJwt(bearerToken)
         ) {
           const oauth = await this.tryOAuthJwt(bearerToken);
-          if (oauth) return oauth;
+          if (oauth) {
+            result = oauth;
+            break;
+          }
         }
         if (bearerToken) {
-          return this.tryStandalone(bearerToken);
+          result = await this.tryStandalone(bearerToken);
         }
-        return null;
+        break;
       }
     }
+
+    return result ? clampReadOnly(result) : null;
   }
 
   private async tryCustomValidator(

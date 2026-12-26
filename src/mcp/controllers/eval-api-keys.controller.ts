@@ -52,6 +52,7 @@ export class EvalApiKeysController {
   constructor(private readonly apiKeys: EvalApiKeyService) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'List MCP API key metadata (never secrets)' })
   list(): Promise<EvalApiKeyMetadata[]> {
     return this.apiKeys.list();
@@ -71,6 +72,7 @@ export class EvalApiKeysController {
   }
 
   @Delete(':id')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Idempotently revoke an MCP API key' })
   revoke(
     @Param('id', new ParseUUIDPipe()) id: string,

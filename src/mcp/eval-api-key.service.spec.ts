@@ -143,4 +143,32 @@ describe('EvalApiKeyService', () => {
       service.revoke('00000000-0000-7000-8000-ffffffffffff'),
     ).rejects.toThrow(NotFoundException);
   });
+
+  it('rejects explicit scopes that exceed the assigned role', async () => {
+    const { repo } = createInMemoryRepo();
+    const service = new EvalApiKeyService(repo);
+
+    await expect(
+      service.issue({
+        name: 'bad-viewer',
+        role: 'viewer',
+        scopes: ['eval:admin'],
+      }),
+    ).rejects.toThrow(/not permitted for role/);
+
+    await expect(
+      service.issue({
+        name: 'bad-operator',
+        role: 'operator',
+        scopes: ['eval:read', 'eval:admin'],
+      }),
+    ).rejects.toThrow(/not permitted for role/);
+
+    const okOperator = await service.issue({
+      name: 'ok-operator',
+      role: 'operator',
+      scopes: ['eval:read'],
+    });
+    expect(okOperator.scopes).toEqual(['eval:read']);
+  });
 });

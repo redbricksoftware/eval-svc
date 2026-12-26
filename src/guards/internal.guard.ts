@@ -57,6 +57,7 @@ function isWebhookTriggerPath(path: string, method?: string): boolean {
 
 function isMcpEndpointPath(path: string): boolean {
   if (process.env.EVAL_MCP_ENABLED !== 'true') return false;
+  if (path.includes('..') || /%2e/i.test(path)) return false;
   const stripped = stripGlobalPrefix(path);
   if (stripped === '/v1/mcp') return true;
   if (
