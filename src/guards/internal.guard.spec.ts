@@ -191,4 +191,54 @@ describe('InternalGuard', () => {
       ).toThrow(UnauthorizedException);
     });
   });
+
+  describe('MCP path delegation', () => {
+    const origMcpEnabled = process.env.EVAL_MCP_ENABLED;
+
+    afterEach(() => {
+      if (origMcpEnabled === undefined) delete process.env.EVAL_MCP_ENABLED;
+      else process.env.EVAL_MCP_ENABLED = origMcpEnabled;
+    });
+
+    it('rejects /v1/mcp and mcp contexts when EVAL_MCP_ENABLED is not true', () => {
+      process.env.EVAL_INTERNAL_TOKEN = 'tok-123';
+      delete process.env.EVAL_MCP_ENABLED;
+      expect(() => guard.canActivate(ctxWith({ url: '/v1/mcp' }))).toThrow(
+        UnauthorizedException,
+      );
+      expect(() =>
+        guard.canActivate({
+          getType: () => 'mcp',
+        } as unknown as ExecutionContext),
+      ).toThrow(UnauthorizedException);
+    });
+
+    it('delegates /v1/mcp, prefixed /v1/mcp, RFC 9728 well-known paths, and mcp context when EVAL_MCP_ENABLED=true', () => {
+      delete process.env.EVAL_INTERNAL_TOKEN;
+      process.env.EVAL_MCP_ENABLED = 'true';
+      process.env.EVAL_GLOBAL_PREFIX = 'eval';
+
+      expect(guard.canActivate(ctxWith({ url: '/v1/mcp' }))).toBe(true);
+      expect(guard.canActivate(ctxWith({ url: '/v1/mcp/' }))).toBe(true);
+      expect(guard.canActivate(ctxWith({ url: '/eval/v1/mcp' }))).toBe(true);
+      expect(
+        guard.canActivate(
+          ctxWith({ url: '/.well-known/oauth-protected-resource' }),
+        ),
+      ).toBe(true);
+      expect(
+        guard.canActivate(
+          ctxWith({ url: '/.well-known/oauth-protected-resource/v1/mcp' }),
+        ),
+      ).toBe(true);
+      expect(
+        guard.canActivate({
+          getType: () => 'mcp',
+        } as unknown as ExecutionContext),
+      ).toBe(true);
+      expect(() => guard.canActivate(ctxWith({ url: '/test-cases' }))).toThrow(
+        UnauthorizedException,
+      );
+    });
+  });
 });

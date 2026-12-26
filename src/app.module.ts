@@ -25,6 +25,8 @@ import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
 import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
 import { EvalAttachmentEntity } from './attachments/entities/eval-attachment.entity.js';
+import { EvalApiKeyEntity } from './mcp/entities/eval-api-key.entity.js';
+import { EvalMcpModule } from './mcp/eval-mcp.module.js';
 import { EvalSettingsModule } from './settings/eval-settings.module.js';
 import { InternalGuard } from './guards/internal.guard.js';
 
@@ -45,6 +47,7 @@ import { InternalGuard } from './guards/internal.guard.js';
         RunCellEntity,
         EvalSettingsEntity,
         EvalAttachmentEntity,
+        EvalApiKeyEntity,
       ],
       autoLoadEntities: true,
     }),
@@ -68,6 +71,7 @@ import { InternalGuard } from './guards/internal.guard.js';
     TriggersModule,
     AttachmentsModule,
     SuitesModule,
+    EvalMcpModule.register(),
   ],
   providers: [
     // EVALSVC-ARCH-003/TEST-003: InternalGuard was applied only via
