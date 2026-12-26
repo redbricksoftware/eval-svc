@@ -87,7 +87,7 @@ function verifySecret(plaintext: string, storedHash: string): boolean {
   } catch {
     return false;
   }
-  if (expectedBuf.length === 0) {
+  if (expectedBuf.length !== SCRYPT_KEY_LEN) {
     return false;
   }
   const derivedBuf = scryptSync(plaintext, salt, expectedBuf.length);
@@ -101,8 +101,11 @@ function effectiveScopes(
   role: EvalMcpRole,
   explicitScopes: string[] | null | undefined,
 ): EvalMcpScope[] {
+  const allowed = new Set<EvalMcpScope>(ROLE_TO_SCOPES[role]);
   if (Array.isArray(explicitScopes) && explicitScopes.length > 0) {
-    return explicitScopes.filter(isEvalMcpScope);
+    return explicitScopes.filter(
+      (s): s is EvalMcpScope => isEvalMcpScope(s) && allowed.has(s),
+    );
   }
   return [...ROLE_TO_SCOPES[role]];
 }
@@ -137,6 +140,7 @@ function isUniqueViolation(err: unknown): boolean {
 @Injectable()
 export class EvalApiKeyService {
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly revokeEpoch = new Map<string, number>();
 
   constructor(
     @InjectRepository(EvalApiKeyEntity)
@@ -156,10 +160,16 @@ export class EvalApiKeyService {
 
     let normalizedScopes: EvalMcpScope[] | null = null;
     if (input.scopes !== undefined && input.scopes !== null) {
+      const roleAllowed = new Set<EvalMcpScope>(ROLE_TO_SCOPES[input.role]);
       const uniqueScopes = [...new Set(input.scopes.map((s) => s.trim()))];
       for (const scope of uniqueScopes) {
         if (!isEvalMcpScope(scope)) {
           throw new BadRequestException(`Invalid MCP scope: ${scope}`);
+        }
+        if (!roleAllowed.has(scope)) {
+          throw new BadRequestException(
+            `Scope "${scope}" is not permitted for role "${input.role}"`,
+          );
         }
       }
       normalizedScopes = uniqueScopes.filter(isEvalMcpScope);
@@ -268,7 +278,11 @@ export class EvalApiKeyService {
     if (!row || row.revokedAt) {
       return null;
     }
+    const epochBefore = this.revokeEpoch.get(row.id) ?? 0;
     if (!verifySecret(plaintext, row.keyHash)) {
+      return null;
+    }
+    if ((this.revokeEpoch.get(row.id) ?? 0) !== epochBefore) {
       return null;
     }
 
@@ -314,6 +328,7 @@ export class EvalApiKeyService {
   }
 
   private evictById(id: string): void {
+    this.revokeEpoch.set(id, (this.revokeEpoch.get(id) ?? 0) + 1);
     for (const [digest, entry] of this.cache.entries()) {
       if (entry.keyId === id) {
         this.cache.delete(digest);

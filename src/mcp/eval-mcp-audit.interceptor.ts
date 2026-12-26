@@ -1,6 +1,7 @@
 import {
   CallHandler,
   ExecutionContext,
+  HttpException,
   Injectable,
   Logger,
   NestInterceptor,
@@ -59,7 +60,11 @@ export class EvalMcpAuditInterceptor implements NestInterceptor {
       }),
       catchError((err: unknown) => {
         const message =
-          err instanceof Error ? redactTokenPatterns(err.message) : 'error';
+          err instanceof Error
+            ? redactTokenPatterns(err.message)
+            : typeof err === 'string'
+              ? redactTokenPatterns(err)
+              : 'error';
         this.logger.warn({
           msg: 'mcp.tool.call',
           ...baseFields,
@@ -67,7 +72,26 @@ export class EvalMcpAuditInterceptor implements NestInterceptor {
           durationMs: Date.now() - startedAt,
           error: message,
         });
-        return throwError(() => err);
+        if (err instanceof HttpException) {
+          const resp = err.getResponse();
+          const safeResp =
+            typeof resp === 'string'
+              ? redactTokenPatterns(resp)
+              : sanitizeMcpOutput(resp);
+          return throwError(
+            () =>
+              new HttpException(
+                safeResp as string | Record<string, unknown>,
+                err.getStatus(),
+              ),
+          );
+        }
+        if (err instanceof Error) {
+          const safeErr = new Error(message);
+          safeErr.name = err.name;
+          return throwError(() => safeErr);
+        }
+        return throwError(() => new Error(message));
       }),
     );
   }

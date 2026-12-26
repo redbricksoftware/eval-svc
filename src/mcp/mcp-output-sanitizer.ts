@@ -15,6 +15,14 @@ const EXACT_SECRET_KEYS: ReadonlySet<string> = new Set([
   'authsecret',
   'webhooksecret',
   'webhooktoken',
+  'webhooktokenhash',
+  'authorization',
+  'cookie',
+  'setcookie',
+  'encryptionkey',
+  'bearertoken',
+  'sessiontoken',
+  'idtoken',
   'secret',
   'password',
   'privatekey',
@@ -36,14 +44,22 @@ const SECRET_SUFFIXES: readonly string[] = [
   'accesstoken',
   'refreshtoken',
   'webhooktoken',
+  'webhooktokenhash',
+  'encryptionkey',
+  'bearertoken',
+  'sessiontoken',
+  'idtoken',
 ];
 
 const TOKEN_PATTERNS: readonly RegExp[] = [
   /\beval_mcp_[A-Za-z0-9_-]+/g,
+  /\beval_wh_[0-9a-fA-F]{32,}/g,
   /\btok_admin_[A-Za-z0-9_-]+/g,
   /\btok_live_[A-Za-z0-9_-]+/g,
+  /\bAIza[0-9A-Za-z_-]{35}\b/g,
   /\bsk-[A-Za-z0-9_-]{12,}/g,
-  /\bBearer\s+\S+/gi,
+  /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
+  /\bBearer\s+[^\s"',}]+/gi,
 ];
 
 const ALLOWED_ONE_TIME_FIELDS: ReadonlySet<string> = new Set([
@@ -71,6 +87,9 @@ export function redactTokenPatterns(text: string): string {
       if (match.toLowerCase().startsWith('bearer ')) {
         return `Bearer ${REDACTED}`;
       }
+      if (match.toLowerCase().startsWith('basic ')) {
+        return `Basic ${REDACTED}`;
+      }
       return REDACTED;
     });
   }
@@ -81,6 +100,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto: unknown = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+function redactUrl(url: URL): string {
+  const safe = new URL(url.toString());
+  if (safe.username) safe.username = REDACTED;
+  if (safe.password) safe.password = REDACTED;
+  if (safe.search) safe.search = `?${REDACTED}`;
+  return redactTokenPatterns(safe.toString());
 }
 
 function sanitizeInternal(
@@ -101,10 +128,23 @@ function sanitizeInternal(
     return value;
   }
   if (value instanceof Date) {
-    return value.toISOString();
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  if (value instanceof URL) {
+    return redactUrl(value);
+  }
+  if (value instanceof RegExp) {
+    return value.toString();
   }
   if (typeof value !== 'object') {
     return value;
+  }
+  if (
+    Buffer.isBuffer(value) ||
+    ArrayBuffer.isView(value) ||
+    value instanceof ArrayBuffer
+  ) {
+    return '[Binary]';
   }
   if (seen.has(value)) {
     return '[Circular]';
@@ -114,11 +154,34 @@ function sanitizeInternal(
     if (Array.isArray(value)) {
       return value.map((item) => sanitizeInternal(item, seen, null));
     }
-    if (!isPlainObject(value)) {
-      return value;
+    if (value instanceof Error) {
+      return {
+        name: value.name,
+        message: redactTokenPatterns(value.message),
+      };
     }
+    if (value instanceof Map) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of value.entries()) {
+        const keyStr = typeof k === 'string' ? k : String(k);
+        out[keyStr] = isSecretFieldName(keyStr)
+          ? REDACTED
+          : sanitizeInternal(v, seen, null);
+      }
+      return out;
+    }
+    if (value instanceof Set) {
+      return [...value].map((item) => sanitizeInternal(item, seen, null));
+    }
+
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
+      let entry: unknown;
+      try {
+        entry = (value as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
       if (
         topLevelAllow?.has(key) &&
         ALLOWED_ONE_TIME_FIELDS.has(key) &&

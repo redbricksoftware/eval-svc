@@ -17,6 +17,8 @@ export async function withinQueueWait<T>(work: Promise<T>): Promise<T> {
       QUEUE_WAIT_MS,
     );
   });
+  // Prevent unhandledRejection if `limit` rejects before `work` settles.
+  void work.catch(() => undefined);
   try {
     return await Promise.race([work, limit]);
   } finally {

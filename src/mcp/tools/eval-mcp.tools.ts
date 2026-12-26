@@ -158,10 +158,26 @@ const AddRunCellSchema = z.object({
   modelId: z.string().min(1).max(200),
 });
 
+const HttpUrlSchema = z
+  .string()
+  .url()
+  .max(500)
+  .refine(
+    (val) => {
+      try {
+        const protocol = new URL(val).protocol;
+        return protocol === 'http:' || protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'URL must use http or https protocol' },
+  );
+
 const UpdateSettingsSchema = z.object({
   judgeModelProvider: z.nativeEnum(EvalProviderENUM).optional(),
   judgeModelId: z.string().max(200).optional(),
-  ollamaBaseUrl: z.string().url().max(500).nullable().optional(),
+  ollamaBaseUrl: HttpUrlSchema.nullable().optional(),
   anthropicApiKey: z.string().max(500).nullable().optional(),
   openaiApiKey: z.string().max(500).nullable().optional(),
   geminiApiKey: z.string().max(500).nullable().optional(),
@@ -171,7 +187,7 @@ const UpdateSettingsSchema = z.object({
 const TestProviderSchema = z.object({
   provider: z.nativeEnum(EvalProviderENUM),
   apiKey: z.string().max(500).optional(),
-  ollamaBaseUrl: z.string().url().max(500).optional(),
+  ollamaBaseUrl: HttpUrlSchema.optional(),
 });
 
 const CreateApiKeySchema = z.object({

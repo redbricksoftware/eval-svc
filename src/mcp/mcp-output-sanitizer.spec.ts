@@ -87,4 +87,52 @@ describe('sanitizeMcpOutput', () => {
     expect(out.anthropicApiKey).toBe(REDACTED);
     expect(out.nested.plaintext).toBe(REDACTED);
   });
+
+  it('redacts class instances (DTOs/entities), Error, Map, Set, Buffer, URL, and eval_wh_/AIza/Basic patterns', () => {
+    class FakeTestCaseDto {
+      id = 'tc-1';
+      webhookTokenHash = 'hash-secret';
+      systemPrompt =
+        'Leak eval_wh_0123456789abcdef0123456789abcdef and AIzaSyA12345678901234567890123456789012 and Basic dXNlcjpwYXNz';
+    }
+    const dto = new FakeTestCaseDto();
+    Object.defineProperty(dto, 'explodingGetter', {
+      enumerable: true,
+      get() {
+        throw new Error('boom');
+      },
+    });
+
+    const input = {
+      dto,
+      err: new Error('failed with Bearer secret.jwt.token'),
+      map: new Map<string, unknown>([
+        ['apiKey', 'secret-in-map'],
+        ['note', 'tok_admin_mapsecret'],
+      ]),
+      set: new Set(['sk-abcdefghijklmnop', 'safe']),
+      buf: Buffer.from('binary'),
+      url: new URL('https://user:pass@example.com/hook?token=abc'),
+    };
+
+    const out = sanitizeMcpOutput(input) as Record<string, unknown>;
+    const dtoOut = out.dto as Record<string, unknown>;
+    expect(dtoOut.id).toBe('tc-1');
+    expect(dtoOut.webhookTokenHash).toBe(REDACTED);
+    expect(String(dtoOut.systemPrompt)).not.toContain('eval_wh_');
+    expect(String(dtoOut.systemPrompt)).not.toContain('AIzaSy');
+    expect(String(dtoOut.systemPrompt)).toContain(`Basic ${REDACTED}`);
+    expect(dtoOut.explodingGetter).toBeUndefined();
+
+    expect(out.err).toEqual({
+      name: 'Error',
+      message: `failed with Bearer ${REDACTED}`,
+    });
+    expect(out.map).toEqual({ apiKey: REDACTED, note: REDACTED });
+    expect(out.set).toEqual([REDACTED, 'safe']);
+    expect(out.buf).toBe('[Binary]');
+    expect(String(out.url)).toBe(
+      `https://%5BREDACTED%5D:%5BREDACTED%5D@example.com/hook?${REDACTED}`,
+    );
+  });
 });

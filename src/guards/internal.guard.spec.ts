@@ -239,6 +239,20 @@ describe('InternalGuard', () => {
       expect(() => guard.canActivate(ctxWith({ url: '/test-cases' }))).toThrow(
         UnauthorizedException,
       );
+      expect(() =>
+        guard.canActivate(
+          ctxWith({
+            url: '/.well-known/oauth-protected-resource/../test-cases',
+          }),
+        ),
+      ).toThrow(UnauthorizedException);
+      expect(() =>
+        guard.canActivate(
+          ctxWith({
+            url: '/.well-known/oauth-protected-resource/%2e%2e/test-cases',
+          }),
+        ),
+      ).toThrow(UnauthorizedException);
     });
   });
 });

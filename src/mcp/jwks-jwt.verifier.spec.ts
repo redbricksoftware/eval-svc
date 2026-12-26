@@ -206,12 +206,12 @@ describe('JwksJwtVerifier', () => {
 
     const tok1 = signJwt(
       { alg: 'EdDSA', kid: 'k1' },
-      { iss: issuer, aud: resource, sub: 'u1', exp: now + 300 },
+      { iss: issuer, aud: resource, sub: 'u1', role: 'viewer', exp: now + 300 },
       key1.privateKey,
     );
     const tok2 = signJwt(
       { alg: 'EdDSA', kid: 'k2' },
-      { iss: issuer, aud: resource, sub: 'u2', exp: now + 300 },
+      { iss: issuer, aud: resource, sub: 'u2', role: 'viewer', exp: now + 300 },
       key2.privateKey,
     );
 
@@ -220,6 +220,184 @@ describe('JwksJwtVerifier', () => {
     expect(fetches).toBe(1);
 
     expect((await verifier.verify(tok2))?.principal.actorId).toBe('u2');
+    expect(fetches).toBe(2);
+  });
+
+  it('rejects crit headers, empty scope role escalation, missing audience, enc/wrong-kty/wrong-crv/wrong-key_ops JWKs', async () => {
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const ec384 = generateKeyPairSync('ec', { namedCurve: 'P-384' });
+    const encJwk = {
+      ...exportPublicJwk(rsa.publicKey, 'enc-1', 'RS256'),
+      use: 'enc',
+    };
+    const noVerifyJwk = {
+      ...exportPublicJwk(rsa.publicKey, 'nv-1', 'RS256'),
+      key_ops: ['encrypt'],
+    };
+    const wrongCrvJwk: JwkWithKid = {
+      ...(ec384.publicKey.export({ format: 'jwk' }) as JwkWithKid),
+      kid: 'ec-mismatch',
+    };
+    const sigJwk = exportPublicJwk(rsa.publicKey, 'rsa-1', 'RS256');
+
+    const verifier = new JwksJwtVerifier({
+      issuer,
+      resource,
+      jwksFetcher: () =>
+        Promise.resolve({ keys: [sigJwk, encJwk, noVerifyJwk, wrongCrvJwk] }),
+      nowSeconds: () => now,
+    });
+
+    // crit header rejected
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'rsa-1', crit: ['exp'] },
+          {
+            iss: issuer,
+            aud: resource,
+            sub: 'u',
+            scope: 'eval:read',
+            exp: now + 300,
+          },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+
+    // explicit empty scope must NOT escalate via role
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'rsa-1' },
+          {
+            iss: issuer,
+            aud: resource,
+            sub: 'u',
+            scope: '',
+            role: 'admin',
+            exp: now + 300,
+          },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+
+    // neither scope nor role must fail closed
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'rsa-1' },
+          { iss: issuer, aud: resource, sub: 'u', exp: now + 300 },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+
+    // enc key & key_ops without verify & mismatched EC curve rejected
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'enc-1' },
+          {
+            iss: issuer,
+            aud: resource,
+            sub: 'u',
+            scope: 'eval:read',
+            exp: now + 300,
+          },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'nv-1' },
+          {
+            iss: issuer,
+            aud: resource,
+            sub: 'u',
+            scope: 'eval:read',
+            exp: now + 300,
+          },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      await verifier.verify(
+        signJwt(
+          { alg: 'ES256', kid: 'ec-mismatch' },
+          {
+            iss: issuer,
+            aud: resource,
+            sub: 'u',
+            scope: 'eval:read',
+            exp: now + 300,
+          },
+          ec384.privateKey,
+        ),
+      ),
+    ).toBeNull();
+
+    // unconfigured audience fails closed
+    const noAudVerifier = new JwksJwtVerifier({
+      issuer,
+      jwksFetcher: () => Promise.resolve({ keys: [sigJwk] }),
+      nowSeconds: () => now,
+    });
+    expect(
+      await noAudVerifier.verify(
+        signJwt(
+          { alg: 'RS256', kid: 'rsa-1' },
+          { iss: issuer, sub: 'u', scope: 'eval:read', exp: now + 300 },
+          rsa.privateKey,
+        ),
+      ),
+    ).toBeNull();
+  });
+
+  it('throttles repeated unknown-kid JWKS refreshes with cooldown and deduplicates concurrent fetches', async () => {
+    const ed = generateKeyPairSync('ed25519');
+    let fetches = 0;
+    const verifier = new JwksJwtVerifier({
+      issuer,
+      resource,
+      unknownKidRefreshCooldownMs: 60_000,
+      jwksFetcher: async () => {
+        fetches += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        return { keys: [exportPublicJwk(ed.publicKey, 'known', 'EdDSA')] };
+      },
+      nowSeconds: () => now,
+    });
+
+    const bad1 = signJwt(
+      { alg: 'EdDSA', kid: 'unknown-1' },
+      {
+        iss: issuer,
+        aud: resource,
+        sub: 'u',
+        scope: 'eval:read',
+        exp: now + 300,
+      },
+      ed.privateKey,
+    );
+    const bad2 = signJwt(
+      { alg: 'EdDSA', kid: 'unknown-2' },
+      {
+        iss: issuer,
+        aud: resource,
+        sub: 'u',
+        scope: 'eval:read',
+        exp: now + 300,
+      },
+      ed.privateKey,
+    );
+    // Initial load (fetch 1) + first unknown kid (fetch 2); second unknown kid throttled!
+    await verifier.verify(bad1);
+    await verifier.verify(bad2);
     expect(fetches).toBe(2);
   });
 });
