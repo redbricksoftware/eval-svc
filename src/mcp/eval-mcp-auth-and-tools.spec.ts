@@ -799,4 +799,146 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
     await admin.close();
     await app.close();
   });
+
+  it('clamps MCP_EVAL_READONLY=true across standalone API key, custom, and oauth modes', async () => {
+    process.env.MCP_EVAL_READONLY = 'true';
+
+    // Standalone API key admin clamped to viewer / eval:read
+    process.env.MCP_AUTH_MODE = 'standalone';
+    const mocks = createMocks();
+    const standaloneApp = await createTestApp(mocks);
+    const apiKeyAdmin = await connectInMemoryMcpClient(standaloneApp, {
+      token: 'eval_mcp_admin',
+    });
+    const apiKeyTools = (await apiKeyAdmin.listTools()).tools.map(
+      (t) => t.name,
+    );
+    expect(apiKeyTools).toContain('eval_svc_list_test_cases');
+    expect(apiKeyTools).not.toContain('eval_svc_create_test_case');
+    expect(apiKeyTools).not.toContain('eval_svc_update_settings');
+    await apiKeyAdmin.close();
+    await standaloneApp.close();
+
+    // Custom validator admin clamped to viewer / eval:read
+    process.env.MCP_AUTH_MODE = 'custom';
+    const validator: McpAuthValidator = {
+      validate: () => ({
+        actorId: 'custom-admin',
+        authMode: 'custom',
+        role: 'admin',
+        scopes: new Set(['eval:read', 'eval:write', 'eval:admin']),
+      }),
+    };
+    const customApp = await createTestApp(createMocks(), {
+      authValidator: validator,
+    });
+    const customClient = await connectInMemoryMcpClient(customApp);
+    const customTools = (await customClient.listTools()).tools.map(
+      (t) => t.name,
+    );
+    expect(customTools).toContain('eval_svc_get_catalog');
+    expect(customTools).not.toContain('eval_svc_delete_test_case');
+    expect(customTools).not.toContain('eval_svc_create_api_key');
+    await customClient.close();
+    await customApp.close();
+
+    // OAuth JWT admin clamped to viewer / eval:read
+    process.env.MCP_AUTH_MODE = 'oauth';
+    const issuer = 'https://idp.example.com';
+    const resource = 'https://eval.example.com/v1/mcp';
+    const ed = generateKeyPairSync('ed25519');
+    const jwk: JwkWithKid = {
+      ...ed.publicKey.export({ format: 'jwk' }),
+      kid: 'ed-ro-test',
+      alg: 'EdDSA',
+      use: 'sig',
+    } as JwkWithKid;
+    const header = Buffer.from(
+      JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid: 'ed-ro-test' }),
+    ).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: issuer,
+        aud: resource,
+        sub: 'oauth-admin',
+        role: 'admin',
+        scope: 'eval:read eval:write eval:admin',
+        iat: now,
+        exp: now + 300,
+      }),
+    ).toString('base64url');
+    const sig = cryptoSign(
+      null,
+      Buffer.from(`${header}.${payload}`),
+      ed.privateKey,
+    ).toString('base64url');
+    const jwtVerifier = new JwksJwtVerifier({
+      issuer,
+      resource,
+      jwksFetcher: () => Promise.resolve({ keys: [jwk] }),
+    });
+    const oauthApp = await createTestApp(createMocks(), {
+      jwtVerifier,
+      oauthIssuer: issuer,
+      oauthResource: resource,
+    });
+    const oauthClient = await connectInMemoryMcpClient(oauthApp, {
+      token: `${header}.${payload}.${sig}`,
+    });
+    const oauthTools = (await oauthClient.listTools()).tools.map((t) => t.name);
+    expect(oauthTools).toContain('eval_svc_list_test_cases');
+    expect(oauthTools).not.toContain('eval_svc_create_test_case');
+    expect(oauthTools).not.toContain('eval_svc_update_settings');
+    await oauthClient.close();
+    await oauthApp.close();
+  });
+
+  it('fails closed when MCP_AUTH_MODE is invalid', async () => {
+    process.env.MCP_AUTH_MODE = 'bogus-mode';
+    process.env.EVAL_INTERNAL_TOKEN = 'internal-secret-token';
+    const app = await createTestApp(createMocks());
+    const authService = app.get(EvalMcpAuthService);
+    const principal = await authService.authenticateRequest({
+      headers: { authorization: 'Bearer internal-secret-token' },
+    });
+    expect(principal).toBeNull();
+    const verified = await authService.verifyAccessToken('eval_mcp_admin');
+    expect(verified).toBeNull();
+    await app.close();
+  });
+
+  it('rejects non-http(s) ollamaBaseUrl schemes on update_settings and test_provider', async () => {
+    process.env.MCP_AUTH_MODE = 'standalone';
+    delete process.env.MCP_EVAL_READONLY;
+    const mocks = createMocks();
+    const app = await createTestApp(mocks);
+    const admin = await connectInMemoryMcpClient(app, {
+      token: 'eval_mcp_admin',
+    });
+
+    for (const badUrl of ['file:///etc/passwd', 'ftp://internal.host/x']) {
+      const updRes = await admin.callTool({
+        name: 'eval_svc_update_settings',
+        arguments: { ollamaBaseUrl: badUrl },
+      });
+      expect(updRes.isError).toBe(true);
+      expect(updRes.content?.[0]?.text).toMatch(/http or https/i);
+
+      const probeRes = await admin.callTool({
+        name: 'eval_svc_test_provider',
+        arguments: {
+          provider: EvalProviderENUM.OLLAMA,
+          ollamaBaseUrl: badUrl,
+        },
+      });
+      expect(probeRes.isError).toBe(true);
+      expect(probeRes.content?.[0]?.text).toMatch(/http or https/i);
+    }
+
+    expect(mocks.settings.update).not.toHaveBeenCalled();
+    expect(mocks.settings.testProvider).not.toHaveBeenCalled();
+    await admin.close();
+    await app.close();
+  });
 });

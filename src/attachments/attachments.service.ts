@@ -170,7 +170,17 @@ export class AttachmentsService {
 
 function sanitizeFilename(filename?: string | null): string | null {
   if (typeof filename !== 'string') return null;
-  const trimmed = filename.trim();
+  const base = filename.split(/[/\\]/).pop() ?? '';
+  let cleaned = '';
+  for (let i = 0; i < base.length; i += 1) {
+    const code = base.charCodeAt(i);
+    const ch = base.charAt(i);
+    if (code <= 0x1f || code === 0x7f || '":*?<>|'.includes(ch)) {
+      continue;
+    }
+    cleaned += ch;
+  }
+  const trimmed = cleaned.replace(/^[.\s]+/, '').trim();
   if (!trimmed) return null;
   return trimmed.slice(0, 255);
 }
