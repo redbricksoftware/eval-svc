@@ -5,6 +5,7 @@ import { RunEntity } from './runs/entities/run.entity.js';
 import { RunCellEntity } from './run-cells/entities/run-cell.entity.js';
 import { EvalSettingsEntity } from './settings/entities/eval-settings.entity.js';
 import { EvalAttachmentEntity } from './attachments/entities/eval-attachment.entity.js';
+import { EvalApiKeyEntity } from './mcp/entities/eval-api-key.entity.js';
 import { MIGRATIONS } from './migrations/index.js';
 
 config();
@@ -60,6 +61,7 @@ export const evalDataSource = new DataSource({
     RunCellEntity,
     EvalSettingsEntity,
     EvalAttachmentEntity,
+    EvalApiKeyEntity,
   ],
   migrations: MIGRATIONS,
   migrationsRun: false,

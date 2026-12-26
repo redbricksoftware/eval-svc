@@ -39,18 +39,38 @@ const PUBLIC_HEALTH_NAMES = ['healthz', 'health', 'readyz'] as const;
 const WEBHOOK_TRIGGER_RE =
   /^\/webhooks\/test-cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/trigger$/i;
 
-function isWebhookTriggerPath(path: string, method?: string): boolean {
-  if ((method ?? '').toUpperCase() !== 'POST') return false;
+function stripGlobalPrefix(path: string): string {
   const normalized =
     path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
   const prefix = (process.env.EVAL_GLOBAL_PREFIX ?? '')
     .replace(/^\/+|\/+$/g, '')
     .trim();
-  const stripped =
-    prefix !== '' && normalized.startsWith(`/${prefix}/`)
-      ? normalized.slice(prefix.length + 1)
-      : normalized;
-  return WEBHOOK_TRIGGER_RE.test(stripped);
+  return prefix !== '' && normalized.startsWith(`/${prefix}/`)
+    ? normalized.slice(prefix.length + 1)
+    : normalized;
+}
+
+function isWebhookTriggerPath(path: string, method?: string): boolean {
+  if ((method ?? '').toUpperCase() !== 'POST') return false;
+  return WEBHOOK_TRIGGER_RE.test(stripGlobalPrefix(path));
+}
+
+function isMcpEndpointPath(path: string): boolean {
+  if (process.env.EVAL_MCP_ENABLED !== 'true') return false;
+  const stripped = stripGlobalPrefix(path);
+  if (stripped === '/v1/mcp') return true;
+  if (
+    stripped === '/.well-known/oauth-protected-resource' ||
+    stripped.startsWith('/.well-known/oauth-protected-resource/')
+  ) {
+    return true;
+  }
+  const normalized =
+    path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  return (
+    normalized === '/.well-known/oauth-protected-resource' ||
+    normalized.startsWith('/.well-known/oauth-protected-resource/')
+  );
 }
 
 function isPublicHealthPath(path: string): boolean {
@@ -93,17 +113,27 @@ export class InternalGuard implements CanActivate {
       return true;
     }
 
+    if (context.getType<string>() === 'mcp') {
+      if (process.env.EVAL_MCP_ENABLED !== 'true') {
+        throw new UnauthorizedException('MCP is disabled');
+      }
+      // Every MCP tool class enforces EvalMcpScopeGuard (fail-closed).
+      return true;
+    }
+
     const request = context.switchToHttp().getRequest<{
       headers: Record<string, string | string[] | undefined>;
       url?: string;
       method?: string;
     }>();
 
-    // Health probes and webhook triggers (which authenticate with a per-case
-    // secret token inside WebhookTriggerController) bypass InternalGuard.
+    // Health probes, webhook triggers (authenticated inside WebhookTriggerController),
+    // and MCP endpoints when enabled (authenticated by McpAuthGate / EvalMcpScopeGuard)
+    // bypass InternalGuard.
     const path = (request.url ?? '').split('?')[0];
     if (isPublicHealthPath(path)) return true;
     if (isWebhookTriggerPath(path, request.method)) return true;
+    if (isMcpEndpointPath(path)) return true;
 
     const expectedToken = process.env['EVAL_INTERNAL_TOKEN'];
 
