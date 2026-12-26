@@ -171,4 +171,63 @@ describe('EvalApiKeyService', () => {
     });
     expect(okOperator.scopes).toEqual(['eval:read']);
   });
+
+  it('rejects empty name, invalid role, and invalid scope names', async () => {
+    const { repo } = createInMemoryRepo();
+    const service = new EvalApiKeyService(repo);
+
+    await expect(
+      service.issue({ name: '   ', role: 'viewer' }),
+    ).rejects.toThrow(/name is required/);
+    await expect(
+      service.issue({ name: 'bad-role', role: 'superadmin' as never }),
+    ).rejects.toThrow(/Invalid API key role/);
+    await expect(
+      service.issue({
+        name: 'bad-scope',
+        role: 'admin',
+        scopes: ['eval:bogus'],
+      }),
+    ).rejects.toThrow(/Invalid MCP scope/);
+  });
+
+  it('rethrows non-unique save errors and returns null for malformed prefixes or stored hashes', async () => {
+    const { repo, mocks, rows } = createInMemoryRepo();
+    const service = new EvalApiKeyService(repo);
+
+    expect(await service.verify('not_a_key')).toBeNull();
+
+    mocks.save.mockRejectedValueOnce(new Error('disk full'));
+    await expect(
+      service.issue({ name: 'err-key', role: 'viewer' }),
+    ).rejects.toThrow('disk full');
+
+    const issued = await service.issue({ name: 'corrupt', role: 'viewer' });
+    // Corrupt stored hash format
+    rows[0].keyHash = 'bcrypt:bad';
+    expect(await service.verify(issued.plaintext)).toBeNull();
+    rows[0].keyHash = 'scrypt::abc';
+    expect(await service.verify(issued.plaintext)).toBeNull();
+    rows[0].keyHash = 'scrypt:salt:deadbeef'; // wrong derived length
+    expect(await service.verify(issued.plaintext)).toBeNull();
+  });
+
+  it('re-queries DB after TTL cache expires', async () => {
+    jest.useFakeTimers();
+    try {
+      const { repo, mocks } = createInMemoryRepo();
+      const service = new EvalApiKeyService(repo);
+      const issued = await service.issue({ name: 'ttl-key', role: 'viewer' });
+
+      expect(await service.verify(issued.plaintext)).not.toBeNull();
+      expect(await service.verify(issued.plaintext)).not.toBeNull();
+      expect(mocks.findOne).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(31_000);
+      expect(await service.verify(issued.plaintext)).not.toBeNull();
+      expect(mocks.findOne).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

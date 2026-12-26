@@ -149,5 +149,35 @@ describe('ollama-ssrf.guard', () => {
         fetchOllamaPinned('http://attacker.example.com:11434', '/api/tags'),
       ).rejects.toThrow(OllamaSsrfBlockedError);
     });
+
+    it('rejects invalid URLs, non-http(s) protocols, unresolvable/empty DNS, and bracketed blocked IPv6 literals', async () => {
+      process.env.NODE_ENV = 'test';
+      await expect(assertOllamaUrlSafe('not-a-url')).rejects.toThrow(
+        /not a valid URL/,
+      );
+      await expect(assertOllamaUrlSafe('file:///etc/passwd')).rejects.toThrow(
+        OllamaSsrfBlockedError,
+      );
+      await expect(
+        assertOllamaUrlSafe('http://[fe80::1]:11434'),
+      ).rejects.toThrow(OllamaSsrfBlockedError);
+
+      lookupMock.mockRejectedValueOnce(new Error('ENOTFOUND'));
+      await expect(
+        assertOllamaUrlSafe('http://missing.internal:11434'),
+      ).rejects.toThrow(OllamaSsrfBlockedError);
+
+      lookupMock.mockResolvedValueOnce([]);
+      await expect(
+        assertOllamaUrlSafe('http://empty.internal:11434'),
+      ).rejects.toThrow(OllamaSsrfBlockedError);
+    });
+
+    it('refuses path values that escape the baseUrl origin', async () => {
+      process.env.NODE_ENV = 'test';
+      await expect(
+        fetchOllamaPinned('http://127.0.0.1:11434', 'https://evil.example/x'),
+      ).rejects.toThrow(/unexpected origin/);
+    });
   });
 });

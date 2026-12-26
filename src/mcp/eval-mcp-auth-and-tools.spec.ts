@@ -941,4 +941,227 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
     await admin.close();
     await app.close();
   });
+
+  it('exercises remaining MCP tools (read, delete dryRun/live, webhook revoke, settings live, catalog, API keys)', async () => {
+    process.env.MCP_AUTH_MODE = 'standalone';
+    delete process.env.MCP_EVAL_READONLY;
+    const mocks = createMocks();
+    const app = await createTestApp(mocks);
+    const admin = await connectInMemoryMcpClient(app, {
+      token: 'eval_mcp_admin',
+    });
+
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_list_test_cases',
+          arguments: {},
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_get_test_case',
+          arguments: { id: TC_ID },
+        })
+      ).isError,
+    ).toBeFalsy();
+    const delDry = await admin.callTool({
+      name: 'eval_svc_delete_test_case',
+      arguments: { id: TC_ID, dryRun: true },
+    });
+    expect(parseToolJson(delDry).dryRun).toBe(true);
+    expect(mocks.testCases.delete).not.toHaveBeenCalled();
+
+    const delLive = await admin.callTool({
+      name: 'eval_svc_delete_test_case',
+      arguments: { id: TC_ID },
+    });
+    expect(parseToolJson(delLive).deleted).toBe(true);
+
+    const revWh = await admin.callTool({
+      name: 'eval_svc_revoke_webhook_token',
+      arguments: { id: TC_ID },
+    });
+    expect(parseToolJson(revWh).revoked).toBe(true);
+
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_get_suites_summary',
+          arguments: { tag: 'smoke' },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_list_latest_runs',
+          arguments: { testCaseIds: [TC_ID] },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_list_runs_for_test_case',
+          arguments: { testCaseId: TC_ID, limit: 10 },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_get_run',
+          arguments: { id: RUN_ID },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_get_run_cell',
+          arguments: { runId: RUN_ID, cellId: CELL_ID },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_add_run_cell',
+          arguments: {
+            runId: RUN_ID,
+            provider: EvalProviderENUM.OPENAI,
+            modelId: 'gpt-4o-mini',
+          },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_update_settings',
+          arguments: { judgeModelId: 'claude-sonnet-4-20250514' },
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(mocks.settings.update).toHaveBeenCalledTimes(1);
+    expect(
+      (await admin.callTool({ name: 'eval_svc_get_catalog', arguments: {} }))
+        .isError,
+    ).toBeFalsy();
+    const refresh = await admin.callTool({
+      name: 'eval_svc_refresh_ollama_models',
+      arguments: {},
+    });
+    expect(parseToolJson(refresh).refreshed).toBe(true);
+    expect(
+      (await admin.callTool({ name: 'eval_svc_list_api_keys', arguments: {} }))
+        .isError,
+    ).toBeFalsy();
+    expect(
+      (
+        await admin.callTool({
+          name: 'eval_svc_revoke_api_key',
+          arguments: { id: KEY_ID },
+        })
+      ).isError,
+    ).toBeFalsy();
+
+    await admin.close();
+    await app.close();
+  });
+
+  it('covers EvalMcpAuthService auto mode fallback, cached env JWKS verifier, and resolvePrincipalForServing branches', async () => {
+    const prevIssuer = process.env.MCP_OAUTH_ISSUER;
+    const prevAud = process.env.MCP_OAUTH_AUDIENCE;
+    try {
+      process.env.MCP_AUTH_MODE = 'auto';
+      process.env.EVAL_INTERNAL_TOKEN = 'internal-secret-token';
+      process.env.MCP_OAUTH_ISSUER = 'https://idp.example.com';
+      process.env.MCP_OAUTH_AUDIENCE = 'https://eval.example.com/v1/mcp';
+      delete process.env.MCP_EVAL_READONLY;
+
+      const mocks = createMocks();
+      const customValidator: McpAuthValidator = {
+        validate: (req) =>
+          req.headers?.['x-actor'] === 'custom-ok'
+            ? {
+                actorId: 'custom-ok',
+                authMode: 'custom',
+                role: 'viewer',
+                scopes: new Set(['eval:read']),
+              }
+            : null,
+      };
+      const auth = new EvalMcpAuthService(
+        customValidator,
+        mocks.apiKeys as unknown as EvalApiKeyService,
+      );
+
+      // Empty token / missing req
+      expect(await auth.verifyAccessToken('')).toBeNull();
+      expect(await auth.authenticateRequest(undefined)).toBeNull();
+
+      // Custom validator succeeds in auto mode
+      const customPrincipal = await auth.authenticateRequest({
+        headers: { 'x-actor': 'custom-ok' },
+      });
+      expect(customPrincipal?.actorId).toBe('custom-ok');
+
+      // Already-attached mcpPrincipal is returned immediately
+      expect(
+        await auth.authenticateRequest({ mcpPrincipal: customPrincipal! }),
+      ).toBe(customPrincipal);
+
+      // Non-JWT falls back to standalone internal token in auto mode
+      const internal = await auth.authenticateRequest({
+        headers: { authorization: 'Bearer internal-secret-token' },
+      });
+      expect(internal?.actorId).toBe('internal-token');
+
+      // Cached env verifier path is exercised cleanly
+      expect(await auth.authenticateRequest({ headers: {} })).toBeNull();
+
+      // resolvePrincipalForServing: authInfo.extra, request, requestInfo, none
+      expect(
+        await auth.resolvePrincipalForServing({
+          authInfo: {
+            token: 't',
+            clientId: 'c',
+            scopes: ['eval:read'],
+            extra: { principal: customPrincipal },
+          },
+        } as never),
+      ).toBe(customPrincipal);
+
+      expect(
+        await auth.resolvePrincipalForServing({
+          request: {
+            headers: { authorization: 'Bearer eval_mcp_viewer' },
+          },
+        } as never),
+      ).toMatchObject({ actorId: 'apiKey:k-viewer' });
+
+      expect(
+        await auth.resolvePrincipalForServing({
+          requestInfo: {
+            headers: new Headers({
+              Authorization: 'Bearer eval_mcp_operator',
+            }),
+            url: '/v1/mcp',
+            method: 'POST',
+          },
+        } as never),
+      ).toMatchObject({ actorId: 'apiKey:k-operator' });
+
+      expect(await auth.resolvePrincipalForServing({} as never)).toBeNull();
+    } finally {
+      if (prevIssuer === undefined) delete process.env.MCP_OAUTH_ISSUER;
+      else process.env.MCP_OAUTH_ISSUER = prevIssuer;
+      if (prevAud === undefined) delete process.env.MCP_OAUTH_AUDIENCE;
+      else process.env.MCP_OAUTH_AUDIENCE = prevAud;
+    }
+  });
 });

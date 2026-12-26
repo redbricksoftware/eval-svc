@@ -1,4 +1,29 @@
-import { assertEvalInternalToken } from './assert-internal-token.js';
+import {
+  assertEvalInternalToken,
+  isDeployedEnv,
+} from './assert-internal-token.js';
+
+describe('isDeployedEnv', () => {
+  it('treats development and test as non-deployed and production/staging as deployed', () => {
+    expect(isDeployedEnv('development')).toBe(false);
+    expect(isDeployedEnv('test')).toBe(false);
+    expect(isDeployedEnv('production')).toBe(true);
+    expect(isDeployedEnv('staging')).toBe(true);
+    expect(isDeployedEnv(undefined)).toBe(true);
+  });
+
+  it('reads process.env.NODE_ENV when called with no args', () => {
+    const prev = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'test';
+      expect(isDeployedEnv()).toBe(false);
+      process.env.NODE_ENV = 'production';
+      expect(isDeployedEnv()).toBe(true);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+});
 
 describe('assertEvalInternalToken (XC-jwt-cors-cookies-F6)', () => {
   it('throws in production when the token is missing', () => {

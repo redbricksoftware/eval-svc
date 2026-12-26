@@ -400,4 +400,219 @@ describe('JwksJwtVerifier', () => {
     await verifier.verify(bad2);
     expect(fetches).toBe(2);
   });
+
+  it('exposes looksLikeJwt helper and rejects malformed JWT shapes and claims', async () => {
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const sigJwk = exportPublicJwk(rsa.publicKey, 'rsa-1', 'RS256');
+    const verifier = new JwksJwtVerifier({
+      issuer,
+      audience: [resource],
+      allowMissingAudience: false,
+      clockSkewSeconds: 9999,
+      jwksFetcher: () => Promise.resolve({ keys: [sigJwk] }),
+      nowSeconds: () => now,
+    });
+
+    expect(JwksJwtVerifier.looksLikeJwt('a.b.c')).toBe(true);
+    expect(JwksJwtVerifier.looksLikeJwt('opaque')).toBe(false);
+
+    // Non-string / bad segment count / empty segment / bad base64url / array payload
+    expect(await verifier.verify('not-a-jwt')).toBeNull();
+    expect(await verifier.verify('a..c')).toBeNull();
+    expect(await verifier.verify('not$b64.b.c')).toBeNull();
+    expect(
+      await verifier.verify(
+        `${b64url(JSON.stringify({ alg: 'RS256' }))}.${b64url('[]')}.sig`,
+      ),
+    ).toBeNull();
+    expect(
+      await verifier.verify(
+        `${b64url(JSON.stringify({ alg: 'RS256' }))}.${b64url('{}')}.bad$sig`,
+      ),
+    ).toBeNull();
+
+    // Bad signature
+    const valid = signJwt(
+      { alg: 'RS256', kid: 'rsa-1' },
+      {
+        iss: issuer,
+        aud: resource,
+        sub: 'u',
+        scope: 'eval:read',
+        exp: now + 300,
+      },
+      rsa.privateKey,
+    );
+    expect(await verifier.verify(`${valid}x`)).toBeNull();
+
+    // Non-numeric exp, non-numeric nbf, empty sub
+    for (const payload of [
+      { iss: issuer, aud: resource, sub: 'u', scope: 'eval:read', exp: 'soon' },
+      {
+        iss: issuer,
+        aud: resource,
+        sub: 'u',
+        scope: 'eval:read',
+        exp: now + 300,
+        nbf: 'now',
+      },
+      {
+        iss: issuer,
+        aud: resource,
+        sub: '   ',
+        scope: 'eval:read',
+        exp: now + 300,
+      },
+    ]) {
+      const tok = signJwt(
+        { alg: 'RS256', kid: 'rsa-1' },
+        payload,
+        rsa.privateKey,
+      );
+      expect(await verifier.verify(tok)).toBeNull();
+    }
+
+    // allowMissingAudience + array scopes claim + fallback OK
+    const openAudVerifier = new JwksJwtVerifier({
+      issuer,
+      allowMissingAudience: true,
+      scopesClaim: 'permissions',
+      jwksFetcher: () => Promise.resolve({ keys: [sigJwk] }),
+      nowSeconds: () => now,
+    });
+    const okTok = signJwt(
+      { alg: 'RS256', kid: 'rsa-1' },
+      {
+        iss: issuer,
+        sub: 'user-arr',
+        permissions: ['eval:read', ' ', 123 as unknown as string],
+        exp: now + 300,
+      },
+      rsa.privateKey,
+    );
+    const okRes = await openAudVerifier.verify(okTok);
+    expect(okRes?.principal.actorId).toBe('user-arr');
+    expect([...(okRes?.principal.scopes ?? [])]).toEqual(['eval:read']);
+  });
+
+  describe('defaultJwksFetcher()', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('rejects invalid URIs and non-HTTPS non-loopback URIs', async () => {
+      const ed = generateKeyPairSync('ed25519');
+      const tok = signJwt(
+        { alg: 'EdDSA', kid: 'k1' },
+        {
+          iss: 'http://remote.example.com',
+          aud: resource,
+          sub: 'u',
+          scope: 'eval:read',
+          exp: now + 300,
+        },
+        ed.privateKey,
+      );
+
+      const badUriVerifier = new JwksJwtVerifier({
+        issuer: 'https://idp.example.com',
+        resource,
+        jwksUri: 'not-a-url',
+        nowSeconds: () => now,
+      });
+      await expect(badUriVerifier.verify(tok)).rejects.toThrow(
+        /Invalid JWKS URI/,
+      );
+
+      const httpRemoteVerifier = new JwksJwtVerifier({
+        issuer: 'http://remote.example.com',
+        resource,
+        nowSeconds: () => now,
+      });
+      await expect(httpRemoteVerifier.verify(tok)).rejects.toThrow(
+        /must use HTTPS/,
+      );
+    });
+
+    it('fetches JWKS over HTTPS, allows HTTP loopback, and rejects non-OK, oversized, or invalid documents', async () => {
+      const ed = generateKeyPairSync('ed25519');
+      const jwk = exportPublicJwk(ed.publicKey, 'k1', 'EdDSA');
+      const tok = signJwt(
+        { alg: 'EdDSA', kid: 'k1' },
+        {
+          iss: 'http://127.0.0.1:9999',
+          aud: resource,
+          sub: 'u-loop',
+          scope: 'eval:read',
+          exp: now + 300,
+        },
+        ed.privateKey,
+      );
+
+      // Valid HTTP loopback response
+      jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ keys: [jwk] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      const loopbackVerifier = new JwksJwtVerifier({
+        issuer: 'http://127.0.0.1:9999',
+        resource,
+        nowSeconds: () => now,
+      });
+      expect((await loopbackVerifier.verify(tok))?.principal.actorId).toBe(
+        'u-loop',
+      );
+
+      // Non-OK status
+      jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('nope', { status: 503 }));
+      const failVerifier = new JwksJwtVerifier({
+        issuer,
+        resource,
+        nowSeconds: () => now,
+      });
+      await expect(failVerifier.verify(tok)).rejects.toThrow(/status 503/);
+
+      // Oversized content-length header
+      jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('{}', {
+          status: 200,
+          headers: { 'content-length': String(300 * 1024) },
+        }),
+      );
+      await expect(failVerifier.verify(tok)).rejects.toThrow(
+        /exceeds maximum allowed size/,
+      );
+
+      // Oversized streamed body without content-length
+      const bigChunk = new Uint8Array(260 * 1024);
+      jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bigChunk);
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+      await expect(failVerifier.verify(tok)).rejects.toThrow(
+        /exceeds maximum allowed size/,
+      );
+
+      // Missing keys array
+      jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ notKeys: [] }), { status: 200 }),
+        );
+      await expect(failVerifier.verify(tok)).rejects.toThrow(
+        /missing keys array/,
+      );
+    });
+  });
 });

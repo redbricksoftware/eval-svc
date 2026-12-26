@@ -8,7 +8,14 @@ import { TestCasesService } from './test-cases.service.js';
 // the latter intersects the original method signature (with its implicit
 // `this`), which trips @typescript-eslint/unbound-method on `expect(service.x)`.
 type MockedTestCasesService = Record<
-  'create' | 'findById' | 'findAll' | 'update' | 'clone' | 'delete',
+  | 'create'
+  | 'findById'
+  | 'findAll'
+  | 'update'
+  | 'clone'
+  | 'delete'
+  | 'rotateWebhookToken'
+  | 'revokeWebhookToken',
   jest.Mock
 >;
 
@@ -39,6 +46,8 @@ describe('TestCasesController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', () =>
             update: jest.fn(),
             clone: jest.fn(),
             delete: jest.fn(),
+            rotateWebhookToken: jest.fn(),
+            revokeWebhookToken: jest.fn(),
           },
         },
       ],
@@ -148,5 +157,33 @@ describe('TestCasesController — reads X-Kf-User-Id (ASMISC-18-evalsvc)', () =>
     service.delete.mockResolvedValue(undefined);
     await controller.delete('abc');
     expect(service.delete).toHaveBeenCalledWith('abc');
+  });
+
+  it('GET /test-cases rejects an invalid UUID cursor with 400', () => {
+    expect(() =>
+      controller.findAll(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'not-a-uuid',
+      ),
+    ).toThrow(/valid UUID/);
+  });
+
+  it('webhook token rotate/revoke routes delegate with parsed X-Kf-User-Id', async () => {
+    const userId = '018f1234-5678-7abc-8def-000000000004';
+    service.rotateWebhookToken.mockResolvedValue({
+      token: 'tok',
+      webhookPath: '/webhooks/test-cases/abc/trigger',
+    });
+    service.revokeWebhookToken.mockResolvedValue(undefined);
+
+    await controller.rotateWebhookToken('abc', userId);
+    expect(service.rotateWebhookToken).toHaveBeenCalledWith('abc', userId);
+
+    await controller.revokeWebhookToken('abc', userId);
+    expect(service.revokeWebhookToken).toHaveBeenCalledWith('abc', userId);
   });
 });

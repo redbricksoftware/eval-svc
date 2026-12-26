@@ -151,3 +151,48 @@ describe('RunsController.getLatestForTestCases — batch input validation', () =
     expect(svc).toHaveBeenCalledWith([]);
   });
 });
+
+describe('RunsController delegation routes', () => {
+  it('delegates getById, getCells, getCell, rerunCell, and addCell to services', async () => {
+    const runsService = {
+      getById: jest.fn().mockResolvedValue({ id: 'run-1' }),
+    };
+    const runCellsService = {
+      listForRun: jest.fn().mockResolvedValue([]),
+      getById: jest.fn().mockResolvedValue({ id: 'cell-1' }),
+      rerun: jest.fn().mockResolvedValue({ id: 'cell-1' }),
+      addCellAndRun: jest.fn().mockResolvedValue({ id: 'cell-2' }),
+    };
+    const controller = new RunsController(
+      runsService as unknown as RunsService,
+      runCellsService as unknown as RunCellsService,
+      {} as unknown as SseEventBus,
+    );
+
+    await controller.getById('run-1');
+    expect(runsService.getById).toHaveBeenCalledWith('run-1');
+
+    await controller.getCells('run-1', undefined, undefined, 'gpt-4o-mini');
+    expect(runCellsService.listForRun).toHaveBeenCalledWith('run-1', {
+      status: undefined,
+      provider: undefined,
+      modelId: 'gpt-4o-mini',
+    });
+
+    await controller.getCell('run-1', 'cell-1');
+    expect(runCellsService.getById).toHaveBeenCalledWith('cell-1', 'run-1');
+
+    await controller.rerunCell('run-1', 'cell-1');
+    expect(runCellsService.rerun).toHaveBeenCalledWith('cell-1', 'run-1');
+
+    await controller.addCell('run-1', {
+      provider: 'OPENAI' as never,
+      modelId: 'gpt-4o-mini',
+    });
+    expect(runCellsService.addCellAndRun).toHaveBeenCalledWith(
+      'run-1',
+      'OPENAI',
+      'gpt-4o-mini',
+    );
+  });
+});

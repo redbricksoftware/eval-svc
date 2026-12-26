@@ -41,6 +41,38 @@ describe('output-contract helpers', () => {
       });
       expect(normalized.additionalProperties).toBe(true);
     });
+
+    it('recursively normalizes $defs, definitions, and union/array type object nodes', () => {
+      const normalized = normalizeSchemaForStrictOutput({
+        type: ['object', 'null'],
+        properties: {
+          ref: { $ref: '#/$defs/item' },
+        },
+        $defs: {
+          item: {
+            type: 'object',
+            properties: { id: { type: 'string' } },
+          },
+        },
+        definitions: {
+          legacy: {
+            type: 'object',
+            properties: { flag: { type: 'boolean' } },
+          },
+        },
+        anyOf: [{ type: 'object', properties: { x: { type: 'number' } } }],
+      });
+      expect(normalized.additionalProperties).toBe(false);
+      const defs = normalized.$defs as Record<string, Record<string, unknown>>;
+      const legacy = normalized.definitions as Record<
+        string,
+        Record<string, unknown>
+      >;
+      const anyOf = normalized.anyOf as Array<Record<string, unknown>>;
+      expect(defs.item.additionalProperties).toBe(false);
+      expect(legacy.legacy.additionalProperties).toBe(false);
+      expect(anyOf[0].additionalProperties).toBe(false);
+    });
   });
 
   describe('isStrictJsonSchema', () => {
@@ -72,6 +104,30 @@ describe('output-contract helpers', () => {
           type: 'object',
           properties: { a: { type: 'string' } },
           required: ['a'],
+        }),
+      ).toBe(false);
+      expect(
+        isStrictJsonSchema({
+          type: 'object',
+          properties: { a: { type: 'string' } },
+          required: ['a'],
+          additionalProperties: false,
+          $defs: {
+            sub: {
+              type: 'object',
+              properties: { id: { type: 'string' } },
+              additionalProperties: false,
+            },
+          },
+        }),
+      ).toBe(false);
+      expect(
+        isStrictJsonSchema({
+          type: 'object',
+          properties: { a: { type: 'string' } },
+          required: ['a'],
+          additionalProperties: false,
+          anyOf: [{ type: 'object', properties: { x: { type: 'number' } } }],
         }),
       ).toBe(false);
     });
@@ -136,6 +192,48 @@ describe('output-contract helpers', () => {
       expect(out).not.toContain('JSON Schema:');
       expect(out).toContain('Example output shape');
       expect(out).toContain('{"customer": "Example Co"}');
+    });
+
+    it('handles XML without sample and TEXT with sample across PROMPT and NATIVE modes', () => {
+      expect(
+        applyOutputContractToPrompt({
+          userPrompt: 'Base',
+          outputFormat: EvalOutputFormatENUM.XML,
+          outputSchema: null,
+          outputSample: '   ',
+          outputEnforcement: EvalOutputEnforcementENUM.PROMPT,
+        }),
+      ).toContain('Respond with valid XML.');
+
+      expect(
+        applyOutputContractToPrompt({
+          userPrompt: 'Base',
+          outputFormat: EvalOutputFormatENUM.TEXT,
+          outputSchema: null,
+          outputSample: 'LINE 1',
+          outputEnforcement: EvalOutputEnforcementENUM.PROMPT,
+        }),
+      ).toContain('Follow this sample output format');
+
+      expect(
+        applyOutputContractToPrompt({
+          userPrompt: 'Base',
+          outputFormat: EvalOutputFormatENUM.XML,
+          outputSchema: null,
+          outputSample: '<ok/>',
+          outputEnforcement: EvalOutputEnforcementENUM.NATIVE,
+        }),
+      ).toContain('```xml');
+
+      expect(
+        applyOutputContractToPrompt({
+          userPrompt: 'Base',
+          outputFormat: EvalOutputFormatENUM.TEXT,
+          outputSchema: null,
+          outputSample: null,
+          outputEnforcement: EvalOutputEnforcementENUM.NATIVE,
+        }),
+      ).toBe('Base');
     });
   });
 });

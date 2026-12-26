@@ -372,5 +372,127 @@ describe('JudgeService (@nestjs/ai + @nestjs/resilience)', () => {
       expect(model.calls[1]?.options.seed).toBe(1);
       await moduleRef.close();
     });
+
+    it('maps 429, 5xx, other HTTP, TimeoutError, and generic errors to structured error codes', async () => {
+      jest.useFakeTimers();
+      try {
+        // 429 exhausting retries
+        const m429 = new FakeModel([
+          providerError(429, { message: 'too many' }),
+          providerError(429, { message: 'too many' }),
+          providerError(429, { message: 'too many' }),
+        ]);
+        const b429 = await build(m429);
+        const p429 = b429.judge.judge({
+          expected: 'a',
+          actual: 'b',
+          capturedToolName: 'noop',
+        });
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect((await p429).reasoning).toContain('PROVIDER_RATE_LIMIT');
+        await b429.moduleRef.close();
+
+        // 503 exhausting retries
+        const m503 = new FakeModel([
+          providerError(503, { message: 'down' }),
+          providerError(503, { message: 'down' }),
+          providerError(503, { message: 'down' }),
+        ]);
+        const b503 = await build(m503);
+        const p503 = b503.judge.judge({
+          expected: 'a',
+          actual: 'b',
+          capturedToolName: 'noop',
+        });
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect((await p503).reasoning).toContain('PROVIDER_5XX');
+        await b503.moduleRef.close();
+
+        // 400 non-retryable client HTTP error
+        const m400 = new FakeModel([
+          providerError(400, { message: 'bad req' }),
+        ]);
+        const b400 = await build(m400);
+        const v400 = await b400.judge.judge({
+          expected: 'a',
+          actual: 'b',
+          capturedToolName: 'noop',
+        });
+        expect(v400.reasoning).toContain('PROVIDER_HTTP_400');
+        expect(m400.calls).toHaveLength(1);
+        await b400.moduleRef.close();
+
+        // TimeoutError retries then surfaces PROVIDER_TIMEOUT
+        const timeoutErr = Object.assign(new Error('timed out'), {
+          name: 'TimeoutError',
+        });
+        const mTimeout = new FakeModel([timeoutErr, timeoutErr, timeoutErr]);
+        const bTimeout = await build(mTimeout);
+        const pTimeout = bTimeout.judge.judge({
+          expected: 'a',
+          actual: 'b',
+          capturedToolName: 'noop',
+        });
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect((await pTimeout).reasoning).toContain('PROVIDER_TIMEOUT');
+        await bTimeout.moduleRef.close();
+
+        // Unknown non-APICallError error
+        const mUnknown = new FakeModel([
+          new Error('weird boom'),
+          new Error('weird boom'),
+          new Error('weird boom'),
+        ]);
+        const bUnknown = await build(mUnknown);
+        const pUnknown = bUnknown.judge.judge({
+          expected: 'a',
+          actual: 'b',
+          capturedToolName: 'noop',
+        });
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect((await pUnknown).reasoning).toContain('UNKNOWN');
+        await bUnknown.moduleRef.close();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('returns unavailable when both primary and fallback judges fail', async () => {
+      process.env.EVAL_JUDGE_FALLBACK_PROVIDER = EvalProviderENUM.OLLAMA;
+      process.env.EVAL_JUDGE_FALLBACK_MODEL = 'llama3.1:8b';
+
+      const model = new FakeModel([
+        providerError(401, { message: 'primary fail' }),
+        providerError(403, { message: 'fallback fail' }),
+      ]);
+      const { judge, moduleRef } = await build(model);
+      const verdict = await judge.judge({
+        expected: 'a',
+        actual: 'b',
+        capturedToolName: 'noop',
+      });
+      expect(verdict.unavailable).toBe(true);
+      expect(verdict.reasoning).toContain('PROVIDER_AUTH_FAIL');
+      expect(model.calls).toHaveLength(2);
+      await moduleRef.close();
+    });
+
+    it('ignores invalid EVAL_JUDGE_FALLBACK_PROVIDER env values', async () => {
+      process.env.EVAL_JUDGE_FALLBACK_PROVIDER = 'INVALID_PROVIDER';
+      process.env.EVAL_JUDGE_FALLBACK_MODEL = 'some-model';
+
+      const model = new FakeModel([
+        providerError(401, { message: 'primary fail' }),
+      ]);
+      const { judge, moduleRef } = await build(model);
+      const verdict = await judge.judge({
+        expected: 'a',
+        actual: 'b',
+        capturedToolName: 'noop',
+      });
+      expect(verdict.unavailable).toBe(true);
+      expect(model.calls).toHaveLength(1);
+      await moduleRef.close();
+    });
   });
 });

@@ -87,6 +87,37 @@ describe('GeminiDriver', () => {
     });
   });
 
+  it('maps non-auth/non-429 4xx statuses to PROVIDER_BAD_REQUEST', async () => {
+    nock('https://generativelanguage.googleapis.com')
+      .post(/.*/)
+      .reply(404, { error: { message: 'model not found' } });
+    await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+      code: 'PROVIDER_BAD_REQUEST',
+    });
+  });
+
+  it.each([
+    [new Error('429 rate limit exceeded'), 'PROVIDER_RATE_LIMIT'],
+    [new Error('invalid API key provided'), 'PROVIDER_AUTH_FAIL'],
+    [new Error('400 bad request payload'), 'PROVIDER_BAD_REQUEST'],
+    [new Error('upstream 502 error'), 'PROVIDER_5XX'],
+    [new Error('request timeout reached'), 'PROVIDER_TIMEOUT'],
+    [new Error('something completely unexpected'), 'PROVIDER_5XX'],
+    [
+      Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      'PROVIDER_TIMEOUT',
+    ],
+  ])('maps statusless error %s to %s', async (err, expectedCode) => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(err);
+    try {
+      await expect(driver.invoke(baseOpts)).rejects.toMatchObject({
+        code: expectedCode,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('maps a refused connection to CONNECTION_REFUSED (RW-POLISH-eval-2)', async () => {
     // @google/genai's apiCall() calls the global fetch directly with no
     // SDK-level wrapping (no retryOptions configured) — the raw fetch

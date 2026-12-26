@@ -196,4 +196,106 @@ describe('probeProviderConnection', () => {
     expect(result.message).toContain('host not allowed');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('handles Ollama singular model count, HTTP error, timeout, and network errors', async () => {
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ models: [{ name: 'only-one' }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response('err', { status: 502 }))
+      .mockRejectedValueOnce(
+        Object.assign(new Error('timed out'), { name: 'TimeoutError' }),
+      )
+      .mockRejectedValueOnce(new Error('ECONNRESET'));
+
+    const one = await probeProviderConnection({
+      provider: EvalProviderENUM.OLLAMA,
+      apiKey: null,
+      ollamaBaseUrl: 'http://8.8.8.8:11434',
+    });
+    expect(one.ok).toBe(true);
+    expect(one.message).toBe('Connected (1 model available)');
+
+    const badStatus = await probeProviderConnection({
+      provider: EvalProviderENUM.OLLAMA,
+      apiKey: null,
+      ollamaBaseUrl: 'http://8.8.8.8:11434',
+    });
+    expect(badStatus.ok).toBe(false);
+    expect(badStatus.message).toBe('Ollama returned HTTP 502');
+
+    const timedOut = await probeProviderConnection({
+      provider: EvalProviderENUM.OLLAMA,
+      apiKey: null,
+      ollamaBaseUrl: 'http://8.8.8.8:11434',
+    });
+    expect(timedOut.ok).toBe(false);
+    expect(timedOut.message).toBe('Connection timed out');
+
+    const netErr = await probeProviderConnection({
+      provider: EvalProviderENUM.OLLAMA,
+      apiKey: null,
+      ollamaBaseUrl: 'http://8.8.8.8:11434',
+    });
+    expect(netErr.ok).toBe(false);
+    expect(netErr.message).toBe('ECONNRESET');
+  });
+
+  it('handles cloud 429/500, long error truncation, timeout, and redacted network errors', async () => {
+    const secret = 'sk-cloud-secret';
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('limit', { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'x'.repeat(220) }), {
+          status: 500,
+        }),
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      )
+      .mockRejectedValueOnce(new Error(`leak ${secret}`));
+
+    const r429 = await probeProviderConnection({
+      provider: EvalProviderENUM.OPENAI,
+      apiKey: secret,
+      ollamaBaseUrl: null,
+    });
+    expect(r429.message).toBe('Rate limited (HTTP 429)');
+
+    const r500 = await probeProviderConnection({
+      provider: EvalProviderENUM.OPENAI,
+      apiKey: secret,
+      ollamaBaseUrl: null,
+    });
+    expect(r500.message).toContain('… (HTTP 500)');
+
+    const rTimeout = await probeProviderConnection({
+      provider: EvalProviderENUM.OPENAI,
+      apiKey: secret,
+      ollamaBaseUrl: null,
+    });
+    expect(rTimeout.message).toBe('Connection timed out');
+
+    const rNet = await probeProviderConnection({
+      provider: EvalProviderENUM.OPENAI,
+      apiKey: secret,
+      ollamaBaseUrl: null,
+    });
+    expect(rNet.message).not.toContain(secret);
+    expect(rNet.message).toContain('[REDACTED]');
+  });
+
+  it('throws on unsupported cloud provider enum values', async () => {
+    await expect(
+      probeProviderConnection({
+        provider: 'BOGUS' as EvalProviderENUM,
+        apiKey: 'k',
+        ollamaBaseUrl: null,
+      }),
+    ).rejects.toThrow(/Unsupported cloud provider/);
+  });
 });

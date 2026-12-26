@@ -107,4 +107,57 @@ describe('McpServerController session-existence gate (eval-svc-03-F2)', () => {
 
     expect(status).toHaveBeenCalledWith(401);
   });
+
+  it('connects and reuses a StreamableHTTPServerTransport for a live session', async () => {
+    const svc = new McpServerService(new McpSessionRegistry());
+    const controller = new McpServerController(svc);
+    controller.onModuleInit();
+
+    const session = svc.open('cell-live', []);
+    const fakeTransport = {
+      handleRequest: jest.fn().mockResolvedValue(undefined),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const fakeServer = { connect: jest.fn().mockResolvedValue(undefined) };
+    jest.spyOn(svc, 'serverFor').mockReturnValue(fakeServer as never);
+    // Pre-seed once to verify reuse; also test fresh connect via another session
+    const { req, res } = makeReqRes(session.sessionToken, session.sessionHmac);
+    seedTransport(controller, session.sessionToken);
+    const seeded = (
+      controller as unknown as {
+        transports: Map<string, { handleRequest: jest.Mock }>;
+      }
+    ).transports.get(session.sessionToken)!;
+    seeded.handleRequest = fakeTransport.handleRequest;
+
+    await controller.handle(session.sessionToken, req, res);
+    expect(fakeTransport.handleRequest).toHaveBeenCalledWith(req, res, {});
+    expect(fakeServer.connect).not.toHaveBeenCalled();
+
+    // Fresh session triggers transport creation + server.connect + map insert
+    const session2 = svc.open('cell-fresh', []);
+    const { req: req2, res: res2 } = makeReqRes(
+      session2.sessionToken,
+      session2.sessionHmac,
+    );
+    (req2 as unknown as Record<string, unknown>).method = 'POST';
+    (req2 as unknown as Record<string, unknown>).headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    };
+    (res2 as unknown as Record<string, unknown>).headersSent = false;
+    (res2 as unknown as Record<string, unknown>).writeHead = jest
+      .fn()
+      .mockReturnValue(res2);
+    (res2 as unknown as Record<string, unknown>).end = jest.fn();
+    (res2 as unknown as Record<string, unknown>).on = jest.fn();
+
+    // Use a real dummy Server whose connect captures the transport
+    await controller.handle(session2.sessionToken, req2, res2);
+    expect(controller.hasTransport(session2.sessionToken)).toBe(true);
+    expect(fakeServer.connect).toHaveBeenCalledTimes(1);
+
+    await svc.close(session.sessionToken);
+    await svc.close(session2.sessionToken);
+  });
 });

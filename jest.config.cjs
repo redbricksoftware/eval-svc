@@ -20,7 +20,19 @@ module.exports = {
   transformIgnorePatterns: ['/node_modules/(?!(uuid|@modelcontextprotocol/sdk)/)'],
   setupFiles: ['reflect-metadata'],
   setupFilesAfterEnv: ['<rootDir>/../test-support/jest-esm-globals.ts'],
-  collectCoverageFrom: ['**/*.(t|j)s'],
+  collectCoverageFrom: [
+    '**/*.ts',
+    '!**/*.spec.ts',
+    '!**/*.e2e-spec.ts',
+    '!**/*.entity.ts',
+    '!**/*.module.ts',
+    '!**/migrations/**',
+    '!**/main.ts',
+    '!**/instrument.ts',
+    '!**/data-source.ts',
+    '!**/index.ts',
+    '!**/db/migrate.ts',
+  ],
   coverageDirectory: '../coverage',
   // Belt-and-suspenders: Jest 30 + --experimental-vm-modules on Node 25 keeps
   // the process alive due to VM module sandbox context cleanup timing. No real
