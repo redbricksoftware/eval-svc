@@ -177,4 +177,32 @@ describe('AttachmentsService', () => {
       NotFoundException,
     );
   });
+
+  it('sanitizes filenames by stripping traversal, control chars, forbidden chars, leading dots, and capping length', async () => {
+    const buffer = makePngBuffer(4, 4);
+    repo.findOne.mockResolvedValue(null);
+
+    const traversal = await service.upload({
+      buffer,
+      mimeType: 'image/png',
+      filename: '..\\..\\etc/.hidden\u0000:bad*?<>|file.png',
+    });
+    expect(traversal.filename).toBe('hiddenbadfile.png');
+
+    repo.findOne.mockResolvedValue(null);
+    const emptyAfterSanitize = await service.upload({
+      buffer,
+      mimeType: 'image/png',
+      filename: '...///\u0007:*?<>|',
+    });
+    expect(emptyAfterSanitize.filename).toBeNull();
+
+    repo.findOne.mockResolvedValue(null);
+    const oversized = await service.upload({
+      buffer,
+      mimeType: 'image/png',
+      filename: `${'a'.repeat(300)}.png`,
+    });
+    expect(oversized.filename).toHaveLength(255);
+  });
 });

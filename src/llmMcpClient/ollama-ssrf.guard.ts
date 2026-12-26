@@ -147,11 +147,16 @@ export async function fetchOllamaPinned(
 ): Promise<Response> {
   const target = await resolvePinnedOllamaTarget(baseUrl, field);
   const original = new URL(baseUrl);
+  const url = new URL(path, original);
+  if (url.origin !== original.origin) {
+    throw new Error(
+      `Refusing Ollama request with unexpected origin: ${url.origin}`,
+    );
+  }
 
   if (!target) {
     // Pass a string (not a URL instance) — matches the plain-string fetch
     // call shape every caller/test used before this change.
-    const url = new URL(path, original);
     return fetch(url.toString(), { ...init, redirect: 'error' });
   }
 
@@ -161,10 +166,16 @@ export async function fetchOllamaPinned(
   const { addresses } = target;
   const agent = new Agent({
     connect: {
-      lookup: (_hostname, _options, callback) => callback(null, addresses),
+      lookup: (_hostname, options, callback) => {
+        if (options && typeof options === 'object' && options.all) {
+          callback(null, addresses);
+          return;
+        }
+        const first = addresses[0];
+        callback(null, first.address, first.family);
+      },
     },
   });
-  const url = new URL(path, original);
   // fetch refuses a URL with a user name, and Ollama has no use for one.
   url.username = '';
   url.password = '';
