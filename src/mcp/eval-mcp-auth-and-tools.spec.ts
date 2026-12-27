@@ -14,6 +14,7 @@ import {
   EvalRunStatusENUM,
   EvalTypeENUM,
 } from '@redbricksoftware/eval-svc-sdk/types';
+import { AttachmentsService } from '../attachments/attachments.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { RunCellsService } from '../run-cells/run-cells.service.js';
 import { RunsService } from '../runs/runs.service.js';
@@ -272,6 +273,29 @@ function createMocks() {
     refreshOllamaCache: jest.fn().mockResolvedValue(undefined),
   };
 
+  const attachments = {
+    uploadFromBase64: jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000099',
+      sha256: 'a'.repeat(64),
+      mimeType: 'image/png',
+      byteSize: 68,
+      width: 1,
+      height: 1,
+      filename: 'dot.png',
+    }),
+    getById: jest.fn().mockResolvedValue({
+      id: '01900000-0000-7000-8000-000000000099',
+      sha256: 'a'.repeat(64),
+      mimeType: 'image/png',
+      byteSize: 68,
+      width: 1,
+      height: 1,
+      filename: 'dot.png',
+      data: Buffer.from('secret-raw-bytes'),
+      createdAt: new Date('2026-12-25T12:00:00.000Z'),
+    }),
+  };
+
   const apiKeys = {
     list: jest.fn().mockResolvedValue([
       {
@@ -334,7 +358,16 @@ function createMocks() {
     }),
   };
 
-  return { testCases, suites, runs, runCells, settings, catalog, apiKeys };
+  return {
+    testCases,
+    suites,
+    runs,
+    runCells,
+    settings,
+    catalog,
+    attachments,
+    apiKeys,
+  };
 }
 
 async function createTestApp(
@@ -415,6 +448,7 @@ async function createTestApp(
       { provide: RunCellsService, useValue: mocks.runCells },
       { provide: EvalSettingsService, useValue: mocks.settings },
       { provide: CatalogService, useValue: mocks.catalog },
+      { provide: AttachmentsService, useValue: mocks.attachments },
     ],
   })
   class TestMcpAppModule {}
@@ -460,7 +494,7 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
     const app = await createTestApp(mocks);
 
     const registry = app.get(McpRegistry);
-    expect(registry.tools.length).toBe(25);
+    expect(registry.tools.length).toBe(27);
     for (const tool of registry.tools) {
       expect(EVAL_TOOL_SCOPE_REGISTRY.has(tool.name)).toBe(true);
     }
@@ -494,12 +528,12 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
     expect(opNames.has('eval_svc_rotate_webhook_token')).toBe(false);
     await operator.close();
 
-    // Admin sees all 25 tools
+    // Admin sees all 27 tools
     const admin = await connectInMemoryMcpClient(app, {
       token: 'eval_mcp_admin',
     });
     const adminList = await admin.listTools();
-    expect(adminList.tools).toHaveLength(25);
+    expect(adminList.tools).toHaveLength(27);
     await admin.close();
 
     // EVAL_INTERNAL_TOKEN respects MCP_EVAL_READONLY=true
@@ -657,10 +691,10 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
     expect(unauthRes.status).toBe(401);
     expect(unauthRes.headers.get('www-authenticate')).toContain('Bearer');
 
-    // Valid JWT connects and sees all 25 tools
+    // Valid JWT connects and sees all 27 tools
     const client = await connectInMemoryMcpClient(app, { token });
     const list = await client.listTools();
-    expect(list.tools).toHaveLength(25);
+    expect(list.tools).toHaveLength(27);
     await client.close();
     await app.close();
   });
@@ -1068,6 +1102,61 @@ describe('EvalMcpModule auth, scope registry & tools', () => {
         })
       ).isError,
     ).toBeFalsy();
+
+    const uploadRes = await admin.callTool({
+      name: 'eval_svc_upload_attachment',
+      arguments: {
+        filename: 'dot.png',
+        mimeType: 'image/png',
+        dataBase64: 'iVBORw0KGgo=',
+      },
+    });
+    expect(uploadRes.isError).toBeFalsy();
+    expect(parseToolJson(uploadRes)).toMatchObject({
+      mimeType: 'image/png',
+      filename: 'dot.png',
+      byteSize: 68,
+    });
+    expect(mocks.attachments.uploadFromBase64).toHaveBeenCalledWith({
+      mimeType: 'image/png',
+      dataBase64: 'iVBORw0KGgo=',
+      filename: 'dot.png',
+    });
+
+    const metaRes = await admin.callTool({
+      name: 'eval_svc_get_attachment_metadata',
+      arguments: { id: '01900000-0000-7000-8000-000000000099' },
+    });
+    expect(metaRes.isError).toBeFalsy();
+    const metaJson = parseToolJson(metaRes);
+    expect(metaJson).toMatchObject({
+      id: '01900000-0000-7000-8000-000000000099',
+      mimeType: 'image/png',
+      createdAt: '2026-12-25T12:00:00.000Z',
+    });
+    expect(metaJson).not.toHaveProperty('data');
+
+    // Missing optional AttachmentsService fails cleanly with BadRequestException
+    const withoutAttachments = new EvalMcpTools(
+      mocks.testCases as unknown as TestCasesService,
+      mocks.suites as unknown as SuitesService,
+      mocks.runs as unknown as RunsService,
+      mocks.runCells as unknown as RunCellsService,
+      mocks.settings as unknown as EvalSettingsService,
+      mocks.catalog as unknown as CatalogService,
+      mocks.apiKeys as unknown as EvalApiKeyService,
+    );
+    expect(() =>
+      withoutAttachments.uploadAttachment({
+        mimeType: 'image/png',
+        dataBase64: 'iVBORw0KGgo=',
+      }),
+    ).toThrow(/Attachments service is not enabled/);
+    await expect(
+      withoutAttachments.getAttachmentMetadata({
+        id: '01900000-0000-7000-8000-000000000099',
+      }),
+    ).rejects.toThrow(/Attachments service is not enabled/);
 
     await admin.close();
     await app.close();

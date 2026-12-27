@@ -95,6 +95,9 @@ export const EVAL_TOOL_SCOPE_REGISTRY: ReadonlyMap<
   ['eval_svc_list_api_keys', ['eval:admin']],
   ['eval_svc_create_api_key', ['eval:admin']],
   ['eval_svc_revoke_api_key', ['eval:admin']],
+  // Attachments (2)
+  ['eval_svc_upload_attachment', ['eval:write']],
+  ['eval_svc_get_attachment_metadata', ['eval:read']],
 ]);
 
 export function isEvalMcpScope(value: string): value is EvalMcpScope {

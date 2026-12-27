@@ -1,5 +1,6 @@
 import { type DynamicModule, Module, UseGuards } from '@nestjs/common';
 import { McpModule } from '@nestjs/mcp';
+import { AttachmentsModule } from '../attachments/attachments.module.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { RunCellsModule } from '../run-cells/run-cells.module.js';
 import { RunsModule } from '../runs/runs.module.js';
@@ -129,6 +130,7 @@ export class EvalMcpModule {
       module: EvalMcpModule,
       imports: [
         EvalMcpAuthModule,
+        AttachmentsModule,
         TestCasesModule,
         SuitesModule,
         RunsModule,

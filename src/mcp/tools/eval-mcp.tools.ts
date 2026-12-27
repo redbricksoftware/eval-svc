@@ -1,4 +1,10 @@
-import { Injectable, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Optional,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { Tool, type McpContext } from '@nestjs/mcp';
 import {
   EvalOutputEnforcementENUM,
@@ -9,6 +15,7 @@ import {
   EvalTypeENUM,
 } from '@redbricksoftware/eval-svc-sdk/types';
 import { z } from 'zod';
+import { AttachmentsService } from '../../attachments/attachments.service.js';
 import { CatalogService } from '../../catalog/catalog.service.js';
 import { RunCellsService } from '../../run-cells/run-cells.service.js';
 import { RunsService } from '../../runs/runs.service.js';
@@ -197,6 +204,12 @@ const CreateApiKeySchema = z.object({
   returnPlaintextKey: z.boolean().optional(),
 });
 
+const UploadAttachmentSchema = z.object({
+  filename: z.string().max(255).optional(),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  dataBase64: z.string().min(1),
+});
+
 function getActorId(ctx: McpContext<McpRequestLike>): string | null {
   const fromReq = ctx.request?.mcpPrincipal?.actorId;
   if (fromReq) return fromReq;
@@ -216,6 +229,7 @@ export class EvalMcpTools {
     private readonly settings: EvalSettingsService,
     private readonly catalog: CatalogService,
     private readonly apiKeys: EvalApiKeyService,
+    @Optional() private readonly attachments?: AttachmentsService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -622,5 +636,55 @@ export class EvalMcpTools {
   @McpScopes('eval:admin')
   revokeApiKey(input: z.infer<typeof IdSchema>) {
     return this.apiKeys.revoke(input.id);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Attachments (2)
+  // ---------------------------------------------------------------------------
+
+  @Tool({
+    name: 'eval_svc_upload_attachment',
+    description:
+      'Upload a base64-encoded image attachment (image/jpeg, image/png, image/webp) and return its content-addressed metadata.',
+    inputSchema: UploadAttachmentSchema,
+  })
+  @McpScopes('eval:write')
+  uploadAttachment(input: z.infer<typeof UploadAttachmentSchema>) {
+    if (!this.attachments) {
+      throw new BadRequestException('Attachments service is not enabled');
+    }
+    return this.attachments.uploadFromBase64({
+      mimeType: input.mimeType,
+      dataBase64: input.dataBase64,
+      filename: input.filename,
+    });
+  }
+
+  @Tool({
+    name: 'eval_svc_get_attachment_metadata',
+    description:
+      'Fetch metadata for an attachment by UUID (omits raw binary bytes).',
+    inputSchema: IdSchema,
+    annotations: { readOnlyHint: true },
+  })
+  @McpScopes('eval:read')
+  async getAttachmentMetadata(input: z.infer<typeof IdSchema>) {
+    if (!this.attachments) {
+      throw new BadRequestException('Attachments service is not enabled');
+    }
+    const entity = await this.attachments.getById(input.id);
+    return {
+      id: entity.id,
+      sha256: entity.sha256,
+      mimeType: entity.mimeType,
+      byteSize: entity.byteSize,
+      width: entity.width ?? null,
+      height: entity.height ?? null,
+      filename: entity.filename ?? null,
+      createdAt:
+        entity.createdAt instanceof Date
+          ? entity.createdAt.toISOString()
+          : entity.createdAt,
+    };
   }
 }
