@@ -25,18 +25,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker/setup-qemu-action@68827025e013f9ad46da1b6bc9f0b1f999bc9671 # v3.3.0
+      - uses: docker/setup-qemu-action@53851d14592bedcffcf25ea515637cff71ef929a # v3.3.0
 
-      - uses: docker/setup-buildx-action@c50e29b119a774fbff6355eb08792078de3d3257 # v3.10.0
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
-      - uses: docker/login-action@97b0f262272d8476834190c74f07e5c54483788d # v3.3.0
+      - uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@73249057b567d264f5298ff4866f57cc4332924b # v5.6.0
+        uses: docker/metadata-action@359e915ab3220d88514ed693793a5cc795192aa6 # v5.6.0
         with:
           images: ghcr.io/redbricksoftware/eval-svc
           tags: |
@@ -46,7 +46,7 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - uses: docker/build-push-action@4f58ea79222b3b96d9f5cd1d28fcf522f6764bc5 # v6.15.0
+      - uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
