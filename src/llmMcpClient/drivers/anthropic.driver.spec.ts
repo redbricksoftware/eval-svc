@@ -271,8 +271,8 @@ describe('AnthropicDriver', () => {
           captured = b;
           return true;
         })
-        .reply(200, function () {
-          headers = this.req.headers;
+        .reply(200, (request: Request) => {
+          headers = Object.fromEntries(request.headers);
           return {
             content: [{ type: 'text', text: 'hi' }],
             usage: { input_tokens: 1, output_tokens: 1 },
