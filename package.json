@@ -84,7 +84,7 @@
     "@testcontainers/redis": "^12.2.4",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
-    "@types/node": "^25.9.1",
+    "@types/node": "^26.6.12",
     "@types/supertest": "^7.2.1",
     "@typescript/native": "npm:typescript@^7.1.2",
     "eslint": "^10.17.0",
