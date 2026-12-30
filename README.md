@@ -254,6 +254,10 @@ means the model didn't return parseable JSON for this prompt.
   - `POST /ai/chat` — streaming SSE chat with read-only `@AgentFunction()` tools over test cases, runs, run cells, and model catalog.
 - **Live eval pipeline compatibility**: `McpServerService` (`src/llmMcpClient/mcpServer/mcp-server.service.ts`) and the overall direct-driver architecture remain intact, with targeted compatibility fixes for real provider APIs: `JudgeService` gates `temperature`/`seed` via `omitsSamplingParams`, `GeminiDriver` sets `responseMimeType: 'application/json'` for tool-free JSON evals, and `eval-cell.worker.ts` strips outer markdown code fences as a fallback before `JSON.parse` on non-text evals.
 
+## Contributing
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 [MIT](./LICENSE)
