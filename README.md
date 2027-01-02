@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Providers-Anthropic%20%7C%20OpenAI%20%7C%20Gemini%20%7C%20Ollama-0d9488" alt="LLM Providers" />
 </p>
 
-[![M8ven Score](https://m8ven.ai/api/agent-verify/badge?id=f4e942901a55d279)](https://m8ven.ai/verified/verify?id=f4e942901a55d279)
+[![M8ven Score](https://m8ven.ai/badge/mcp/redbricksoftware/eval-svc)](https://m8ven.ai/mcp/redbricksoftware/eval-svc?s=readme)
 
 <p align="center">
   <a href="#standalone--external-use">Standalone Setup</a> ·
