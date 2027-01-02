@@ -48,6 +48,7 @@ This service is **fully standalone and domain-agnostic** — it has zero
 KineticFlux package or domain dependencies and ships with a `Dockerfile`,
 `docker-compose.yml`, and a prebuilt multi-arch container image at
 `ghcr.io/redbricksoftware/eval-svc:latest` (`linux/amd64` + `linux/arm64`).
+Images are published when a version is tagged; `latest` is the newest release.
 
 See **[`STANDALONE.md`](./STANDALONE.md)** for the complete setup guide:
 Docker quickstart, infrastructure & env vars, using

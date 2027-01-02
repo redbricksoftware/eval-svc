@@ -77,6 +77,12 @@ Pull the prebuilt multi-arch image (`linux/amd64` + `linux/arm64`) from GitHub C
 docker pull ghcr.io/redbricksoftware/eval-svc:latest
 ```
 
+Images are published when a version is tagged: `1.2.3`, `1.2`, and `latest` for the newest version that is not a test version such as `1.2.3-rc.1`. To see which commit and workflow an image was made from:
+
+```bash
+gh attestation verify oci://ghcr.io/redbricksoftware/eval-svc:latest --repo redbricksoftware/eval-svc
+```
+
 Or build and run the full stack locally with Postgres and Redis:
 
 ```bash

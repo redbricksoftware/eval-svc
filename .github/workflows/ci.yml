@@ -123,3 +123,14 @@ jobs:
         run: npm test
       - name: E2E tests (DB-backed; MCP server+client loop)
         run: npm run test:e2e
+
+  # The image has its own version of Node and leaves files out (.dockerignore).
+  image:
+    name: image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: docker build .

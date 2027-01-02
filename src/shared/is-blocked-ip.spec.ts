@@ -20,6 +20,13 @@ describe('isBlockedIp', () => {
     }
   });
 
+  it('treats the platform address of Azure as private, and its neighbours as public', () => {
+    expect(isBlockedIp('168.63.129.16')).toBe(true);
+    expect(isBlockedIp('::ffff:168.63.129.16')).toBe(true);
+    expect(isBlockedIp('168.63.129.15')).toBe(false);
+    expect(isBlockedIp('168.63.129.17')).toBe(false);
+  });
+
   it('blocks IPv6 loopback, ULA, link-local, IPv4-mapped, IPv4-compatible, Teredo, discard, docs, and benchmark ranges', () => {
     for (const ip of [
       '::',
